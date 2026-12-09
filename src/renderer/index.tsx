@@ -3,7 +3,8 @@ import { ArrowUp, Bot, Plus, TriangleAlert } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { runtimes } from "../shared/draft";
 import type { ChatAgent, Shell, StartupStatus } from "../shared/shell";
-import { Sidebar } from "./sidebar";
+import { SidebarProvider } from "./components/ui/sidebar";
+import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
 import { Button, IconButton } from "./ui/controls";
 import { Avatar, Badge, EmptyState, Notice } from "./ui/feedback";
@@ -123,8 +124,8 @@ function App() {
         ? "Touch ID confirmation is unavailable on this Mac."
         : undefined;
   return (
-    <div className="app">
-      <Sidebar
+    <SidebarProvider className="app">
+      <AppSidebar
         agents={agents}
         selected={agent?.id}
         limited={limited}
@@ -235,7 +236,7 @@ function App() {
           </div>
         )}
       </main>
-    </div>
+    </SidebarProvider>
   );
 }
 

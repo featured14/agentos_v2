@@ -9,146 +9,240 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const test = base.extend<{ sidebarPage: Page }>({
-  sidebarPage: async ({}, use) => {
+async function withSidebar(
+  directory: string,
+  run: (page: Page) => Promise<void>,
+) {
+  const app = await electron.launch({
+    args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
+    env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
+  });
+  try {
+    const page = await app.firstWindow();
+    await expect(
+      page.getByRole("heading", { name: "No agents yet" }),
+    ).toBeVisible();
+    await page.mouse.move(400, 30);
+    await run(page);
+  } finally {
+    await app.close();
+  }
+}
+
+const test = base.extend<{ profile: string; sidebarPage: Page }>({
+  profile: async ({}, use) => {
     const directory = await mkdtemp(join(tmpdir(), "agentos-sidebar-"));
     try {
-      const app = await electron.launch({
-        args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
-        env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
-      });
-      try {
-        const page = await app.firstWindow();
-        await expect(
-          page.getByRole("heading", { name: "No agents yet" }),
-        ).toBeVisible();
-        await use(page);
-      } finally {
-        await app.close();
-      }
+      await use(directory);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }
   },
+  sidebarPage: async ({ profile }, use) => {
+    await withSidebar(profile, use);
+  },
 });
 
-async function expectArrowRotation(
-  arrow: Locator,
-  direction: "left" | "right",
-) {
-  await expect(arrow).toHaveAttribute("data-direction", direction);
-  const cosine = direction === "left" ? 1 : -1;
-  await expect
-    .poll(() =>
-      arrow.evaluate((element, expected) => {
-        const { a, b, c, d } = new DOMMatrixReadOnly(
-          getComputedStyle(element).transform,
-        );
-        return Math.max(
-          Math.abs(a - expected),
-          Math.abs(b),
-          Math.abs(c),
-          Math.abs(d - expected),
-        );
-      }, cosine),
-    )
-    .toBeLessThan(0.001);
+const coverage = { tag: ["@renderer"] };
+const railWidth = 58;
+
+function sidebarFor(page: Page) {
+  return page.getByRole("complementary", { name: "AgentOS sidebar" });
 }
 
-const coverage = { tag: ["@renderer"] };
+function navIconPositions(sidebar: Locator) {
+  return sidebar
+    .getByRole("navigation", { name: "Primary navigation" })
+    .locator("button > svg")
+    .evaluateAll((icons) =>
+      icons.map((icon) => icon.getBoundingClientRect().x),
+    );
+}
+
+async function expectWideHeader(sidebar: Locator, trigger: Locator) {
+  const panel = (await sidebar.boundingBox())!;
+  const toggle = (await trigger.boundingBox())!;
+  const logo = sidebar.getByRole("img", { name: "AgentOS" });
+  const mark = (await logo.boundingBox())!;
+  const label = (await logo
+    .getByText("GENTOS", { exact: true })
+    .boundingBox())!;
+  expect(label.x + label.width).toBeLessThan(toggle.x);
+  expect(toggle.y).toBeCloseTo(mark.y);
+  expect(panel.x + panel.width - toggle.x - toggle.width).toBeLessThanOrEqual(
+    8,
+  );
+}
 
 test(
-  "logo hover opens an overlay with a stationary toggle that pins it",
+  "starts expanded, collapses to icons, and pins open from the overlay",
   coverage,
   async ({ sidebarPage: page }) => {
-    const sidebar = page.getByRole("complementary", {
-      name: "AgentOS sidebar",
-    });
-    const dock = page.locator(".nav-dock");
-    const main = page.getByRole("main");
-    const collapse = page.getByRole("button", { name: "Collapse sidebar" });
-    const expand = page.getByRole("button", { name: "Expand sidebar" });
-    const logo = page.getByRole("img", { name: "AgentOS", exact: true });
-    const arrow = sidebar.locator(".sidebar-toggle-arrow");
-    const pinnedToggle = await collapse.boundingBox();
-    const pinnedLogo = await logo.boundingBox();
-    expect(pinnedToggle!.x + pinnedToggle!.width).toBeLessThanOrEqual(
-      pinnedLogo!.x,
-    );
-    await expectArrowRotation(arrow, "left");
+    const sidebar = sidebarFor(page);
+    const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
+    const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
+    const wordmark = sidebar
+      .getByRole("img", { name: "AgentOS" })
+      .getByText("GENTOS", { exact: true });
+
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect(wordmark).toBeVisible();
+    await expect(collapse).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expectWideHeader(sidebar, collapse);
+    const wideWidth = (await sidebar.boundingBox())!.width;
+    const expandedIconPositions = await navIconPositions(sidebar);
+    expect(expandedIconPositions).toHaveLength(5);
     await collapse.click();
     await expect(sidebar).toHaveCSS("width", "58px");
-    const toggle = await expand.boundingBox();
-    expect(toggle?.x).toBe(pinnedToggle?.x);
-    await expectArrowRotation(arrow, "right");
-    await expand.hover({ position: { x: 4, y: 4 } });
-    await expect(sidebar).toHaveAttribute("data-expanded", "false");
+    await expect(wordmark).toBeHidden();
+    const collapsedIconPositions = await navIconPositions(sidebar);
+    const logo = (await sidebar
+      .getByRole("img", { name: "AgentOS" })
+      .boundingBox())!;
+    const toggle = (await expand.boundingBox())!;
+    expect(toggle.y).toBeGreaterThanOrEqual(logo.y + logo.height);
+    expect(
+      Math.abs(toggle.x + toggle.width / 2 - (logo.x + logo.width / 2)),
+    ).toBeLessThan(1);
+
+    await page.mouse.move(15, 20);
+    await expect(sidebar).toHaveCSS("width", `${wideWidth}px`);
+    await expect(wordmark).toBeVisible();
+    const overlayIconPositions = await navIconPositions(sidebar);
+    for (const positions of [collapsedIconPositions, overlayIconPositions]) {
+      expect(positions).toHaveLength(expandedIconPositions.length);
+      for (const [i, x] of expandedIconPositions.entries()) {
+        expect(Math.abs(x - positions[i]!)).toBeLessThanOrEqual(1);
+      }
+    }
+    await expectWideHeader(sidebar, expand);
+    await expand.click();
+    await page.mouse.move(400, 30);
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+    await expect(wordmark).toBeVisible();
+  },
+);
+
+test(
+  "hover opens from across the rail and stays open across the full overlay",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const main = page.getByRole("main");
+    const width = (await sidebar.boundingBox())!.width;
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", "58px");
+    const expectOverlayClosed = () =>
+      expect
+        .poll(async () =>
+          Math.abs(((await sidebar.boundingBox())?.width ?? 0) - railWidth),
+        )
+        .toBeLessThanOrEqual(1);
     const content = await main.boundingBox();
-    await logo.hover();
-    await expect(sidebar).toHaveCSS("width", "228px");
-    await expect(dock).toHaveAttribute("data-pinned", "false");
+    const height = (await sidebar.boundingBox())!.height;
+    const rows = [
+      ...new Set([
+        1,
+        25,
+        62,
+        ...Array.from(
+          { length: Math.floor((height - 1) / 24) },
+          (_, i) => (i + 1) * 24,
+        ),
+        height - 2,
+      ]),
+    ];
+
+    // Enter independently at different heights and both edges of the collapsed rail.
+    // Each entry waits for a full open and delayed close, so use a coarser grid
+    // here; the hit-test sweep below checks every row.
+    const entryRows = rows.filter(
+      (y, i) => i < 3 || y % 96 === 0 || i === rows.length - 1,
+    );
+    for (const [i, y] of entryRows.entries()) {
+      await page.mouse.move(i % 2 === 0 ? 1 : railWidth - 1, y);
+      await expect(sidebar).toHaveCSS("width", `${width}px`);
+      await page.mouse.move(400, 30);
+      await expectOverlayClosed();
+    }
+
+    await page.mouse.move(1, 1);
+    await expect(sidebar).toHaveCSS("width", `${width}px`);
+    for (const [i, y] of rows.entries()) {
+      const columns = [
+        1,
+        18,
+        38,
+        railWidth - 1,
+        railWidth + 1,
+        ...Array.from(
+          { length: Math.floor((width - railWidth - 2) / 24) },
+          (_, j) => railWidth + (j + 1) * 24,
+        ),
+        width - 2,
+        width - 1,
+      ];
+      if (i % 2) columns.reverse();
+      for (const x of columns) {
+        await page.mouse.move(x, y);
+        // A hit test catches holes immediately, even while the delayed close masks them.
+        expect(
+          await sidebar.evaluate(
+            (element, [x, y]) =>
+              element.contains(document.elementFromPoint(x, y)) &&
+              element.getBoundingClientRect().width,
+            [x, y] as const,
+          ),
+          `sidebar at (${x}, ${y})`,
+        ).toBe(width);
+      }
+    }
+
     expect(await main.boundingBox()).toEqual(content);
-    expect(await expand.boundingBox()).toEqual(toggle);
+    await page.mouse.move(400, 30);
+    await expectOverlayClosed();
+    expect(await main.boundingBox()).toEqual(content);
+  },
+);
+
+test(
+  "supports Cmd+B and the keyboard-accessible trigger",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
+    const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
+    await page.keyboard.press(
+      process.platform === "darwin" ? "Meta+b" : "Control+b",
+    );
     await expect(expand).toHaveAttribute("aria-expanded", "false");
-    await expect(arrow).toHaveAttribute("data-direction", "right");
-    await expand.click();
-    await expect(dock).toHaveAttribute("data-pinned", "true");
-    await expect(dock).toHaveCSS("width", "228px");
-    await expect(sidebar).toHaveCSS("width", "228px");
-    await expectArrowRotation(arrow, "left");
-    expect((await collapse.boundingBox())?.x).toBe(pinnedToggle?.x);
-
-    await page.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(sidebar).toHaveCSS("width", "58px");
-    await expand.click();
-    await expect(dock).toHaveAttribute("data-pinned", "true");
-  },
-);
-
-test(
-  "moving from nav items to the logo keeps the overlay open",
-  coverage,
-  async ({ sidebarPage: page }) => {
-    const sidebar = page.getByRole("complementary", {
-      name: "AgentOS sidebar",
-    });
-    await page.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(sidebar).toHaveCSS("width", "58px");
-    await page.getByRole("button", { name: "Agents", exact: true }).hover();
-    await expect(sidebar).toHaveCSS("width", "228px");
-    const transitions = await sidebar.evaluateHandle((element) => {
-      const records: string[] = [];
-      new MutationObserver((changes) => {
-        for (const change of changes) records.push(change.oldValue ?? "");
-      }).observe(element, {
-        attributes: true,
-        attributeFilter: ["data-expanded"],
-        attributeOldValue: true,
-      });
-      return records;
-    });
-    await page.getByRole("img", { name: "AgentOS", exact: true }).hover();
-    await expect(sidebar).toHaveAttribute("data-expanded", "true");
-    await page.getByRole("heading", { name: "No agents yet" }).hover();
-    await expect(sidebar).toHaveCSS("width", "58px");
-    expect(await transitions.jsonValue()).toEqual(["true"]);
-    await transitions.dispose();
-  },
-);
-
-test(
-  "the sidebar toggle is keyboard accessible",
-  coverage,
-  async ({ sidebarPage: page }) => {
-    const collapse = page.getByRole("button", { name: "Collapse sidebar" });
-    const expand = page.getByRole("button", { name: "Expand sidebar" });
     await page.keyboard.press("Tab");
-    await expect(collapse).toBeFocused();
-    await page.keyboard.press("Space");
     await expect(expand).toBeFocused();
-    await expect(expand).toHaveAttribute("aria-expanded", "false");
-    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
     await expect(collapse).toBeFocused();
     await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  },
+);
+
+test(
+  "restores the collapsed state after restarting",
+  coverage,
+  async ({ profile }) => {
+    await withSidebar(profile, async (page) => {
+      await sidebarFor(page)
+        .getByRole("button", { name: "Collapse sidebar" })
+        .click();
+      await expect(
+        sidebarFor(page).getByRole("button", { name: "Expand sidebar" }),
+      ).toHaveAttribute("aria-expanded", "false");
+    });
+    await withSidebar(profile, async (page) => {
+      const sidebar = sidebarFor(page);
+      await expect(
+        sidebar.getByRole("button", { name: "Expand sidebar" }),
+      ).toHaveAttribute("aria-expanded", "false");
+      await expect(sidebar).toHaveCSS("width", "58px");
+    });
   },
 );

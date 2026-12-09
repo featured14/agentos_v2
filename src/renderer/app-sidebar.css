@@ -1,0 +1,279 @@
+/* The shadcn gap owns layout. The fixed container owns the entire hover target. */
+.app > [data-slot="sidebar"] {
+  flex: none;
+}
+
+.app [data-slot="sidebar-gap"] {
+  width: var(--nav-panel-width);
+  transition: width 200ms ease;
+}
+
+.app > [data-collapsible="icon"] [data-slot="sidebar-gap"] {
+  width: var(--nav-rail-width);
+}
+
+.app-sidebar {
+  --panel-width: var(--nav-panel-width);
+  --panel-delay: 0ms;
+  --label-opacity: 1;
+  --label-visibility: visible;
+  --label-visibility-delay: 0ms;
+  --wordmark-x: 14px;
+  --wordmark-offset: 0%;
+  --trigger-x: calc(var(--nav-panel-width) - 39px);
+  --trigger-y: 14px;
+
+  container-type: inline-size;
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: var(--panel-width);
+  z-index: 10;
+  border-right: 1px solid var(--sidebar-border);
+  background: var(--sidebar);
+  color: var(--sidebar-foreground);
+  transition: width 200ms ease var(--panel-delay);
+}
+
+.app > [data-collapsible="icon"] .app-sidebar {
+  --panel-width: var(--nav-rail-width);
+  --label-opacity: 0;
+  --label-visibility: hidden;
+  --label-visibility-delay: 200ms;
+  --wordmark-x: calc((var(--nav-rail-width) - 1px) / 2);
+  --wordmark-offset: -50%;
+  --trigger-x: calc((var(--nav-rail-width) - 33px) / 2);
+  --trigger-y: 50px;
+}
+
+@media (hover: hover) {
+  /* Delay hover exit, but start a click collapse immediately. */
+  .app > [data-collapsible="icon"] .app-sidebar:not([data-collapse-click]) {
+    --panel-delay: 120ms;
+  }
+
+  .app
+    > [data-collapsible="icon"]
+    .app-sidebar:not([data-collapse-click]):hover {
+    --panel-width: var(--nav-panel-width);
+    --panel-delay: 0ms;
+    --label-opacity: 1;
+    --label-visibility: visible;
+    --label-visibility-delay: 0ms;
+    --wordmark-x: 14px;
+    --wordmark-offset: 0%;
+    --trigger-x: calc(var(--nav-panel-width) - 39px);
+    --trigger-y: 14px;
+
+    box-shadow: 8px 0 24px #0006;
+  }
+
+  body:has(.app-sidebar:hover) [data-slot="tooltip-content"] {
+    visibility: hidden;
+  }
+}
+
+.app-sidebar [data-slot="sidebar-inner"] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.app-sidebar [data-slot="sidebar-header"] {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  height: 86px;
+}
+
+.app-sidebar .sidebar-label {
+  opacity: var(--label-opacity);
+  visibility: var(--label-visibility);
+  transition:
+    opacity 200ms ease var(--panel-delay),
+    visibility 0ms calc(var(--panel-delay) + var(--label-visibility-delay));
+}
+
+.app-wordmark {
+  position: absolute;
+  top: 14px;
+  left: var(--wordmark-x);
+  display: flex;
+  align-items: center;
+  height: 32px;
+  font-size: 18px;
+  font-weight: 750;
+  letter-spacing: 2px;
+  transform: translateX(var(--wordmark-offset));
+  transition:
+    left 200ms ease var(--panel-delay),
+    transform 200ms ease var(--panel-delay);
+}
+
+.app-wordmark .sidebar-label {
+  position: absolute;
+  left: 100%;
+}
+
+.app-wordmark .sidebar-label > span {
+  color: var(--sidebar-primary);
+}
+
+.app-sidebar [data-slot="sidebar-trigger"] {
+  position: absolute;
+  top: var(--trigger-y);
+  left: var(--trigger-x);
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    left 200ms ease var(--panel-delay),
+    top 200ms ease var(--panel-delay),
+    background-color var(--duration-fast);
+}
+
+.app-sidebar [data-slot="sidebar-trigger"]:is(:hover, :focus-visible) {
+  background: var(--sidebar-accent);
+}
+
+.app-sidebar [data-slot="sidebar-trigger"] .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.app-sidebar [data-slot="sidebar-content"] {
+  flex: 1;
+  overflow: hidden auto;
+  padding: 0 8px;
+}
+
+.app-sidebar [data-slot="sidebar-menu"] {
+  display: grid;
+  gap: 3px;
+  list-style: none;
+  padding: 0;
+}
+
+.app-sidebar [data-slot="sidebar-menu-button"] {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  align-items: center;
+  gap: 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  padding: 2px 11px;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.app-sidebar [data-slot="sidebar-menu-button"] > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.app-sidebar [data-slot="sidebar-menu-button"] > [data-slot="avatar"] {
+  margin-inline-start: -8px;
+}
+
+.app-sidebar
+  [data-slot="sidebar-menu-button"]:is(:disabled, [aria-disabled="true"]) {
+  color: var(--text-muted);
+  opacity: 0.75;
+  cursor: default;
+}
+
+.app-sidebar
+  [data-slot="sidebar-menu-button"]:not(
+    :disabled,
+    [aria-disabled="true"]
+  ):hover {
+  color: var(--sidebar-accent-foreground);
+  background: var(--sidebar-accent);
+}
+
+.app-sidebar [data-slot="sidebar-menu-button"][data-active="true"] {
+  background: var(--surface-selected);
+  border-color: #608882;
+}
+
+.app-sidebar
+  :is(
+    [data-slot="sidebar-trigger"],
+    [data-slot="sidebar-menu-button"]
+  ):focus-visible {
+  outline: 2px solid var(--sidebar-ring);
+  outline-offset: -2px;
+}
+
+.sidebar-later {
+  margin-inline-start: auto;
+  font-size: 11px;
+}
+
+.app-sidebar [data-slot="sidebar-group"] {
+  margin-top: 24px;
+}
+
+.app-sidebar [data-slot="sidebar-group-label"],
+.app-sidebar [data-slot="sidebar-group"] > p {
+  padding: 0 8px 6px;
+}
+
+.app-sidebar [data-slot="sidebar-footer"] {
+  padding: 8px;
+}
+
+.app-sidebar [data-slot="sidebar-rail"] {
+  position: absolute;
+  inset: 0 -1px 0 auto;
+  width: 4px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  cursor: w-resize;
+}
+
+[data-collapsible="icon"] .app-sidebar [data-slot="sidebar-rail"] {
+  cursor: e-resize;
+}
+
+[data-slot="tooltip-content"]:not([hidden]) {
+  padding: 4px 8px;
+  border: 1px solid var(--sidebar-border);
+  border-radius: var(--radius-sm);
+  color: var(--sidebar-foreground);
+  background: var(--surface-overlay);
+  pointer-events: none;
+}
+
+[data-slot="tooltip-content"] svg {
+  display: none;
+}
+
+@container (max-width: 57px) {
+  .app-sidebar [data-slot="sidebar-footer"] {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  .app-sidebar [data-slot="sidebar-footer"] .sidebar-label {
+    position: absolute;
+  }
+}

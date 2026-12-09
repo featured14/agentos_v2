@@ -74,26 +74,26 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
     ).toHaveAttribute("aria-expanded", "true");
     await capture("02-empty", app);
     const main = page.getByRole("main");
-    const dock = page.locator(".nav-dock");
+    const gap = page.locator('[data-slot="sidebar-gap"]');
     const sidebar = page.getByRole("complementary", {
       name: "AgentOS sidebar",
     });
     await page.evaluate(() => {
-      const dock = document.querySelector(".nav-dock");
-      dock?.addEventListener("transitionend", (event) => {
+      const gap = document.querySelector('[data-slot="sidebar-gap"]');
+      gap?.addEventListener("transitionend", (event) => {
         if (
           event instanceof TransitionEvent &&
           event.propertyName === "width" &&
-          event.target === dock
+          event.target === gap
         )
-          dock.setAttribute("data-width-duration", String(event.elapsedTime));
+          gap.setAttribute("data-width-duration", String(event.elapsedTime));
       });
     });
     await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect
-      .poll(async () => Math.round((await dock.boundingBox())?.width ?? 0))
+      .poll(async () => Math.round((await gap.boundingBox())?.width ?? 0))
       .toBe(58);
-    await expect(dock).toHaveAttribute("data-width-duration", /^0\.21/);
+    await expect(gap).toHaveAttribute("data-width-duration", /^0\.2/);
     const before = await main.boundingBox();
     await page.mouse.move(400, 180);
     await sidebar.hover();
@@ -102,10 +102,13 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
       .toBe(228);
     expect(await main.boundingBox()).toEqual(before);
     await capture("03-overlay", app);
-    await page.keyboard.press("Escape");
+    // The hover overlay closes when the pointer leaves it.
+    await page.mouse.move(400, 180);
     await expect
-      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
-      .toBe(58);
+      .poll(async () =>
+        Math.abs(((await sidebar.boundingBox())?.width ?? 0) - 58),
+      )
+      .toBeLessThanOrEqual(1);
 
     await page.getByRole("button", { name: "Add agent" }).click();
     await expect(
