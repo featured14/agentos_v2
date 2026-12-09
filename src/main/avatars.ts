@@ -41,13 +41,8 @@ export function videoHeader(ext: Upload["ext"], bytes: Buffer) {
 }
 
 export async function cleanAvatarDrafts(data: string) {
-  const entries = await readdir(data, { withFileTypes: true }).catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return [];
-      throw error;
-    },
-  );
-  await Promise.all(
+  const entries = await readdir(data, { withFileTypes: true }).catch(() => []);
+  await Promise.allSettled(
     entries
       .filter(
         (entry) =>
@@ -61,6 +56,7 @@ export async function cleanAvatarDrafts(data: string) {
 
 export function avatars(data: string) {
   let directory: Promise<string> | undefined;
+  let cleanup: Promise<void> | undefined;
   const staged = new Map<
     string,
     { state: Upload["state"]; ext: Upload["ext"]; path: string }
@@ -72,9 +68,14 @@ export function avatars(data: string) {
     staged.delete(id);
   }
   return {
+    cleanAbandonedDrafts() {
+      cleanup ??= cleanAvatarDrafts(data);
+    },
     async stage({ state, ext, bytes }: Upload) {
       if (!videoHeader(ext, Buffer.from(bytes)))
         throw new Error("Unsupported video.");
+      // Wait before staging so the startup sweep cannot remove a new draft.
+      await cleanup;
       if (staged.size >= 15) throw new Error("Too many staged clips.");
       directory ??= mkdtemp(join(data, "avatar-draft-"));
       const path = await directory;

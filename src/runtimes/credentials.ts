@@ -1,4 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export class CredentialEncryptionUnavailable extends Error {
@@ -12,32 +13,52 @@ export class CredentialEncryptionUnavailable extends Error {
 export function encryptedCredentials(
   storage: Pick<
     Electron.SafeStorage,
-    "isEncryptionAvailable" | "encryptString" | "decryptString"
+    "isAsyncEncryptionAvailable" | "encryptStringAsync" | "decryptStringAsync"
   >,
 ) {
-  function requireEncryption() {
-    if (process.platform !== "darwin" || !storage.isEncryptionAvailable())
+  async function requireEncryption() {
+    if (
+      process.platform !== "darwin" ||
+      !(await storage.isAsyncEncryptionAvailable())
+    )
       throw new CredentialEncryptionUnavailable();
   }
   return {
     requireEncryption,
     async read(home: string) {
-      const blob = await readFile(join(home, "token.enc")).catch(
+      const path = join(home, "token.enc");
+      const blob = await readFile(path).catch(
         (error: NodeJS.ErrnoException) => {
           if (error.code !== "ENOENT") throw error;
           return null;
         },
       );
       if (blob === null) return null;
-      requireEncryption();
-      return storage.decryptString(blob);
+      await requireEncryption();
+      const { result, shouldReEncrypt } =
+        await storage.decryptStringAsync(blob);
+      if (shouldReEncrypt) {
+        const updated = await storage.encryptStringAsync(result);
+        const temporary = join(home, `token-${randomUUID()}.tmp`);
+        try {
+          await writeFile(temporary, updated, { mode: 0o600, flag: "wx" });
+          await rename(temporary, path);
+        } finally {
+          await rm(temporary, { force: true });
+        }
+      }
+      return result;
     },
     async write(home: string, token: string) {
-      requireEncryption();
-      await writeFile(join(home, "token.enc"), storage.encryptString(token), {
-        mode: 0o600,
-        flag: "wx",
-      });
+      await requireEncryption();
+      await writeFile(
+        join(home, "token.enc"),
+        await storage.encryptStringAsync(token),
+        {
+          mode: 0o600,
+          flag: "wx",
+        },
+      );
     },
   };
 }
