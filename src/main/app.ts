@@ -1,4 +1,11 @@
-import { app, BrowserWindow, ipcMain, safeStorage, session } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  safeStorage,
+  screen,
+  session,
+} from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
@@ -17,6 +24,12 @@ import {
   type Confirmation,
 } from "./agent-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
+import {
+  minHeight,
+  minWidth,
+  readWindowState,
+  saveWindowState,
+} from "./window-state";
 
 export function startApp(
   confirmation: Confirmation,
@@ -166,12 +179,15 @@ export function startApp(
       if (stopping) return;
       clips.cleanAbandonedDrafts();
       beginChecks();
+      const statePath = join(app.getPath("userData"), "window-state.json");
+      const state = readWindowState(statePath, screen);
       const window = createWindow({
         title: "AgentOS v2",
         width: 1200,
         height: 820,
-        minWidth: 740,
-        minHeight: 600,
+        ...state?.bounds,
+        minWidth,
+        minHeight,
         backgroundColor: "#101317",
         webPreferences: {
           preload: join(output, "preload/index.js"),
@@ -180,6 +196,8 @@ export function startApp(
           nodeIntegration: false,
         },
       });
+      if (state?.maximized) window.maximize();
+      saveWindowState(window, statePath);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
       const authorize = shellAuthorization(window, url);

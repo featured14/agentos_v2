@@ -18,6 +18,12 @@ npm run build
 npm start
 ```
 
+Electron is pinned to 44.12.2 to avoid a macOS regression that leaves the window
+position stale after dragging it across displays
+([electron/electron#55518](https://github.com/electron/electron/issues/55518)).
+Upgrade once an Electron release includes
+[Chromium change 8885234](https://chromium-review.googlesource.com/c/chromium/src/+/8885234).
+
 ## Local storage
 
 The app creates `agentos.db` in Electron’s userData directory, typically
