@@ -63,6 +63,10 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await instance.evaluate(async ({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) throw new Error("Electron window missing");
+        // A hidden window can hand back its previous frame; let it paint first.
+        await window.webContents.executeJavaScript(
+          "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+        );
         const capture = await window.webContents.capturePage();
         if (capture.isEmpty()) throw new Error("Background capture is empty");
         return [...capture.toPNG()];
