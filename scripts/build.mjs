@@ -38,6 +38,7 @@ await build({
   outfile: "out/renderer/index.js",
   bundle: true,
   jsx: "automatic",
+  loader: { ".png": "file" },
   define: { "process.env.NODE_ENV": '"production"' },
 });
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
