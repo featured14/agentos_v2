@@ -231,7 +231,6 @@
   margin-top: 24px;
 }
 
-.app-sidebar [data-slot="sidebar-group-label"],
 .app-sidebar [data-slot="sidebar-group"] > p {
   padding: 0 8px 6px;
 }

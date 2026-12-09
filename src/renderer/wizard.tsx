@@ -3,21 +3,11 @@ import { ArrowLeft, ArrowRight, Check, Lock } from "lucide-react";
 import { draft as validate, name, runtimes, type Draft } from "../shared/draft";
 import type { ChatAgent } from "../shared/shell";
 import { AccessStep, type PickedFolder } from "./access-step";
-import {
-  IdentityStep,
-  PresetStep,
-  ReviewStep,
-  RuntimeStep,
-} from "./setup-fields";
+import { IdentityStep, ReviewStep, RuntimeStep } from "./setup-fields";
 import { Button } from "./ui/controls";
 import { Badge } from "./ui/feedback";
 
 const steps = [
-  [
-    "Preset",
-    "Choose a preset",
-    "Choose a starting point for your local chat agent.",
-  ],
   [
     "Identity",
     "Set the identity",
@@ -54,10 +44,9 @@ export function Wizard({
   const [draft, setDraft] = useState<Draft>(() => ({
     name: "",
     revisionId: crypto.randomUUID(),
-    preset: "personal",
+    preset: "blank",
     color: "Teal",
-    persona:
-      "Help with planning, research and everyday work. Be practical and concise.",
+    persona: "",
     runtime: "claude",
     model: runtimes.claude.models[0],
     effort: "medium",
@@ -101,7 +90,7 @@ export function Wizard({
   }
   async function next() {
     if (busy || picking) return;
-    if (step === 1 && !name.safeParse(draft.name).success) {
+    if (step === 0 && !name.safeParse(draft.name).success) {
       setError("Enter a name for your agent.");
       document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
       return;
@@ -186,12 +175,11 @@ export function Wizard({
                 </h2>
                 <p className="muted">{current[2]}</p>
               </header>
-              {step === 0 && <PresetStep draft={draft} update={update} />}
-              {step === 1 && (
+              {step === 0 && (
                 <IdentityStep draft={draft} update={update} invalid={!!error} />
               )}
-              {step === 2 && <RuntimeStep draft={draft} update={update} />}
-              {step === 3 && (
+              {step === 1 && <RuntimeStep draft={draft} update={update} />}
+              {step === 2 && (
                 <AccessStep
                   folders={folders}
                   fullAccess={draft.fullAccess}
@@ -201,7 +189,7 @@ export function Wizard({
                   toggle={(fullAccess) => update({ fullAccess })}
                 />
               )}
-              {step === 4 && (
+              {step === 3 && (
                 <ReviewStep draft={draft} folders={folders} blocked={blocked} />
               )}
               {error && (
@@ -235,9 +223,9 @@ export function Wizard({
               )}
               <Button
                 type="submit"
-                disabled={busy || picking || (step === 4 && !!blocked)}
+                disabled={busy || picking || (step === 3 && !!blocked)}
               >
-                {step === 4 ? (
+                {step === 3 ? (
                   <>
                     {busy ? "Confirming…" : "Activate"}
                     <Lock />

@@ -91,7 +91,12 @@ test(
     await expectWideHeader(sidebar, collapse);
     const wideWidth = (await sidebar.boundingBox())!.width;
     const expandedIconPositions = await navIconPositions(sidebar);
-    expect(expandedIconPositions).toHaveLength(5);
+    expect(expandedIconPositions).toHaveLength(4);
+    await expect(
+      sidebar
+        .getByRole("navigation", { name: "Primary navigation" })
+        .getByRole("button", { name: "Agents", exact: true }),
+    ).toHaveCount(0);
     await collapse.click();
     await expect(sidebar).toHaveCSS("width", "58px");
     await expect(wordmark).toBeHidden();

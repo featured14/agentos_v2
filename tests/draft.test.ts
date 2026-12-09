@@ -23,6 +23,15 @@ it("accepts a bounded draft and normalizes its name", () => {
   });
 });
 
+it("accepts a blank persona with the wizard's compatibility preset", () => {
+  expect(draft.parse({ ...valid, persona: "", preset: "blank" })).toMatchObject(
+    {
+      persona: "",
+      preset: "blank",
+    },
+  );
+});
+
 it.each([
   { name: "   " },
   { revisionId: "bad" },

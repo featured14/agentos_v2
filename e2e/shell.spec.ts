@@ -110,32 +110,63 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
       )
       .toBeLessThanOrEqual(1);
 
-    await page.getByRole("button", { name: "Add agent" }).click();
+    const addAgent = page.getByRole("button", { name: "Add agent" });
+    const agents = sidebar.getByRole("region", { name: "Agents" });
+    await addAgent.click();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
-      page.getByRole("heading", { name: "Choose a preset" }),
+      page.getByRole("heading", { name: "No agents yet" }),
+    ).toBeVisible();
+    await addAgent.click();
+    await expect(
+      page.getByRole("heading", { name: "Set the identity" }),
     ).toBeFocused();
-    await capture("04-preset", app);
+    await capture("04-identity", app);
+    await expect(page.getByText("Step 1 of 4")).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Persona prompt (optional)" }),
+    ).toHaveValue("");
     const next = page.getByRole("button", { name: "Continue", exact: true });
-    await next.click();
     await next.click();
     await expect(page.getByRole("alert")).toHaveText(
       "Enter a name for your agent.",
     );
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Mira");
+    const colour = page.getByRole("combobox", { name: "Agent colour" });
+    await colour.press("Space");
+    await page.getByRole("option", { name: "Blue" }).click();
+    await expect(colour).toHaveText("Blue");
     await next.click();
-    await page.getByLabel("Runtime", { exact: true }).selectOption("codex");
+    const runtime = page.getByRole("combobox", {
+      name: "Runtime",
+      exact: true,
+    });
+    await runtime.click();
+    await page.getByRole("option", { name: "Codex", exact: true }).click();
+    await expect(
+      page.getByRole("combobox", { name: "Model", exact: true }),
+    ).toHaveText("gpt-5.4");
+    await expect(
+      page.getByRole("combobox", { name: "Account" }),
+    ).toBeDisabled();
     await next.click();
     await expect(
       page.getByRole("switch", { name: "Full access" }),
     ).not.toBeChecked();
     await page.getByRole("button", { name: "Add folder" }).click();
     const workspace = await realpath(join(directory, "workspace"));
-    const permission = page.getByLabel(`Permission for ${workspace}`);
-    await expect(permission).toHaveValue("read");
-    await permission.selectOption("write");
-    await expect(permission).toHaveValue("write");
+    const permission = page.getByRole("combobox", {
+      name: `Permission for ${workspace}`,
+    });
+    await expect(permission).toHaveText("Read only");
+    await permission.click();
+    await page.getByRole("option", { name: "Read & write" }).click();
+    await expect(permission).toHaveText("Read & write");
     await capture("05-access", app);
     await next.click();
+    await expect(page.getByText("Step 4 of 4")).toBeVisible();
+    await expect(page.getByText("No custom persona")).toBeVisible();
+    await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
     await page.getByRole("button", { name: "Activate", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
