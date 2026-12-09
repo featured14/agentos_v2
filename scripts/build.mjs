@@ -2,6 +2,8 @@ import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { copyFile, mkdir } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 
 await build({
   entryPoints: [
@@ -39,6 +41,21 @@ await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
+// Tailwind v4 compiles the shadcn theme and every utility class used in src/renderer.
+const tailwindCli = join(
+  dirname(
+    createRequire(import.meta.url).resolve("@tailwindcss/cli/package.json"),
+  ),
+  "dist/index.mjs",
+);
+await promisify(execFile)(process.execPath, [
+  tailwindCli,
+  "--input",
+  "src/renderer/shadcn.css",
+  "--output",
+  "out/renderer/index.css",
+  "--minify",
+]);
 
 if (process.platform === "darwin") {
   await mkdir("out/core", { recursive: true });

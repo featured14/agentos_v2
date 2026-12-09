@@ -11,7 +11,6 @@ import {
 import { Badge, Notice } from "./ui/feedback";
 import { Button, Field, Input } from "./ui/controls";
 import { ModelFields } from "./model-fields";
-import "./runtime-settings.css";
 
 const sections = [
   "Runtimes & Accounts",
@@ -75,6 +74,7 @@ export function RuntimeSettings({
             key={entry}
             disabled={i > 0}
             aria-current={i === 0 ? "page" : undefined}
+            className="justify-between"
           >
             {entry}
             {i > 0 && <span className="caption muted">Later</span>}

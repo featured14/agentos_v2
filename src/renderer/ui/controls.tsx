@@ -38,7 +38,7 @@ export function Field({
 }) {
   const id = useId();
   return (
-    <div className="field">
+    <div className="flex min-w-0 flex-1 flex-col gap-2">
       <Label htmlFor={id}>{label}</Label>
       {children(id, help ? `${id}-help` : undefined)}
       {help && (

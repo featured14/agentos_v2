@@ -33,12 +33,16 @@ function ColourPicker({
             key={label}
             aria-label={label}
             aria-pressed={value === color || value === label}
+            className="aria-pressed:border-ring aria-pressed:ring-[3px] aria-pressed:ring-ring/50"
             onClick={() => {
               change(color);
               setCustom(color);
             }}
           >
-            <span className="colour-dot" style={{ backgroundColor: color }} />
+            <span
+              className="block size-3.5 rounded-full"
+              style={{ backgroundColor: color }}
+            />
           </Button>
         ))}
         <Button

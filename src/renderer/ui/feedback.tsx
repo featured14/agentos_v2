@@ -1,11 +1,20 @@
 import { Bot } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Draft } from "../../shared/draft";
+import { colors, type Draft } from "../../shared/draft";
+import { Alert, AlertDescription } from "../components/ui/alert";
 import {
   Avatar as ShadcnAvatar,
   AvatarFallback,
 } from "../components/ui/avatar";
 import { Badge as ShadcnBadge } from "../components/ui/badge";
+import { cn } from "../lib/utils";
+
+const toneText: Record<string, string> = {
+  pass: "text-success",
+  warning: "text-warning",
+  fail: "text-destructive",
+  pending: "text-muted-foreground",
+};
 
 export function Badge({
   children,
@@ -15,10 +24,14 @@ export function Badge({
   tone?: string;
 }) {
   return (
-    <ShadcnBadge variant="outline" className={tone}>
+    <ShadcnBadge variant="outline" className={toneText[tone]}>
       {children}
     </ShadcnBadge>
   );
+}
+
+export function agentColour(color?: string) {
+  return color && (colors[color as keyof typeof colors] ?? color);
 }
 
 export function Avatar({
@@ -29,14 +42,12 @@ export function Avatar({
   large?: boolean;
 }) {
   return (
-    <ShadcnAvatar
-      size={large ? "lg" : "default"}
-      data-color={color}
-      style={color?.startsWith("#") ? { color } : undefined}
-      aria-hidden="true"
-    >
-      <AvatarFallback>
-        <Bot />
+    <ShadcnAvatar size={large ? "lg" : "default"} aria-hidden="true">
+      <AvatarFallback
+        className="text-primary"
+        style={{ color: agentColour(color) }}
+      >
+        <Bot className={large ? "size-5" : "size-4"} />
       </AvatarFallback>
     </ShadcnAvatar>
   );
@@ -54,10 +65,17 @@ export function Notice({
   alert?: boolean;
 }) {
   return (
-    <div className={`row notice ${tone}`} role={alert ? "alert" : undefined}>
+    <Alert
+      role={alert ? "alert" : undefined}
+      variant={tone === "fail" ? "destructive" : "default"}
+      className={cn(
+        tone === "warning" &&
+          "text-warning *:data-[slot=alert-description]:text-warning/90",
+      )}
+    >
       {icon}
-      <div>{children}</div>
-    </div>
+      <AlertDescription>{children}</AlertDescription>
+    </Alert>
   );
 }
 
@@ -73,11 +91,11 @@ export function EmptyState({
   action?: ReactNode;
 }) {
   return (
-    <section className="hero">
-      {icon}
-      <h2>{title}</h2>
-      <p className="muted">{children}</p>
-      {action}
+    <section className="m-auto flex max-w-md flex-col items-center px-4 py-8 text-center">
+      <div className="mb-5">{icon}</div>
+      <h2 className="text-3xl tracking-tight">{title}</h2>
+      <p className="mt-2 text-muted-foreground">{children}</p>
+      {action && <div className="mt-6">{action}</div>}
     </section>
   );
 }

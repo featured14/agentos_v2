@@ -7,21 +7,13 @@ import {
   type RuntimeState,
 } from "../shared/runtimes";
 import { RuntimeSettings } from "./runtime-settings";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "./components/ui/tooltip";
 import type { ChatAgent, Shell, StartupStatus } from "../shared/shell";
-import { SidebarProvider } from "./components/ui/sidebar";
+import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
 import { Button, IconButton } from "./ui/controls";
 import { Avatar, Badge, EmptyState, Notice } from "./ui/feedback";
 import { Wizard } from "./wizard";
-import "./shadcn.css";
-import "./layout.css";
 
 declare global {
   interface Window {
@@ -143,21 +135,10 @@ function App() {
   const adding = screen === "wizard";
   const readyAccount = connectedAccounts(runtimeState).length > 0;
   const settings = screen === "settings";
-  const add = readyAccount ? (
+  const add = (
     <Button onClick={() => setScreen("wizard")}>
       <Plus /> Add agent
     </Button>
-  ) : (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button aria-disabled="true" variant="outline">
-            <Plus /> Add agent
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Connect a runtime account first.</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
   const blocked =
     limited || listStatus !== "ready"
@@ -166,7 +147,7 @@ function App() {
         ? "Touch ID confirmation is unavailable on this Mac."
         : undefined;
   return (
-    <SidebarProvider className="app">
+    <SidebarProvider className="h-svh">
       <AppSidebar
         agents={agents}
         selected={agent?.id}
@@ -177,9 +158,9 @@ function App() {
         showAgents={() => setScreen("agents")}
         openAgent={setScreen}
       />
-      <main className="work">
-        <header className="work-title row spread">
-          <div className="stack headline-block">
+      <SidebarInset className="min-w-0 overflow-hidden">
+        <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
+          <div className="flex min-w-0 flex-col gap-1">
             <h1>
               {agent?.name ??
                 (adding ? "Add agent" : settings ? "Settings" : "Agents")}
@@ -194,7 +175,6 @@ function App() {
                     : "Create and open local chat agents."}
             </p>
           </div>
-          {!agent && !adding && !settings && add}
           {agent && (
             <Badge tone="pass">Active · {agents.length} of 1 agents</Badge>
           )}
@@ -219,9 +199,9 @@ function App() {
         ) : (
           <div className="work-body">
             {(limited || listStatus === "error") && (
-              <div className="shell-notice">
+              <div className="m-4">
                 <Notice icon={<TriangleAlert />} tone="warning" alert>
-                  <div className="row spread">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <p>
                       {listStatus === "error"
                         ? "The agent registry is unavailable."
@@ -242,7 +222,10 @@ function App() {
                 >
                   Your conversations with {agent.name} will appear here.
                 </EmptyState>
-                <div className="composer row spread" aria-label="Chat preview">
+                <div
+                  className="mx-auto mb-6 flex w-[min(700px,calc(100%-32px))] items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
+                  aria-label="Chat preview"
+                >
                   <div>
                     <p className="muted">Message {agent.name}…</p>
                     <p className="caption muted">
@@ -257,37 +240,42 @@ function App() {
                   />
                 </div>
               </>
-            ) : agents.length > 0 ? (
-              <div className="agent-overview stack">
+            ) : listStatus === "loading" ? (
+              <p className="m-4 text-muted-foreground" role="status">
+                Loading agents…
+              </p>
+            ) : readyAccount && agents.length > 0 ? (
+              <div className="flex w-full max-w-xl flex-col gap-3 p-8">
                 {agents.map((entry) => (
                   <Button
                     key={entry.id}
                     variant="outline"
-                    className="listing-row"
+                    className="h-auto justify-start py-2"
                     onClick={() => setScreen(entry)}
                   >
                     <Avatar color={entry.color} />
-                    <span>{entry.name}</span>
+                    <span className="flex-1 truncate text-left">
+                      {entry.name}
+                    </span>
                     <Badge tone="pass">Active</Badge>
                   </Button>
                 ))}
+                <div>{add}</div>
               </div>
-            ) : listStatus === "loading" ? (
-              <p className="shell-notice muted" role="status">
-                Loading agents…
-              </p>
             ) : (
               <EmptyState
                 title={
                   readyAccount ? "No agents yet" : "Connect a runtime first"
                 }
                 icon={
-                  <span className="glyph">
-                    <Bot aria-hidden="true" />
+                  <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
+                    <Bot aria-hidden="true" className="size-6" />
                   </span>
                 }
                 action={
-                  !readyAccount && (
+                  readyAccount ? (
+                    add
+                  ) : (
                     <Button onClick={() => setScreen("settings")}>
                       Connect a runtime
                     </Button>
@@ -301,7 +289,7 @@ function App() {
             )}
           </div>
         )}
-      </main>
+      </SidebarInset>
     </SidebarProvider>
   );
 }
