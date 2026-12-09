@@ -28,7 +28,6 @@ import {
   minHeight,
   minWidth,
   readWindowState,
-  refreshWindowOnDisplayMove,
   saveWindowState,
 } from "./window-state";
 
@@ -199,8 +198,6 @@ export function startApp(
       });
       if (state?.maximized) window.maximize();
       saveWindowState(window, statePath);
-      if (process.platform === "darwin")
-        refreshWindowOnDisplayMove(window, screen);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
       const authorize = shellAuthorization(window, url);
