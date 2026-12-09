@@ -1,4 +1,11 @@
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
@@ -8,11 +15,24 @@ import { claudeCatalog, codexCatalog } from "../src/runtimes/models";
 import {
   provider,
   type Checked,
-  type Keychain,
   type RuntimeProvider,
 } from "../src/runtimes/provider";
+import { encryptedCredentials } from "../src/runtimes/credentials";
+import { searchPaths } from "../src/main/runtime-checks";
 import { connectedAccounts, runtimeAction } from "../src/shared/runtimes";
-import { avatars, avatarUpload, videoHeader } from "../src/main/avatars";
+import {
+  avatars,
+  avatarUpload,
+  cleanAvatarDrafts,
+  videoHeader,
+} from "../src/main/avatars";
+
+const fixtureEnvCheck = `
+function envMatches(expected) {
+  return Object.keys(expected).length === Object.keys(process.env).filter(key => key !== "__CF_USER_TEXT_ENCODING").length &&
+    Object.entries(expected).every(([key, value]) => process.env[key] === value);
+}
+`;
 
 const connected: Checked = {
   identity: "fixture@example.test",
@@ -32,29 +52,23 @@ const choice = { model: "fixture-model", effort: "medium" };
 it("verifies and isolates multiple accounts, caches models, and never substitutes another binding", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentos-runtimes-"));
   const slots = new Set<string>();
-  const keychain: Keychain = {
-    read: vi.fn(async (id) => (slots.has(id) ? "fixture" : null)),
-    write: vi.fn(async (id) => {
-      slots.add(id);
-    }),
-    delete: vi.fn(async (id) => {
-      slots.delete(id);
-    }),
-  };
+  const clear = vi.fn(async ({ id }: { id: string }) => {
+    slots.delete(id);
+  });
   const check = vi.fn<RuntimeProvider["check"]>(async (account) =>
-    (await keychain.read(account.id))
+    slots.has(account.id)
       ? connected
       : { status: "needs-sign-in", identity: null, plan: null },
   );
   const provider: RuntimeProvider = {
     detect: async () => ({ path: "/fixture/cli", version: "1.2.3" }),
     signIn: async (account, bin, flow) => {
-      await keychain.write(account.id, "fixture");
+      slots.add(account.id);
       flow.verifying();
       return check(account, bin);
     },
     check,
-    clear: async (account) => keychain.delete(account.id),
+    clear,
   };
   const storage = loadStorage(
     resolve("out/storage/worker.js"),
@@ -113,7 +127,9 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
       models: connected.models,
     });
     await module.action({ type: "sign-out", id: work.id });
-    expect(keychain.delete).toHaveBeenCalledWith(work.id);
+    expect(clear).toHaveBeenCalledWith(
+      expect.objectContaining({ id: work.id }),
+    );
     expect(await module.eligible(binding)).toBe(false);
     expect(await module.withBinding(binding, async () => true)).toBeUndefined();
     expect(await module.eligible({ ...binding, accountId: personal.id })).toBe(
@@ -263,7 +279,7 @@ it("checks clip signatures and stores each validated state under a managed agent
     expect(await readFile(join(dir, "avatars/fixture/listening.mp4"))).toEqual(
       Buffer.from(bytes),
     );
-    await manager.discard(id);
+    await media.discardStaged();
     expect(() => manager.resolve({ listening: id })).toThrow();
   } finally {
     await manager.stop();
@@ -276,16 +292,21 @@ it("runs Codex sign-in and paginated model listing in the selected isolated home
   const id = "32fb52ef-0cbc-4c62-9aa9-ce52787cdfea";
   const expectedHome = join(dir, "runtime-accounts", "codex", id);
   const bin = join(dir, "fixture");
-  const keychain = { read: vi.fn(), write: vi.fn(), delete: vi.fn() };
+  const credentials = {
+    requireEncryption: vi.fn(),
+    read: vi.fn(),
+    write: vi.fn(),
+  };
   try {
     await writeFile(
       bin,
       `#!${process.execPath}
 const readline = require("node:readline");
 const fs = require("node:fs");
+${fixtureEnvCheck}
 const home = ${JSON.stringify(expectedHome)};
 if (process.cwd() !== fs.realpathSync(home) || process.env.HOME !== home || process.env.CODEX_HOME !== home) process.exit(1);
-if (process.env.OPENAI_API_KEY || !process.argv.includes('cli_auth_credentials_store="file"')) process.exit(2);
+if (!envMatches({PATH: ${JSON.stringify(searchPaths().join(":"))}, LANG:"en_US.UTF-8", HOME:home, TMPDIR:home, CODEX_HOME:home}) || !process.argv.includes('cli_auth_credentials_store="file"')) process.exit(2);
 if (process.argv.includes("login")) {
   fs.writeFileSync("fixture-sign-in", "present");
   process.exit(0);
@@ -310,7 +331,7 @@ readline.createInterface({input:process.stdin}).on("line", line => {
 `,
       { mode: 0o700 },
     );
-    const runtime = provider(dir, dir, keychain);
+    const runtime = provider(dir, dir, credentials);
     const profile = { id, runtime: "codex" as const };
     const result = await runtime.signIn(profile, bin, {
       signal: new AbortController().signal,
@@ -327,8 +348,153 @@ readline.createInterface({input:process.stdin}).on("line", line => {
     await expect(
       readFile(join(expectedHome, "fixture-sign-in")),
     ).rejects.toMatchObject({ code: "ENOENT" });
-    expect(keychain.read).not.toHaveBeenCalled();
+    expect(credentials.read).not.toHaveBeenCalled();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("removes abandoned draft directories without deleting saved avatars", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentos-avatar-cleanup-"));
+  try {
+    const leftover = join(dir, "avatar-draft-fixture");
+    const saved = join(dir, "avatars");
+    await mkdir(leftover);
+    await mkdir(saved);
+    await cleanAvatarDrafts(dir);
+    await expect(stat(leftover)).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await stat(saved)).isDirectory()).toBe(true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("fails clearly before launching Claude when credential encryption is unavailable", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentos-no-encryption-"));
+  const storage = {
+    isEncryptionAvailable: () => false,
+    encryptString: vi.fn(),
+    decryptString: vi.fn(),
+  };
+  try {
+    await expect(
+      provider(dir, dir, encryptedCredentials(storage)).signIn(
+        { id: "fixture", runtime: "claude" },
+        "/not-a-runtime",
+        {
+          signal: new AbortController().signal,
+          waitForCode: vi.fn(),
+          verifying: vi.fn(),
+        },
+      ),
+    ).rejects.toThrow("Claude credential encryption is unavailable");
+    expect(storage.encryptString).not.toHaveBeenCalled();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform !== "darwin")(
+  "captures a Claude token via the built PTY and browser-code prompt, then persists, verifies and lists its models",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentos-claude-provider-"));
+    const profile = { id: "fixture", runtime: "claude" as const };
+    const home = join(dir, "runtime-accounts", "claude", profile.id);
+    const bin = join(dir, "claude");
+    const dialog = join(dir, "dialog");
+    const blob = Buffer.from("mock encrypted bytes");
+    const token = ["sk", "ant", "oat01", "z".repeat(44)].join("-");
+    const storage = {
+      isEncryptionAvailable: () => true,
+      encryptString: vi.fn(() => blob),
+      decryptString: vi.fn(() => token),
+    };
+    const fixture = `#!${process.execPath}
+${fixtureEnvCheck}
+const fs = require("node:fs");
+const home = ${JSON.stringify(home)};
+if (process.cwd() !== fs.realpathSync(home)) process.exit(1);
+const base = {PATH:${JSON.stringify(searchPaths().join(":"))}, LANG:"en_US.UTF-8", HOME:home, TMPDIR:home,
+  CLAUDE_CONFIG_DIR:home, DISABLE_AUTOUPDATER:"1", DISABLE_TELEMETRY:"1"};
+const token = ${JSON.stringify(token)};
+const emit = message => process.stdout.write(JSON.stringify(message) + "\\n");
+`;
+    try {
+      await writeFile(
+        dialog,
+        fixture +
+          `
+if (!envMatches(base) || process.argv[2] !== "-e" || !process.argv[3].includes("with hidden answer")) process.exit(2);
+console.log("browser-fixture-code");
+`,
+        { mode: 0o700 },
+      );
+      await writeFile(
+        bin,
+        fixture +
+          `
+const args = process.argv.slice(2);
+if (args[0] === "setup-token") {
+  if (!envMatches({...base, TERM:"xterm-256color"}) || !process.stdout.isTTY) process.exit(3);
+  console.log("sk-ant-oat01-short\\nStore this token securely\\nPaste code here");
+  const readline = require("node:readline");
+  readline.createInterface({input:process.stdin}).once("line", line => {
+    if (line !== "browser-fixture-code") process.exit(4);
+    console.log("\\x1b[32m" + token + "\\x1b[0m\\nStore this token securely");
+  });
+} else {
+  if (!envMatches({...base, CLAUDE_CODE_OAUTH_TOKEN:token}) || !args.includes("--print")) process.exit(5);
+  if (args.includes("--input-format")) {
+    const query = JSON.parse(fs.readFileSync(0, "utf8"));
+    if (query.request?.subtype !== "initialize") process.exit(6);
+    emit({type:"control_response", response:{subtype:"success", request_id:"models", response:{
+      account:{email:"fixture@example.test"},
+      models:[{value:"live-fixture", displayName:"Live fixture", supportedEffortLevels:["medium","high"]}]
+    }}});
+  } else {
+    if (!args.includes("--max-turns")) process.exit(7);
+    emit({type:"result", subtype:"success", is_error:false});
+  }
+}
+`,
+        { mode: 0o700 },
+      );
+
+      const runtime = provider(
+        dir,
+        resolve("out/core"),
+        encryptedCredentials(storage),
+        dialog,
+      );
+      const waitForCode = vi.fn((submit: () => Promise<void>) => {
+        void submit();
+      });
+      const verifying = vi.fn();
+      const result = await runtime.signIn(profile, bin, {
+        signal: AbortSignal.timeout(4000),
+        waitForCode,
+        verifying,
+      });
+      expect(waitForCode).toHaveBeenCalledTimes(1);
+      expect(verifying).toHaveBeenCalledTimes(1);
+      expect(storage.encryptString).toHaveBeenCalledWith(token);
+      expect(storage.decryptString).toHaveBeenCalledWith(blob);
+      const credential = join(home, "token.enc");
+      expect(await readFile(credential)).toEqual(blob);
+      expect((await stat(credential)).mode & 0o777).toBe(0o600);
+      expect(result).toMatchObject({
+        status: "connected",
+        identity: "fixture@example.test",
+        models: [{ id: "live-fixture", efforts: ["medium", "high"] }],
+      });
+      expect(await runtime.check(profile, bin)).toEqual(result);
+      await runtime.clear(profile);
+      await expect(stat(credential)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await runtime.check(profile, bin)).toMatchObject({
+        status: "needs-sign-in",
+      });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);

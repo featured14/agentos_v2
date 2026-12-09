@@ -54,7 +54,10 @@ actor, time, target and before/after grants. Do not let an editable referenced
 object silently change an active definition's authority. Treat prompt/skill
 edits as behavior changes, not policy edits.
 
-Account IDs point to opaque Keychain references, never secret values. Seatbelt
+Account IDs are opaque credential references, never secret values. Claude
+credentials are encrypted in the main process with Electron safeStorage, whose
+key lives in the macOS Keychain. Codex credentials stay in isolated per-account
+sign-in directories. Seatbelt
 cannot restrict Keychain access by item. Deny agent access to `securityd` and
 Keychain files, including `~/Library/Keychains`. Only the trusted host retrieves
 credentials. Supply only the selected account's credential at launch, for

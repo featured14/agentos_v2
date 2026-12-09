@@ -140,7 +140,8 @@ The runtimes module detects installed CLIs independently of account health. Its
 SQLite tables contain account metadata, last check results, cached per-account
 model/effort capabilities and defaults for new agents. The account ID is the
 opaque credential reference. Claude OAuth setup tokens live in a per-account
-macOS Keychain item accessed by the kernel's native helper. Codex uses a
+file encrypted in the main process with Electron safeStorage, whose key lives
+in the macOS Keychain. Codex uses a
 dedicated, file-backed sign-in directory inside userData and does not import
 the user's global CLI sign-in. Provider output stays in the kernel. Any
 browser verification code that Claude requests is entered in a native prompt.

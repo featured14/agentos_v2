@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, session } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
@@ -6,20 +6,17 @@ import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
 import { StartupChecks } from "../core/startup";
 import { loadRuntimes, runtimeManifest } from "../runtimes/module";
-import {
-  macKeychain,
-  provider,
-  type RuntimeProvider,
-} from "../runtimes/provider";
+import { provider, type RuntimeProvider } from "../runtimes/provider";
+import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeAction } from "../shared/runtimes";
-import { avatars } from "./avatars";
+import { avatars, cleanAvatarDrafts } from "./avatars";
 import { sandboxCheck } from "./runtime-checks";
 import {
   installAgentIpc,
   shellAuthorization,
   type Confirmation,
 } from "./agent-ipc";
-import { channels } from "../shared/shell";
+import { channels, type StartupStatus } from "../shared/shell";
 
 export function startApp(
   confirmation: Confirmation,
@@ -29,12 +26,7 @@ export function startApp(
   createProvider: (data: string, helpers: string) => RuntimeProvider = (
     data,
     helpers,
-  ) =>
-    provider(
-      data,
-      helpers,
-      macKeychain(join(helpers, "runtime-keychain"), data),
-    ),
+  ) => provider(data, helpers, encryptedCredentials(safeStorage)),
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -172,6 +164,8 @@ export function startApp(
         return;
       }
       if (stopping) return;
+      await cleanAvatarDrafts(app.getPath("userData"));
+      if (stopping) return;
       beginChecks();
       const window = createWindow({
         title: "AgentOS v2",
@@ -190,13 +184,16 @@ export function startApp(
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
       const authorize = shellAuthorization(window, url);
-      ipcMain.handle(channels.checks, (event, ...args: unknown[]) => {
-        authorize(event, args, 0);
-        return {
-          checks: checks.status,
-          confirmationAvailable: confirmation.available(),
-        };
-      });
+      ipcMain.handle(
+        channels.checks,
+        (event, ...args: unknown[]): StartupStatus => {
+          authorize(event, args, 0);
+          return {
+            checks: checks.status,
+            confirmationAvailable: confirmation.available(),
+          };
+        },
+      );
       ipcMain.handle(channels.retry, (event, ...args: unknown[]) => {
         authorize(event, args, 0);
         beginChecks();

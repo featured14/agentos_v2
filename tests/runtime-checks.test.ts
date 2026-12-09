@@ -1,7 +1,8 @@
+import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
-import { detectRuntime } from "../src/main/runtime-checks";
+import { detectRuntime, searchPaths } from "../src/main/runtime-checks";
 
 const { spawn, signalGroup } = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -28,7 +29,10 @@ it("kills the entire detached CLI process group on timeout, even if its wrapper 
     expect(spawn).toHaveBeenCalledWith(
       path,
       ["--version"],
-      expect.objectContaining({ detached: true }),
+      expect.objectContaining({
+        detached: true,
+        env: { PATH: searchPaths().join(":"), HOME: homedir() },
+      }),
     );
     expect(signalGroup).toHaveBeenCalledWith(child.pid, "SIGKILL");
     expect(child.stdout.destroyed).toBe(true);

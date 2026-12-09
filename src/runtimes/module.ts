@@ -12,6 +12,7 @@ import {
   type Selection,
 } from "../shared/runtimes";
 import type { loadStorage } from "../storage/module";
+import { CredentialEncryptionUnavailable } from "./credentials";
 import type { Checked, RuntimeProvider } from "./provider";
 
 export const runtimeManifest: Manifest = {
@@ -147,7 +148,7 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
           ),
         );
         login = null;
-      } catch {
+      } catch (error) {
         const cleaned =
           !provisioning ||
           (await provider.clear(account).then(
@@ -174,7 +175,9 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
                 runtime,
                 phase: "error",
                 error: removed
-                  ? "Sign-in could not be verified. Check the browser and CLI, then try again."
+                  ? error instanceof CredentialEncryptionUnavailable
+                    ? error.message
+                    : "Sign-in could not be verified. Check the browser and CLI, then try again."
                   : "Credential cleanup failed. Remove the account before trying again.",
               };
       } finally {

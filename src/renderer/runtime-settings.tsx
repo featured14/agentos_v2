@@ -391,7 +391,7 @@ export function RuntimeSettings({
                 ))}
                 <p className="caption muted">
                   {runtime === "claude"
-                    ? "Tokens are stored in macOS Keychain."
+                    ? "Tokens are encrypted using a key stored in macOS Keychain."
                     : "Each account uses its own local Codex sign-in directory."}
                 </p>
               </section>

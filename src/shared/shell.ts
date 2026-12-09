@@ -20,8 +20,6 @@ export interface CheckResult {
 }
 
 export interface StartupStatus {
-  runtimes: "shell:runtimes";
-  runtimeAction: "shell:runtime-action";
   checks: ({ id: string; label: string } & CheckResult)[];
   confirmationAvailable: boolean;
 }

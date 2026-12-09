@@ -11,7 +11,7 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { loadStorage } from "../storage/module";
-import { draft } from "../shared/draft";
+import { draft, type Draft } from "../shared/draft";
 import {
   channels,
   type Activation,
@@ -53,6 +53,7 @@ export function installAgentIpc(
   let picking = false;
   let activating = false;
   let uploading = false;
+  let completed: Draft | undefined;
   ipcMain.handle(channels.avatarStage, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
     const parsed = avatarUpload.safeParse(args[0]);
@@ -152,6 +153,20 @@ export function installAgentIpc(
             error:
               "Connect a runtime account and choose one of its supported models first.",
           };
+        const id = revisionId;
+        const agent = {
+          id,
+          name,
+          color: settings.color,
+          runtime: settings.runtime,
+        };
+        const existing = await registry.get(id, revisionId);
+        if (
+          existing?.agent.enabled &&
+          existing.agent.activeRevisionId === revisionId &&
+          isDeepStrictEqual(completed, parsed.data)
+        )
+          return { agent };
         const media = clips.resolve(avatars);
         const grants = [];
         for (const { id, mode } of folders) {
@@ -162,13 +177,11 @@ export function installAgentIpc(
             };
           grants.push({ path, mode });
         }
-        const id = revisionId;
         const definition = {
           name,
           kind: "main" as const,
           config: { ...settings, folders: grants, avatars: media.refs },
         };
-        const existing = await registry.get(id, revisionId);
         if (
           existing &&
           !isDeepStrictEqual(existing.revision?.definition, definition)
@@ -185,12 +198,6 @@ export function installAgentIpc(
           if (page.length < 100) break;
           after = page.at(-1)?.id;
         }
-        const agent = {
-          id,
-          name,
-          color: settings.color,
-          runtime: settings.runtime,
-        };
         if (
           existing?.agent.enabled &&
           existing.agent.activeRevisionId === revisionId
@@ -225,7 +232,6 @@ export function installAgentIpc(
             settings,
             async (): Promise<Activation> => {
               if (!existing) {
-                await media.save(id);
                 await registry.create({
                   agentId: id,
                   revisionId,
@@ -234,6 +240,7 @@ export function installAgentIpc(
                   definition,
                 });
               }
+              await media.save(id);
               try {
                 await registry.activate(id, revisionId, true);
               } catch {
@@ -242,6 +249,8 @@ export function installAgentIpc(
                     "The revision was saved, but activation could not be confirmed. Retry Activate with these settings.",
                 };
               }
+              completed = parsed.data;
+              await media.discardStaged();
               return { agent };
             },
           )) ?? {

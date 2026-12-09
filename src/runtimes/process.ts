@@ -1,15 +1,17 @@
 import { spawn } from "node:child_process";
 import { signalGroup } from "../core/process-group";
 
+export type ProcessOptions = {
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  signal?: AbortSignal;
+  timeout?: number;
+};
+
 export function session<T>(
   bin: string,
   args: string[],
-  options: {
-    cwd: string;
-    env: NodeJS.ProcessEnv;
-    signal?: AbortSignal;
-    timeout?: number;
-  },
+  options: ProcessOptions,
   run: (io: {
     write(input: string): void;
     end(input?: string): void;
@@ -94,7 +96,7 @@ export function session<T>(
 export function command(
   bin: string,
   args: string[],
-  options: Parameters<typeof session>[2],
+  options: ProcessOptions,
   input?: string,
 ) {
   return session<{ code: number | null; output: string }>(

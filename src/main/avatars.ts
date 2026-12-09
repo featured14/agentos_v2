@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -33,12 +40,37 @@ export function videoHeader(ext: Upload["ext"], bytes: Buffer) {
       );
 }
 
+export async function cleanAvatarDrafts(data: string) {
+  const entries = await readdir(data, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  await Promise.all(
+    entries
+      .filter(
+        (entry) =>
+          entry.isDirectory() && entry.name.startsWith("avatar-draft-"),
+      )
+      .map((entry) =>
+        rm(join(data, entry.name), { recursive: true, force: true }),
+      ),
+  );
+}
+
 export function avatars(data: string) {
   let directory: Promise<string> | undefined;
   const staged = new Map<
     string,
     { state: Upload["state"]; ext: Upload["ext"]; path: string }
   >();
+  async function discard(id: string) {
+    const entry = staged.get(id);
+    if (!entry) return;
+    await rm(entry.path, { force: true });
+    staged.delete(id);
+  }
   return {
     async stage({ state, ext, bytes }: Upload) {
       if (!videoHeader(ext, Buffer.from(bytes)))
@@ -60,12 +92,7 @@ export function avatars(data: string) {
       }
       return id;
     },
-    async discard(id: string) {
-      const entry = staged.get(id);
-      if (!entry) return;
-      await rm(entry.path, { force: true });
-      staged.delete(id);
-    },
+    discard,
     resolve(input: Draft["avatars"]) {
       const files = avatarStates.flatMap((state) => {
         const id = input?.[state];
@@ -73,7 +100,7 @@ export function avatars(data: string) {
         const entry = staged.get(id);
         if (!entry || entry.state !== state)
           throw new Error("Select the clip again.");
-        return [entry];
+        return [{ ...entry, id }];
       });
       return {
         refs: Object.fromEntries(files.map(({ state, ext }) => [state, ext])),
@@ -81,8 +108,16 @@ export function avatars(data: string) {
           if (!files.length) return;
           const destination = join(data, "avatars", id);
           await mkdir(destination, { recursive: true, mode: 0o700 });
-          for (const { state, ext, path } of files)
-            await copyFile(path, join(destination, `${state}.${ext}`));
+          try {
+            for (const { state, ext, path } of files)
+              await copyFile(path, join(destination, `${state}.${ext}`));
+          } catch (error) {
+            await rm(destination, { recursive: true, force: true });
+            throw error;
+          }
+        },
+        async discardStaged() {
+          await Promise.allSettled(files.map(({ id }) => discard(id)));
         },
       };
     },
