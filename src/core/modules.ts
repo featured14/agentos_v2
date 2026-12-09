@@ -1,3 +1,4 @@
+import type { CheckProvider } from "./startup";
 import type { ModuleHealth } from "../shared/status";
 
 export interface Manifest {
@@ -17,6 +18,7 @@ export interface Module {
 
 export interface Definition {
   manifest: Manifest;
+  checks?: readonly CheckProvider[];
   load(): Module | Promise<Module>;
 }
 
@@ -30,6 +32,10 @@ export class ModuleRegistry {
       if (this.definitions.has(id)) throw new Error(`Duplicate module: ${id}`);
       this.definitions.set(id, definition);
     }
+  }
+
+  get checks() {
+    return [...this.definitions.values()].flatMap(({ checks }) => checks ?? []);
   }
 
   private order(): Definition[] {

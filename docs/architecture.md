@@ -1,18 +1,19 @@
 # AgentOS v2 core
 
 ```text
-React status window → sandboxed preload → Electron kernel
+React setup shell → sandboxed preload → Electron kernel
                                            ├─ module registry and lifecycle
                                            ├─ async bus → storage worker → SQLite
                                            └─ process supervisor
                                                 ├─ IPC → agent A (POSIX group A)
-                                                │         └─ demo run children
+                                                │         └─ run children
                                                 └─ IPC → agent B (POSIX group B)
-                                                          └─ demo run children
+                                                          └─ run children
 ```
 
 The kernel owns composition, lifecycle and the status and stop endpoints. The
-first feature module is the echo demo. Agents execute in separate Node-mode
+shell uses the agent registry to save and activate definitions. Activation does
+not start a process. When launched by the supervisor, agent hosts execute in separate Node-mode
 children, not Electron utility processes, because Node spawn supports detached
 POSIX process groups. Subagents inherit the agent's group.
 There is no shared application state between agent hosts. This is crash isolation for trusted code, not an OS security sandbox. Processes that
@@ -77,8 +78,8 @@ The worker opens `agentos.db` under Electron’s userData directory and runs
 `PRAGMA quick_check` before enabling writes. It uses WAL, foreign keys, a
 1.5-second busy timeout and `synchronous=FULL` for durability. A failed
 integrity check, migration or worker exit leaves storage degraded and write
-requests unavailable. The status window reports the failure and the echo demo
-does not depend on storage.
+requests unavailable. The startup screen reports the failure. The shell can
+continue in limited mode, but activation remains unavailable.
 
 Modules keep numbered, append-only SQL migrations in their own folders. The
 storage worker registers those manifests and runs them in dependency order.

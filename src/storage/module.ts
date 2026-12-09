@@ -79,6 +79,13 @@ export function loadStorage(workerPath: string, databasePath: string) {
       return failure;
     },
     health: (): "healthy" | "degraded" => (ready ? "healthy" : "degraded"),
+    async retry() {
+      if (ready) return;
+      await this.stop();
+      startup = shutdown = undefined;
+      failure = null;
+      await this.start();
+    },
     start() {
       startup ??= new Promise<void>((resolve) => {
         let peer: Worker;

@@ -1,3 +1,6 @@
 node_modules/
 out/
 .npm-cache/
+test-results/
+playwright-report/
+.test-build/

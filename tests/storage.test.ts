@@ -407,4 +407,41 @@ describe("storage worker bus", () => {
       await storage.stop();
     }
   });
+  it("rechecks integrity and migrations after an unavailable store is repaired", async () => {
+    writeFileSync(path, Buffer.alloc(4096, 1));
+    const storage = open();
+    try {
+      await storage.start();
+      expect(storage.health()).toBe("degraded");
+      rmSync(path);
+      await storage.retry();
+      expect(storage.health()).toBe("healthy");
+      expect(storage.failure).toBeNull();
+      const entry = await storage.registry.create({
+        ...draft,
+        agentId: randomUUID(),
+        revisionId: randomUUID(),
+        definition: {
+          name: "Mira",
+          kind: "main",
+          config: {
+            preset: "personal",
+            color: "Teal",
+            persona: "Help with research.",
+            runtime: "codex",
+            model: "gpt-5.4",
+            effort: "medium",
+            fullAccess: false,
+            folders: [{ path: root, mode: "read" }],
+          },
+        },
+      });
+      await storage.registry.activate(entry.agentId, entry.id, true);
+      expect((await storage.registry.get(entry.agentId))?.revision).toEqual(
+        entry,
+      );
+    } finally {
+      await storage.stop();
+    }
+  });
 });
