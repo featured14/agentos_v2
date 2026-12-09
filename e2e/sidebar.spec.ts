@@ -518,3 +518,48 @@ test(
     await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
   },
 );
+
+test(
+  "hover follows scrolling and replacement under a stationary pointer",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    await page.evaluate(() => {
+      const list = document.createElement("div");
+      list.dataset.testid = "hover-list";
+      list.style.cssText =
+        "position: fixed; top: 100px; left: 300px; width: 180px; height: 40px; overflow: auto; z-index: 1000";
+      for (const label of ["First row", "Second row"]) {
+        const row = document.createElement("button");
+        row.textContent = label;
+        row.style.cssText = "display: block; width: 100%; height: 40px";
+        list.append(row);
+      }
+      document.body.append(list);
+    });
+
+    const list = page.getByTestId("hover-list");
+    const first = list.getByRole("button", { name: "First row" });
+    const second = list.getByRole("button", { name: "Second row" });
+    await first.hover();
+    await expect(first).toHaveAttribute("data-hover", "");
+
+    await page.mouse.wheel(0, 40);
+    await expect(second).toHaveAttribute("data-hover", "");
+    await expect(first).not.toHaveAttribute("data-hover");
+
+    const detached = await second.evaluateHandle((row) => {
+      const replacement = row.cloneNode() as HTMLButtonElement;
+      replacement.removeAttribute("data-hover");
+      replacement.textContent = "Replacement row";
+      row.replaceWith(replacement);
+      return row;
+    });
+    await expect(
+      list.getByRole("button", { name: "Replacement row" }),
+    ).toHaveAttribute("data-hover", "");
+    expect(
+      await detached.evaluate((row) => row.hasAttribute("data-hover")),
+    ).toBe(false);
+    await detached.dispose();
+  },
+);
