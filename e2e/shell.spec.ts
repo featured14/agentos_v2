@@ -102,7 +102,6 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       page.getByRole("button", { name: "Collapse sidebar" }),
     ).toHaveAttribute("aria-expanded", "true");
     await capture("02-empty", app);
-    const main = page.getByRole("main");
     const gap = page.locator('[data-slot="sidebar-gap"]');
     const sidebar = page.getByRole("complementary", {
       name: "AgentOS sidebar",
@@ -125,21 +124,6 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(gap).toHaveAttribute("data-width-duration", /^0\.2/);
     await page.mouse.move(400, 180);
     await capture("02b-rail", app);
-    const before = await main.boundingBox();
-    await page.mouse.move(400, 180);
-    await sidebar.hover();
-    await expect
-      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
-      .toBe(256);
-    expect(await main.boundingBox()).toEqual(before);
-    await capture("03-overlay", app);
-    // The hover overlay closes when the pointer leaves it.
-    await page.mouse.move(400, 180);
-    await expect
-      .poll(async () =>
-        Math.abs(((await sidebar.boundingBox())?.width ?? 0) - 48),
-      )
-      .toBeLessThanOrEqual(1);
 
     const addAgent = page.getByRole("button", { name: "Add agent" });
     const agents = sidebar.getByRole("region", { name: "Agents" });
@@ -170,9 +154,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(addAgent).toHaveCount(1);
     await capture("03c-no-agents", app);
     await addAgent.click();
-    // The collapsed rail shows the Agents label once hovered open.
-    await sidebar.hover();
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(
       page.getByRole("heading", { name: "No agents yet" }),
     ).toBeVisible();
@@ -266,8 +250,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
     ).toEqual(avatarClip);
     await capture("07-chat", app);
-    await sidebar.hover();
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(
       page.getByRole("main").getByRole("button", { name: /Mira/ }),
     ).toBeVisible();

@@ -57,7 +57,6 @@ export function AppSidebar({
   return (
     <Sidebar
       collapsible="icon"
-      expandOnHover
       role="complementary"
       aria-label="AgentOS sidebar"
     >
@@ -92,6 +91,7 @@ export function AppSidebar({
                         item === "Settings" ? item : `${item} · Coming later`
                       }
                       aria-disabled={!enabled}
+                      className="aria-disabled:pointer-events-auto aria-disabled:hover:bg-transparent aria-disabled:hover:text-inherit aria-disabled:active:bg-transparent aria-disabled:active:text-inherit"
                       isActive={item === "Settings" && settingsOpen}
                       tooltip={item === "Settings" ? item : `${item} · Later`}
                       onClick={enabled ? showSettings : undefined}
