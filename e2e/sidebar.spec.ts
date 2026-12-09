@@ -31,88 +31,100 @@ const test = base.extend<{ sidebarPage: Page }>({
   },
 });
 
-test("logo hover opens an overlay with a stationary toggle that pins it", async ({
-  sidebarPage: page,
-}) => {
-  const sidebar = page.getByRole("complementary", { name: "AgentOS sidebar" });
-  const dock = page.locator(".nav-dock");
-  const main = page.getByRole("main");
-  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
-  const expand = page.getByRole("button", { name: "Expand sidebar" });
-  const logo = page.getByRole("img", { name: "AgentOS", exact: true });
-  const arrow = sidebar.locator(".sidebar-toggle-arrow");
-  const pinnedToggle = await collapse.boundingBox();
-  const pinnedLogo = await logo.boundingBox();
-  expect(pinnedToggle!.x + pinnedToggle!.width).toBeLessThanOrEqual(
-    pinnedLogo!.x,
-  );
-  await expect(arrow).toHaveAttribute("data-direction", "left");
-  await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
-  await collapse.click();
-  await expect(sidebar).toHaveCSS("width", "58px");
-  const toggle = await expand.boundingBox();
-  expect(toggle?.x).toBe(pinnedToggle?.x);
-  await expect(arrow).toHaveAttribute("data-direction", "right");
-  await expect(arrow).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
-  const content = await main.boundingBox();
-  await logo.hover();
-  await expect(sidebar).toHaveCSS("width", "228px");
-  await expect(dock).toHaveAttribute("data-pinned", "false");
-  expect(await main.boundingBox()).toEqual(content);
-  expect(await expand.boundingBox()).toEqual(toggle);
-  await expect(arrow).toHaveAttribute("data-direction", "right");
-  await expand.click();
-  await expect(dock).toHaveAttribute("data-pinned", "true");
-  await expect(dock).toHaveCSS("width", "228px");
-  await expect(sidebar).toHaveCSS("width", "228px");
-  await expect(arrow).toHaveAttribute("data-direction", "left");
-  await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
-  expect((await collapse.boundingBox())?.x).toBe(pinnedToggle?.x);
+const coverage = { tag: ["@renderer"] };
 
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
-  await expect(sidebar).toHaveCSS("width", "58px");
-  await expand.click();
-  await expect(dock).toHaveAttribute("data-pinned", "true");
-});
-
-test("moving from nav items to the logo keeps the overlay open", async ({
-  sidebarPage: page,
-}) => {
-  const sidebar = page.getByRole("complementary", { name: "AgentOS sidebar" });
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
-  await expect(sidebar).toHaveCSS("width", "58px");
-  await page.getByRole("button", { name: "Agents", exact: true }).hover();
-  await expect(sidebar).toHaveCSS("width", "228px");
-  const transitions = await sidebar.evaluateHandle((element) => {
-    const records: string[] = [];
-    new MutationObserver((changes) => {
-      for (const change of changes) records.push(change.oldValue ?? "");
-    }).observe(element, {
-      attributes: true,
-      attributeFilter: ["data-expanded"],
-      attributeOldValue: true,
+test(
+  "logo hover opens an overlay with a stationary toggle that pins it",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = page.getByRole("complementary", {
+      name: "AgentOS sidebar",
     });
-    return records;
-  });
-  await page.getByRole("img", { name: "AgentOS", exact: true }).hover();
-  await expect(sidebar).toHaveAttribute("data-expanded", "true");
-  await page.getByRole("heading", { name: "No agents yet" }).hover();
-  await expect(sidebar).toHaveCSS("width", "58px");
-  expect(await transitions.jsonValue()).toEqual(["true"]);
-  await transitions.dispose();
-});
+    const dock = page.locator(".nav-dock");
+    const main = page.getByRole("main");
+    const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    const logo = page.getByRole("img", { name: "AgentOS", exact: true });
+    const arrow = sidebar.locator(".sidebar-toggle-arrow");
+    const pinnedToggle = await collapse.boundingBox();
+    const pinnedLogo = await logo.boundingBox();
+    expect(pinnedToggle!.x + pinnedToggle!.width).toBeLessThanOrEqual(
+      pinnedLogo!.x,
+    );
+    await expect(arrow).toHaveAttribute("data-direction", "left");
+    await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    await collapse.click();
+    await expect(sidebar).toHaveCSS("width", "58px");
+    const toggle = await expand.boundingBox();
+    expect(toggle?.x).toBe(pinnedToggle?.x);
+    await expect(arrow).toHaveAttribute("data-direction", "right");
+    await expect(arrow).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
+    const content = await main.boundingBox();
+    await logo.hover();
+    await expect(sidebar).toHaveCSS("width", "228px");
+    await expect(dock).toHaveAttribute("data-pinned", "false");
+    expect(await main.boundingBox()).toEqual(content);
+    expect(await expand.boundingBox()).toEqual(toggle);
+    await expect(arrow).toHaveAttribute("data-direction", "right");
+    await expand.click();
+    await expect(dock).toHaveAttribute("data-pinned", "true");
+    await expect(dock).toHaveCSS("width", "228px");
+    await expect(sidebar).toHaveCSS("width", "228px");
+    await expect(arrow).toHaveAttribute("data-direction", "left");
+    await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    expect((await collapse.boundingBox())?.x).toBe(pinnedToggle?.x);
 
-test("the sidebar toggle is keyboard accessible", async ({
-  sidebarPage: page,
-}) => {
-  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
-  const expand = page.getByRole("button", { name: "Expand sidebar" });
-  await page.keyboard.press("Tab");
-  await expect(collapse).toBeFocused();
-  await page.keyboard.press("Space");
-  await expect(expand).toBeFocused();
-  await expect(expand).toHaveAttribute("aria-expanded", "false");
-  await page.keyboard.press("Enter");
-  await expect(collapse).toBeFocused();
-  await expect(collapse).toHaveAttribute("aria-expanded", "true");
-});
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(sidebar).toHaveCSS("width", "58px");
+    await expand.click();
+    await expect(dock).toHaveAttribute("data-pinned", "true");
+  },
+);
+
+test(
+  "moving from nav items to the logo keeps the overlay open",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = page.getByRole("complementary", {
+      name: "AgentOS sidebar",
+    });
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(sidebar).toHaveCSS("width", "58px");
+    await page.getByRole("button", { name: "Agents", exact: true }).hover();
+    await expect(sidebar).toHaveCSS("width", "228px");
+    const transitions = await sidebar.evaluateHandle((element) => {
+      const records: string[] = [];
+      new MutationObserver((changes) => {
+        for (const change of changes) records.push(change.oldValue ?? "");
+      }).observe(element, {
+        attributes: true,
+        attributeFilter: ["data-expanded"],
+        attributeOldValue: true,
+      });
+      return records;
+    });
+    await page.getByRole("img", { name: "AgentOS", exact: true }).hover();
+    await expect(sidebar).toHaveAttribute("data-expanded", "true");
+    await page.getByRole("heading", { name: "No agents yet" }).hover();
+    await expect(sidebar).toHaveCSS("width", "58px");
+    expect(await transitions.jsonValue()).toEqual(["true"]);
+    await transitions.dispose();
+  },
+);
+
+test(
+  "the sidebar toggle is keyboard accessible",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    await page.keyboard.press("Tab");
+    await expect(collapse).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(expand).toBeFocused();
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
+    await page.keyboard.press("Enter");
+    await expect(collapse).toBeFocused();
+    await expect(collapse).toHaveAttribute("aria-expanded", "true");
+  },
+);
