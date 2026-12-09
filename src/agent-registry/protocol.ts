@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { config, name } from "../shared/draft";
 
 // No arbitrary settings, environment variables, or credential values.
 // Keychain references are broker-issued IDs, not user-supplied lookup strings.
 const definition = z.strictObject({
-  name: z.string().trim().min(1).max(100),
+  name,
   kind: z.enum(["main", "delegated"]),
+  config: config.optional(),
   keychainRef: z.uuid().optional(),
 });
 const agentId = z.uuid();

@@ -2,3 +2,6 @@ node_modules/
 out/
 .npm-cache/
 package-lock.json
+test-results/
+playwright-report/
+.test-build/

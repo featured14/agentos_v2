@@ -28,15 +28,6 @@ export const controlCommand = z.discriminatedUnion("type", [
     runId,
   }),
 ]);
-export const shellCommand = z.union([
-  controlCommand,
-  z.strictObject({
-    type: z.literal("demoRun"),
-    agentId,
-    wallMs: wallTime.optional(),
-  }),
-]);
-export type ShellCommand = z.infer<typeof shellCommand>;
 
 export const agentRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start"), settings: runSettings }),

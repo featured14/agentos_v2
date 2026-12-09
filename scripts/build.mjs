@@ -20,6 +20,17 @@ await build({
   external: ["electron"],
   target: "node22",
 });
+if (process.argv.includes("--e2e")) {
+  await build({
+    entryPoints: ["e2e/main.ts"],
+    outfile: ".test-build/e2e.js",
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    external: ["electron"],
+    target: "node22",
+  });
+}
 await build({
   entryPoints: ["src/renderer/index.tsx"],
   outfile: "out/renderer/index.js",

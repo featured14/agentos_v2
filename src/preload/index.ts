@@ -1,14 +1,11 @@
 import { contextBridge, ipcRenderer } from "electron";
-import {
-  statusChannel,
-  controlChannel,
-  type CoreStatus,
-} from "../shared/status";
+import { channels, type Shell } from "../shared/shell";
 
-import type { ShellCommand } from "../shared/agent-protocol";
-
-contextBridge.exposeInMainWorld("core", {
-  control: (command: ShellCommand): Promise<boolean> =>
-    ipcRenderer.invoke(controlChannel, command),
-  status: (): Promise<CoreStatus> => ipcRenderer.invoke(statusChannel),
-});
+const shell: Shell = {
+  checks: () => ipcRenderer.invoke(channels.checks),
+  retry: () => ipcRenderer.invoke(channels.retry),
+  agents: () => ipcRenderer.invoke(channels.agents),
+  folder: () => ipcRenderer.invoke(channels.folder),
+  activate: (draft) => ipcRenderer.invoke(channels.activate, draft),
+};
+contextBridge.exposeInMainWorld("shell", shell);
