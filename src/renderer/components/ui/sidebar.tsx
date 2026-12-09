@@ -160,19 +160,33 @@ function Sidebar({
 }) {
   const { state, open, peeking, setPeeking } = useSidebar();
   // AgentOS: hover-to-expand. Opens at once; closes after a short delay so
-  // brief exits (e.g. past the edge) do not flicker.
+  // brief exits (e.g. past the edge) do not flicker. Keyboard focus inside
+  // keeps it open, so a focused item never turns invisible.
   const closeTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  const hovered = React.useRef(false);
   React.useEffect(() => () => clearTimeout(closeTimer.current), []);
+  const closeSoon = (container: HTMLElement) => {
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      if (!hovered.current && !container.querySelector(":focus-visible"))
+        setPeeking(false);
+    }, 150);
+  };
   const hover =
     expandOnHover && collapsible === "icon"
       ? {
           onPointerEnter: () => {
+            hovered.current = true;
             clearTimeout(closeTimer.current);
             if (!open) setPeeking(true);
           },
-          onPointerLeave: () => {
-            clearTimeout(closeTimer.current);
-            closeTimer.current = setTimeout(() => setPeeking(false), 150);
+          onPointerLeave: (event: React.PointerEvent<HTMLDivElement>) => {
+            hovered.current = false;
+            closeSoon(event.currentTarget);
+          },
+          onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
+            if (!event.currentTarget.contains(event.relatedTarget))
+              closeSoon(event.currentTarget);
           },
         }
       : {};

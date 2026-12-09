@@ -423,3 +423,37 @@ test(
     await expect(page.getByRole("tooltip")).toHaveText("Settings");
   },
 );
+
+test(
+  "keyboard focus keeps the hover overlay open after the pointer leaves",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const agents = sidebar
+      .getByRole("region", { name: "Agents" })
+      .getByRole("button", { name: "Agents", exact: true });
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await page.mouse.move(20, 300);
+    await expect(sidebar).toHaveCSS("width", "256px");
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press("Tab");
+      if (
+        await agents.evaluate((element) => element === document.activeElement)
+      )
+        break;
+    }
+    await expect(agents).toBeFocused();
+    await page.mouse.move(600, 400);
+    // A negative check: the close delay is 150 ms, so wait past it.
+    await page.waitForTimeout(500);
+    await expect(sidebar).toHaveCSS("width", "256px");
+    await expect(agents).toBeVisible();
+    await expect(agents).toBeFocused();
+    // Once focus leaves too, the overlay closes.
+    await page.getByRole("main").click({ position: { x: 300, y: 400 } });
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await expect(agents).toBeHidden();
+  },
+);
