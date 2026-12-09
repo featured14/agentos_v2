@@ -13,7 +13,6 @@ import {
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
-  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -26,7 +25,6 @@ import { Avatar } from "./ui/feedback";
 import "./app-sidebar.css";
 
 const items = [
-  ["Agents", Bot],
   ["Tasks", ListTodo],
   ["Memory", Brain],
   ["Settings", Settings],
@@ -83,32 +81,37 @@ export function AppSidebar({
       <SidebarContent>
         <nav aria-label="Primary navigation">
           <SidebarMenu>
-            {items.map(([label, Icon], i) => (
+            {items.map(([label, Icon]) => (
               <SidebarMenuItem key={label}>
                 <SidebarMenuButton
                   type="button"
-                  isActive={i === 0}
-                  aria-label={i ? `${label} · Coming later` : label}
-                  aria-current={i ? undefined : "page"}
-                  disabled={i === 0 && working}
-                  aria-disabled={i !== 0 || undefined}
-                  onClick={i === 0 ? showAgents : undefined}
-                  tooltip={i ? `${label} · Later` : label}
+                  aria-label={`${label} · Coming later`}
+                  aria-disabled="true"
+                  tooltip={`${label} · Later`}
                 >
                   <Icon aria-hidden="true" />
                   <span className="sidebar-label">{label}</span>
-                  {i !== 0 && (
-                    <span className="sidebar-label sidebar-later">Later</span>
-                  )}
+                  <span className="sidebar-label sidebar-later">Later</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
           </SidebarMenu>
         </nav>
-        <SidebarGroup role="region" aria-label="Chat agents">
-          <SidebarGroupLabel className="overline sidebar-label">
-            Chat agents
-          </SidebarGroupLabel>
+        <SidebarGroup role="region" aria-label="Agents">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton
+                type="button"
+                aria-label="Agents"
+                disabled={working}
+                tooltip="Agents"
+                onClick={showAgents}
+              >
+                <Bot aria-hidden="true" />
+                <span className="overline sidebar-label">Agents</span>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
           {agents.length === 0 && (
             <p className="caption muted sidebar-label">0 configured</p>
           )}

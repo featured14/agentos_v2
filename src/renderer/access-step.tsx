@@ -1,7 +1,14 @@
 import { FolderOpen, Globe, Plus, X } from "lucide-react";
 import type { Draft } from "../shared/draft";
 import type { Folder } from "../shared/shell";
-import { Button, IconButton, Select, Switch } from "./ui/controls";
+import { Button, IconButton, Switch } from "./ui/controls";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
 import { Badge, Notice } from "./ui/feedback";
 
 export type PickedFolder = Folder & Draft["folders"][number];
@@ -50,9 +57,8 @@ export function AccessStep({
             <FolderOpen aria-hidden="true" />
             <span className="detail mono">{folder.path}</span>
             <Select
-              aria-label={`Permission for ${folder.path}`}
               value={folder.mode}
-              onChange={({ currentTarget: { value } }) =>
+              onValueChange={(value) =>
                 update(
                   folders.map((entry) =>
                     entry.id === folder.id
@@ -62,8 +68,13 @@ export function AccessStep({
                 )
               }
             >
-              <option value="read">Read only</option>
-              <option value="write">Read &amp; write</option>
+              <SelectTrigger aria-label={`Permission for ${folder.path}`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="read">Read only</SelectItem>
+                <SelectItem value="write">Read &amp; write</SelectItem>
+              </SelectContent>
             </Select>
             <IconButton
               aria-label={`Remove ${folder.path}`}

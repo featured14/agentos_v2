@@ -1,64 +1,17 @@
-import { File, Info, Monitor, UserRound, Lock } from "lucide-react";
+import { Monitor, Lock } from "lucide-react";
 import { colors, runtimes, type Draft } from "../shared/draft";
+import { Field, Input, Textarea } from "./ui/controls";
 import {
-  Field,
-  Input,
-  RadioCard,
-  RadioGroup,
   Select,
-  Textarea,
-} from "./ui/controls";
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
 import { Avatar, Notice } from "./ui/feedback";
 import type { PickedFolder } from "./access-step";
 
 type Update = (patch: Partial<Draft>) => void;
-export const presets = { personal: "Personal assistant", blank: "Blank" };
-
-export function PresetStep({
-  draft,
-  update,
-}: {
-  draft: Draft;
-  update: Update;
-}) {
-  return (
-    <div className="stack">
-      <fieldset>
-        <legend>Preset</legend>
-        <RadioGroup
-          className="stack"
-          aria-label="Preset"
-          value={draft.preset}
-          onValueChange={(value) => {
-            const preset = value === "personal" ? "personal" : "blank";
-            update({
-              preset,
-              persona:
-                preset === "personal"
-                  ? "Help with planning, research and everyday work. Be practical and concise."
-                  : "",
-            });
-          }}
-        >
-          <RadioCard
-            value="personal"
-            label={presets.personal}
-            icon={<UserRound />}
-          >
-            A starting persona for planning, research and everyday work.
-          </RadioCard>
-          <RadioCard value="blank" label={presets.blank} icon={<File />}>
-            Start with an empty persona and choose each setting yourself.
-          </RadioCard>
-        </RadioGroup>
-      </fieldset>
-      <Notice icon={<Info />}>
-        Presets never grant accounts, folders or shared memory.
-      </Notice>
-    </div>
-  );
-}
-
 export function IdentityStep({
   draft,
   update,
@@ -88,18 +41,22 @@ export function IdentityStep({
         <Field label="Agent colour">
           {(id) => (
             <Select
-              id={id}
               value={draft.color}
-              onChange={(e) => {
-                const color = colors.find(
-                  (entry) => entry === e.currentTarget.value,
-                );
+              onValueChange={(value) => {
+                const color = colors.find((entry) => entry === value);
                 if (color) update({ color });
               }}
             >
-              {colors.map((color) => (
-                <option key={color}>{color}</option>
-              ))}
+              <SelectTrigger id={id}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {colors.map((color) => (
+                  <SelectItem key={color} value={color}>
+                    {color}
+                  </SelectItem>
+                ))}
+              </SelectContent>
             </Select>
           )}
         </Field>
@@ -154,26 +111,31 @@ export function RuntimeStep({
         <Field label="Runtime">
           {(id) => (
             <Select
-              id={id}
               value={draft.runtime}
-              onChange={(e) => {
-                const runtime =
-                  e.currentTarget.value === "codex" ? "codex" : "claude";
+              onValueChange={(value) => {
+                const runtime = value === "codex" ? "codex" : "claude";
                 update({ runtime, model: runtimes[runtime].models[0] });
               }}
             >
-              {Object.entries(runtimes).map(([key, { label }]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
+              <SelectTrigger id={id}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {Object.entries(runtimes).map(([key, { label }]) => (
+                  <SelectItem key={key} value={key}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
             </Select>
           )}
         </Field>
         <Field label="Account">
           {(id) => (
-            <Select id={id} disabled>
-              <option>Account setup coming later</option>
+            <Select disabled>
+              <SelectTrigger id={id}>
+                <SelectValue placeholder="Account setup coming later" />
+              </SelectTrigger>
             </Select>
           )}
         </Field>
@@ -182,34 +144,42 @@ export function RuntimeStep({
         <Field label="Model">
           {(id) => (
             <Select
-              id={id}
               value={draft.model}
-              onChange={(e) => update({ model: e.currentTarget.value })}
+              onValueChange={(model) => update({ model })}
             >
-              {runtimes[draft.runtime].models.map((model) => (
-                <option key={model}>{model}</option>
-              ))}
+              <SelectTrigger id={id}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {runtimes[draft.runtime].models.map((model) => (
+                  <SelectItem key={model} value={model}>
+                    {model}
+                  </SelectItem>
+                ))}
+              </SelectContent>
             </Select>
           )}
         </Field>
         <Field label="Effort">
           {(id) => (
             <Select
-              id={id}
               value={draft.effort}
-              onChange={(e) => {
-                const effort = efforts.find(
-                  (entry) => entry === e.currentTarget.value,
-                );
+              onValueChange={(value) => {
+                const effort = efforts.find((entry) => entry === value);
                 if (effort) update({ effort });
               }}
             >
-              {efforts.map((effort) => (
-                <option key={effort} value={effort}>
-                  {effort[0]?.toUpperCase()}
-                  {effort.slice(1)}
-                </option>
-              ))}
+              <SelectTrigger id={id}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {efforts.map((effort) => (
+                  <SelectItem key={effort} value={effort}>
+                    {effort[0]?.toUpperCase()}
+                    {effort.slice(1)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
             </Select>
           )}
         </Field>
@@ -238,7 +208,6 @@ export function ReviewStep({
               <strong>{draft.name}</strong> · {draft.color}
             </span>,
           ],
-          ["Preset", presets[draft.preset]],
           [
             "Persona",
             <span className="persona">
