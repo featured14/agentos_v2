@@ -7,12 +7,6 @@ import {
   type RuntimeState,
 } from "../shared/runtimes";
 import { RuntimeSettings } from "./runtime-settings";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "./components/ui/tooltip";
 import type { ChatAgent, Shell, StartupStatus } from "../shared/shell";
 import { SidebarProvider } from "./components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
@@ -143,21 +137,10 @@ function App() {
   const adding = screen === "wizard";
   const readyAccount = connectedAccounts(runtimeState).length > 0;
   const settings = screen === "settings";
-  const add = readyAccount ? (
+  const add = (
     <Button onClick={() => setScreen("wizard")}>
       <Plus /> Add agent
     </Button>
-  ) : (
-    <TooltipProvider>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <Button aria-disabled="true" variant="outline">
-            <Plus /> Add agent
-          </Button>
-        </TooltipTrigger>
-        <TooltipContent>Connect a runtime account first.</TooltipContent>
-      </Tooltip>
-    </TooltipProvider>
   );
   const blocked =
     limited || listStatus !== "ready"
@@ -194,7 +177,6 @@ function App() {
                     : "Create and open local chat agents."}
             </p>
           </div>
-          {!agent && !adding && !settings && add}
           {agent && (
             <Badge tone="pass">Active · {agents.length} of 1 agents</Badge>
           )}
@@ -257,6 +239,27 @@ function App() {
                   />
                 </div>
               </>
+            ) : listStatus === "loading" ? (
+              <p className="shell-notice muted" role="status">
+                Loading agents…
+              </p>
+            ) : !readyAccount ? (
+              <EmptyState
+                title="Connect a runtime first"
+                icon={
+                  <span className="glyph">
+                    <Bot aria-hidden="true" />
+                  </span>
+                }
+                action={
+                  <Button onClick={() => setScreen("settings")}>
+                    Connect a runtime
+                  </Button>
+                }
+              >
+                Connect and verify an account in Settings before adding your
+                first agent.
+              </EmptyState>
             ) : agents.length > 0 ? (
               <div className="agent-overview stack">
                 {agents.map((entry) => (
@@ -271,32 +274,20 @@ function App() {
                     <Badge tone="pass">Active</Badge>
                   </Button>
                 ))}
+                <div>{add}</div>
               </div>
-            ) : listStatus === "loading" ? (
-              <p className="shell-notice muted" role="status">
-                Loading agents…
-              </p>
             ) : (
               <EmptyState
-                title={
-                  readyAccount ? "No agents yet" : "Connect a runtime first"
-                }
+                title="No agents yet"
                 icon={
                   <span className="glyph">
                     <Bot aria-hidden="true" />
                   </span>
                 }
-                action={
-                  !readyAccount && (
-                    <Button onClick={() => setScreen("settings")}>
-                      Connect a runtime
-                    </Button>
-                  )
-                }
+                action={add}
               >
-                {readyAccount
-                  ? "Add a local chat agent and choose its runtime and workspace access."
-                  : "Connect and verify an account in Settings before adding your first agent."}
+                Add a local chat agent and choose its runtime and workspace
+                access.
               </EmptyState>
             )}
           </div>

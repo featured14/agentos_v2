@@ -13,8 +13,8 @@
 }
 
 .app-sidebar {
+  --nav-duration: 180ms;
   --panel-width: var(--nav-panel-width);
-  --panel-delay: 0ms;
   --label-opacity: 1;
   --label-visibility: visible;
   --label-visibility-delay: 0ms;
@@ -31,45 +31,32 @@
   border-right: 1px solid var(--sidebar-border);
   background: var(--sidebar);
   color: var(--sidebar-foreground);
-  transition: width 200ms ease var(--panel-delay);
+  transition: width var(--nav-duration) ease-out;
 }
 
 .app > [data-collapsible="icon"] .app-sidebar {
   --panel-width: var(--nav-rail-width);
   --label-opacity: 0;
   --label-visibility: hidden;
-  --label-visibility-delay: 200ms;
+  --label-visibility-delay: var(--nav-duration);
   --wordmark-x: calc((var(--nav-rail-width) - 1px) / 2);
   --wordmark-offset: -50%;
   --trigger-x: calc((var(--nav-rail-width) - 33px) / 2);
   --trigger-y: 50px;
 }
 
-@media (hover: hover) {
-  /* Delay hover exit, but start a click collapse immediately. */
-  .app > [data-collapsible="icon"] .app-sidebar:not([data-collapse-click]) {
-    --panel-delay: 120ms;
-  }
+/* The pointer opens the collapsed rail as an overlay (see app-sidebar.tsx). */
+.app > [data-collapsible="icon"] .app-sidebar[data-peek] {
+  --panel-width: var(--nav-panel-width);
+  --label-opacity: 1;
+  --label-visibility: visible;
+  --label-visibility-delay: 0ms;
+  --wordmark-x: 14px;
+  --wordmark-offset: 0%;
+  --trigger-x: calc(var(--nav-panel-width) - 39px);
+  --trigger-y: 14px;
 
-  .app
-    > [data-collapsible="icon"]
-    .app-sidebar:not([data-collapse-click]):hover {
-    --panel-width: var(--nav-panel-width);
-    --panel-delay: 0ms;
-    --label-opacity: 1;
-    --label-visibility: visible;
-    --label-visibility-delay: 0ms;
-    --wordmark-x: 14px;
-    --wordmark-offset: 0%;
-    --trigger-x: calc(var(--nav-panel-width) - 39px);
-    --trigger-y: 14px;
-
-    box-shadow: 8px 0 24px #0006;
-  }
-
-  body:has(.app-sidebar:hover) [data-slot="tooltip-content"] {
-    visibility: hidden;
-  }
+  box-shadow: 8px 0 24px #0006;
 }
 
 .app-sidebar [data-slot="sidebar-inner"] {
@@ -89,8 +76,8 @@
   opacity: var(--label-opacity);
   visibility: var(--label-visibility);
   transition:
-    opacity 200ms ease var(--panel-delay),
-    visibility 0ms calc(var(--panel-delay) + var(--label-visibility-delay));
+    opacity var(--nav-duration) ease-out,
+    visibility 0ms var(--label-visibility-delay);
 }
 
 .app-wordmark {
@@ -105,8 +92,8 @@
   letter-spacing: 2px;
   transform: translateX(var(--wordmark-offset));
   transition:
-    left 200ms ease var(--panel-delay),
-    transform 200ms ease var(--panel-delay);
+    left var(--nav-duration) ease-out,
+    transform var(--nav-duration) ease-out;
 }
 
 .app-wordmark .sidebar-label {
@@ -133,8 +120,8 @@
   background: transparent;
   cursor: pointer;
   transition:
-    left 200ms ease var(--panel-delay),
-    top 200ms ease var(--panel-delay),
+    left var(--nav-duration) ease-out,
+    top var(--nav-duration) ease-out,
     background-color var(--duration-fast);
 }
 
@@ -180,6 +167,12 @@
   color: inherit;
   background: transparent;
   cursor: pointer;
+}
+
+/* The button is the only hit target, so its hover background cannot depend on
+   whether the pointer is over the icon, the label or the padding. */
+.app-sidebar [data-slot="sidebar-menu-button"] * {
+  pointer-events: none;
 }
 
 .app-sidebar [data-slot="sidebar-menu-button"] > svg {

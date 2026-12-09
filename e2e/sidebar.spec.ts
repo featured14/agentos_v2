@@ -2,16 +2,18 @@ import {
   _electron as electron,
   expect,
   test as base,
+  type ElectronApplication,
   type Locator,
   type Page,
+  type TestInfo,
 } from "@playwright/test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 async function withSidebar(
   directory: string,
-  run: (page: Page) => Promise<void>,
+  run: (page: Page, app: ElectronApplication) => Promise<void>,
 ) {
   const app = await electron.launch({
     args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
@@ -23,7 +25,7 @@ async function withSidebar(
       page.getByRole("heading", { name: "Connect a runtime first" }),
     ).toBeVisible();
     await page.mouse.move(400, 30);
-    await run(page);
+    await run(page, app);
   } finally {
     await app.close();
   }
@@ -45,6 +47,58 @@ const test = base.extend<{ profile: string; sidebarPage: Page }>({
 
 const coverage = { tag: ["@renderer"] };
 const railWidth = 58;
+const hoverBackground = "rgb(41, 49, 57)";
+
+// Screenshots come from the hidden window, never from a visible launch.
+async function capture(app: ElectronApplication, info: TestInfo, name: string) {
+  const png = Buffer.from(
+    await app.evaluate(async ({ BrowserWindow }) => {
+      const capture =
+        await BrowserWindow.getAllWindows()[0]!.webContents.capturePage();
+      return [...capture.toPNG()];
+    }),
+  );
+  await info.attach(name, { body: png, contentType: "image/png" });
+  const output = process.env.AGENTOS_SCREENSHOT_DIR;
+  if (output) {
+    await mkdir(output, { recursive: true });
+    await writeFile(join(output, `${name}.png`), png);
+  }
+}
+
+// Moves across a menu item, through padding, icon and label text, and checks
+// that the item keeps its hover background at every point.
+async function expectStableHover(page: Page, item: Locator, label: Locator) {
+  const box = (await item.boundingBox())!;
+  const text = (await label.boundingBox())!;
+  const y = text.y + text.height / 2;
+  const points = [
+    box.x + 2,
+    box.x + 20,
+    text.x + 1,
+    text.x + text.width / 2,
+    text.x + text.width - 1,
+    box.x + box.width - 3,
+    text.x + text.width / 3,
+    box.x + 20,
+  ];
+  for (const x of points) {
+    await page.mouse.move(x, y, { steps: 4 });
+    const state = await item.evaluate(
+      (element, [x, y]) => ({
+        hit: document.elementFromPoint(x, y) === element,
+        hover: element.matches(":hover"),
+        background: getComputedStyle(element).backgroundColor,
+      }),
+      [x, y] as const,
+    );
+    expect(state, `hover at (${x}, ${y})`).toEqual({
+      hit: true,
+      hover: true,
+      background: hoverBackground,
+    });
+  }
+}
 
 function sidebarFor(page: Page) {
   return page.getByRole("complementary", { name: "AgentOS sidebar" });
@@ -249,5 +303,129 @@ test(
       ).toHaveAttribute("aria-expanded", "false");
       await expect(sidebar).toHaveCSS("width", "58px");
     });
+  },
+);
+
+test(
+  "keeps the item hover background over icon, label text and padding",
+  coverage,
+  async ({ profile }, info) => {
+    await withSidebar(profile, async (page, app) => {
+      const sidebar = sidebarFor(page);
+      const settings = sidebar.getByRole("button", {
+        name: "Settings",
+        exact: true,
+      });
+      const label = settings.getByText("Settings", { exact: true });
+      await expect(settings).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expectStableHover(page, settings, label);
+      await page.mouse.move(
+        ...(await label
+          .boundingBox()
+          .then((b) => [b!.x + 4, b!.y + 6] as const)),
+      );
+      await capture(app, info, "sidebar-hover-label");
+
+      await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+      await page.mouse.move(400, 30);
+      await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+      await settings.hover();
+      await expect(sidebar).toHaveCSS("width", "228px");
+      // No tooltip, hidden or not, may cover the labels in the overlay.
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      await expectStableHover(page, settings, label);
+      await capture(app, info, "sidebar-overlay-hover-label");
+    });
+  },
+);
+
+test(
+  "hover opens the collapsed rail at once and closes it after a short delay",
+  coverage,
+  async ({ profile }, info) => {
+    await withSidebar(profile, async (page, app) => {
+      const sidebar = sidebarFor(page);
+      await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+      await page.mouse.move(400, 30);
+      await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+      // Record widths per frame in the page so the timing excludes test RPC.
+      await sidebar.evaluate((element) => {
+        const frames: [number, number][] = [];
+        const record = () => {
+          frames.push([
+            performance.now(),
+            element.getBoundingClientRect().width,
+          ]);
+          requestAnimationFrame(record);
+        };
+        requestAnimationFrame(record);
+        const marks: Record<string, number> = {};
+        element.addEventListener("pointerenter", () => {
+          marks.enter = performance.now();
+        });
+        element.addEventListener("pointerleave", () => {
+          marks.leave = performance.now();
+        });
+        Object.assign(window, { sidebarFrames: frames, sidebarMarks: marks });
+      });
+      const timing = () =>
+        page.evaluate(() => {
+          const { sidebarFrames: frames, sidebarMarks: marks } =
+            window as unknown as {
+              sidebarFrames: [number, number][];
+              sidebarMarks: { enter: number; leave?: number };
+            };
+          const after = (since: number, test: (width: number) => boolean) =>
+            frames.find(([time, width]) => time >= since && test(width))?.[0];
+          const opening = after(marks.enter, (width) => width > 59);
+          const opened = after(marks.enter, (width) => width >= 227);
+          const closing =
+            marks.leave === undefined
+              ? undefined
+              : after(marks.leave, (width) => width < 227);
+          return {
+            opening: opening === undefined ? undefined : opening - marks.enter,
+            opened: opened === undefined ? undefined : opened - marks.enter,
+            closing:
+              closing === undefined || marks.leave === undefined
+                ? undefined
+                : closing - marks.leave,
+          };
+        });
+
+      // No click: entering the rail is enough.
+      await page.mouse.move(railWidth - 10, 300);
+      await expect(sidebar).toHaveCSS("width", "228px");
+      const open = await timing();
+      expect(open.opening).toBeLessThanOrEqual(100);
+      expect(open.opened).toBeLessThanOrEqual(250);
+      await capture(app, info, "sidebar-hover-open");
+
+      await page.mouse.move(400, 300);
+      await expect
+        .poll(async () => (await sidebar.boundingBox())?.width)
+        .toBe(railWidth);
+      const closed = await timing();
+      expect(closed.closing).toBeGreaterThanOrEqual(100);
+      expect(closed.closing).toBeLessThanOrEqual(400);
+    });
+  },
+);
+
+test(
+  "has no Add agent button in the sidebar",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    await expect(
+      sidebar.getByRole("button", { name: /Add agent/ }),
+    ).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(
+      sidebar.getByRole("button", { name: /Add agent/ }),
+    ).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Add agent" })).toHaveCount(
+      0,
+    );
   },
 );

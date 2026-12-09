@@ -131,13 +131,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       )
       .toBeLessThanOrEqual(1);
 
+    // Add agent lives only in the Agents view, once an account is connected.
     const addAgent = page.getByRole("button", { name: "Add agent" });
+    const header = page.locator(".work-title");
     const agents = sidebar.getByRole("region", { name: "Agents" });
-    await expect(addAgent).toBeDisabled();
-    await addAgent.focus();
-    await expect(page.getByRole("tooltip")).toHaveText(
-      "Connect a runtime account first.",
-    );
+    await expect(addAgent).toHaveCount(0);
     await page
       .getByRole("button", { name: "Connect a runtime", exact: true })
       .click();
@@ -156,6 +154,18 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       codex.getByRole("combobox", { name: "Default Model" }),
     ).toHaveText("Fixture live model");
     await page.getByRole("button", { name: "Continue to Agents" }).click();
+    await expect(
+      page.getByRole("heading", { name: "No agents yet" }),
+    ).toBeVisible();
+    await expect(addAgent).toHaveCount(1);
+    await expect(
+      sidebar.getByRole("button", { name: "Add agent" }),
+    ).toHaveCount(0);
+    await expect(header.getByRole("button", { name: "Add agent" })).toHaveCount(
+      0,
+    );
+    await expect(addAgent).toHaveAttribute("data-variant", "default");
+    await capture("03b-no-agents", app);
     await addAgent.click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
@@ -248,6 +258,19 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
     ).toEqual(avatarClip);
     await capture("07-chat", app);
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    const list = page.locator(".agent-overview");
+    await expect(list.getByRole("button", { name: /Mira/ })).toBeVisible();
+    // The primary Add agent button follows the agents list.
+    const listed = await list
+      .locator("button")
+      .evaluateAll((buttons) => buttons.map((button) => button.textContent));
+    expect(listed).toHaveLength(2);
+    expect(listed[0]).toContain("Mira");
+    expect(listed[1]?.trim()).toBe("Add agent");
+    await expect(addAgent).toHaveCount(1);
+    await expect(header.getByRole("button")).toHaveCount(0);
+    await capture("07b-agents-list", app);
     await expectBackground(app);
     await app.close();
     app = await launch(directory);
