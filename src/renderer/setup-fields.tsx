@@ -1,17 +1,88 @@
-import { Monitor, Lock } from "lucide-react";
-import { colors, runtimes, type Draft } from "../shared/draft";
-import { Field, Input, Textarea } from "./ui/controls";
+import { Lock } from "lucide-react";
+import { useId, useState } from "react";
+import { colors, hex, runtimes, type Draft } from "../shared/draft";
+import { Button, Field, Input, Textarea } from "./ui/controls";
+import { Choice, ModelFields } from "./model-fields";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "./components/ui/select";
+  initialSelection,
+  type Account,
+  type RuntimeState,
+} from "../shared/runtimes";
 import { Avatar, Notice } from "./ui/feedback";
 import type { PickedFolder } from "./access-step";
 
 type Update = (patch: Partial<Draft>) => void;
+function ColourPicker({
+  value,
+  change,
+}: {
+  value: Draft["color"];
+  change(color: Draft["color"]): void;
+}) {
+  const id = useId();
+  const actual = colors[value as keyof typeof colors] ?? value;
+  const [custom, setCustom] = useState<string>(actual);
+  return (
+    <fieldset className="colour-field stack">
+      <legend>Agent colour</legend>
+      <div className="row">
+        {Object.entries(colors).map(([label, color]) => (
+          <Button
+            variant="outline"
+            size="icon-sm"
+            key={label}
+            aria-label={label}
+            aria-pressed={value === color || value === label}
+            onClick={() => {
+              change(color);
+              setCustom(color);
+            }}
+          >
+            <span className="colour-dot" style={{ backgroundColor: color }} />
+          </Button>
+        ))}
+        <Button
+          variant="outline"
+          popoverTarget={id}
+          onClick={() => setCustom(actual)}
+        >
+          Custom
+        </Button>
+      </div>
+      <div id={id} popover="auto" className="colour-popover stack">
+        <Field label="Choose a colour">
+          {(field) => (
+            <input
+              id={field}
+              type="color"
+              value={hex.safeParse(custom).success ? custom : actual}
+              onChange={(event) => setCustom(event.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <Field label="Hex colour">
+          {(field) => (
+            <Input
+              id={field}
+              value={custom}
+              maxLength={7}
+              onChange={(event) => setCustom(event.currentTarget.value)}
+            />
+          )}
+        </Field>
+        <Button
+          popoverTarget={id}
+          popoverTargetAction="hide"
+          disabled={!hex.safeParse(custom).success}
+          onClick={() => change(custom.toLowerCase())}
+        >
+          Apply colour
+        </Button>
+      </div>
+    </fieldset>
+  );
+}
+
 export function IdentityStep({
   draft,
   update,
@@ -38,37 +109,10 @@ export function IdentityStep({
             />
           )}
         </Field>
-        <Field label="Agent colour">
-          {(id) => (
-            <Select
-              value={draft.color}
-              onValueChange={(value) => {
-                const color = colors.find((entry) => entry === value);
-                if (color) update({ color });
-              }}
-            >
-              <SelectTrigger id={id}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {colors.map((color) => (
-                  <SelectItem key={color} value={color}>
-                    {color}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </Field>
-      </div>
-      <div className="row avatar-row">
-        <Avatar large color={draft.color} />
-        <div>
-          <strong>Avatar</strong>
-          <p className="small muted">
-            Placeholder · particle avatars come later
-          </p>
-        </div>
+        <ColourPicker
+          value={draft.color}
+          change={(color) => update({ color })}
+        />
       </div>
       <Field
         label="Persona prompt (optional)"
@@ -90,100 +134,60 @@ export function IdentityStep({
   );
 }
 
-const efforts = ["low", "medium", "high"] as const;
 export function RuntimeStep({
   draft,
   update,
+  accounts,
+  defaults,
 }: {
   draft: Draft;
   update: Update;
+  accounts: Account[];
+  defaults: RuntimeState["defaults"];
 }) {
+  const current = accounts.find((a) => a.id === draft.accountId);
+  const candidates = accounts.filter((a) => a.runtime === draft.runtime);
+  function choose(account?: Account) {
+    if (account)
+      update({
+        runtime: account.runtime,
+        accountId: account.id,
+        ...initialSelection(account, defaults[account.runtime]),
+      });
+  }
   return (
     <div className="stack">
-      <Notice icon={<Monitor />}>
-        <strong>Local · This Mac</strong>
-        <p className="muted">
-          This release supports one local chat agent. It does not run agents
-          yet.
+      <div className="fields">
+        <Choice
+          label="Runtime"
+          value={draft.runtime}
+          options={Object.entries(runtimes)
+            .filter(([id]) => accounts.some((a) => a.runtime === id))
+            .map(([id, runtime]) => ({ id, label: runtime.label }))}
+          change={(id) => {
+            const matching = accounts.filter((a) => a.runtime === id);
+            choose(matching.find((a) => a.isDefault) ?? matching[0]);
+          }}
+        />
+        <Choice
+          label="Account"
+          value={current?.id ?? ""}
+          options={candidates.map((a) => ({ id: a.id, label: a.label }))}
+          change={(id) => choose(candidates.find((a) => a.id === id))}
+        />
+      </div>
+      <ModelFields
+        models={current?.models ?? []}
+        choice={draft}
+        change={update}
+      />
+      {(!current || current.modelError) && (
+        <p className="small muted">
+          {current?.models.length
+            ? "Showing the last known models. Refresh the catalog in Settings."
+            : "Connect an account with an available model catalog in Settings to continue."}
         </p>
-      </Notice>
-      <div className="fields">
-        <Field label="Runtime">
-          {(id) => (
-            <Select
-              value={draft.runtime}
-              onValueChange={(value) => {
-                const runtime = value === "codex" ? "codex" : "claude";
-                update({ runtime, model: runtimes[runtime].models[0] });
-              }}
-            >
-              <SelectTrigger id={id}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {Object.entries(runtimes).map(([key, { label }]) => (
-                  <SelectItem key={key} value={key}>
-                    {label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </Field>
-        <Field label="Account">
-          {(id) => (
-            <Select disabled>
-              <SelectTrigger id={id}>
-                <SelectValue placeholder="Account setup coming later" />
-              </SelectTrigger>
-            </Select>
-          )}
-        </Field>
-      </div>
-      <div className="fields">
-        <Field label="Model">
-          {(id) => (
-            <Select
-              value={draft.model}
-              onValueChange={(model) => update({ model })}
-            >
-              <SelectTrigger id={id}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {runtimes[draft.runtime].models.map((model) => (
-                  <SelectItem key={model} value={model}>
-                    {model}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </Field>
-        <Field label="Effort">
-          {(id) => (
-            <Select
-              value={draft.effort}
-              onValueChange={(value) => {
-                const effort = efforts.find((entry) => entry === value);
-                if (effort) update({ effort });
-              }}
-            >
-              <SelectTrigger id={id}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {efforts.map((effort) => (
-                  <SelectItem key={effort} value={effort}>
-                    {effort[0]?.toUpperCase()}
-                    {effort.slice(1)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </Field>
-      </div>
+      )}
     </div>
   );
 }
@@ -192,10 +196,12 @@ export function ReviewStep({
   draft,
   folders,
   blocked,
+  account,
 }: {
   draft: Draft;
   folders: PickedFolder[];
   blocked?: string;
+  account?: Account;
 }) {
   return (
     <div className="stack">
@@ -216,9 +222,12 @@ export function ReviewStep({
           ],
           [
             "Runtime",
-            `${runtimes[draft.runtime].label} · ${draft.model} · ${draft.effort} effort`,
+            `${runtimes[draft.runtime].label} · ${draft.model} · ${draft.effort ?? "default"} effort`,
           ],
-          ["Execution", "This Mac · No account connected"],
+          [
+            "Execution",
+            `This Mac · ${account?.label ?? "Account unavailable"}`,
+          ],
           [
             "File access",
             <>

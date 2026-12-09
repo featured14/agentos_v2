@@ -1,7 +1,18 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ArrowUp, Bot, Plus, TriangleAlert } from "lucide-react";
 import { createRoot } from "react-dom/client";
-import { runtimes } from "../shared/draft";
+import {
+  connectedAccounts,
+  runtimes,
+  type RuntimeState,
+} from "../shared/runtimes";
+import { RuntimeSettings } from "./runtime-settings";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "./components/ui/tooltip";
 import type { ChatAgent, Shell, StartupStatus } from "../shared/shell";
 import { SidebarProvider } from "./components/ui/sidebar";
 import { AppSidebar } from "./app-sidebar";
@@ -28,9 +39,9 @@ function App() {
   const [listStatus, setListStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
-  const [screen, setScreen] = useState<"agents" | "wizard" | ChatAgent>(
-    "agents",
-  );
+  const [screen, setScreen] = useState<
+    "agents" | "settings" | "wizard" | ChatAgent
+  >("agents");
   const [working, setWorking] = useState(false);
 
   useEffect(() => {
@@ -83,6 +94,25 @@ function App() {
     };
   }, [boot]);
 
+  const [runtimeState, setRuntimeState] = useState<RuntimeState>();
+  const loadRuntimes = useCallback(async () => {
+    try {
+      setRuntimeState(await window.shell.runtimes());
+    } catch {
+      setRuntimeState(undefined);
+    }
+  }, []);
+  useEffect(() => {
+    if (boot) return;
+    void loadRuntimes();
+    if (screen !== "settings" && !runtimeState?.login?.phase) return;
+    const timer = setInterval(
+      () => void loadRuntimes(),
+      screen === "settings" ? 600 : 2500,
+    );
+    return () => clearInterval(timer);
+  }, [boot, loadRuntimes, screen, runtimeState?.login?.phase]);
+
   async function retry() {
     setStatus(undefined);
     setCheckError(false);
@@ -111,11 +141,23 @@ function App() {
 
   const agent = typeof screen === "object" ? screen : undefined;
   const adding = screen === "wizard";
-  const add = (
+  const readyAccount = connectedAccounts(runtimeState).length > 0;
+  const settings = screen === "settings";
+  const add = readyAccount ? (
     <Button onClick={() => setScreen("wizard")}>
-      <Plus />
-      Add agent
+      <Plus /> Add agent
     </Button>
+  ) : (
+    <TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button aria-disabled="true" variant="outline">
+            <Plus /> Add agent
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>Connect a runtime account first.</TooltipContent>
+      </Tooltip>
+    </TooltipProvider>
   );
   const blocked =
     limited || listStatus !== "ready"
@@ -130,28 +172,43 @@ function App() {
         selected={agent?.id}
         limited={limited}
         working={working}
+        settingsOpen={settings}
+        showSettings={() => setScreen("settings")}
         showAgents={() => setScreen("agents")}
         openAgent={setScreen}
       />
       <main className="work">
         <header className="work-title row spread">
           <div className="stack headline-block">
-            <h1>{agent?.name ?? (adding ? "Add agent" : "Agents")}</h1>
+            <h1>
+              {agent?.name ??
+                (adding ? "Add agent" : settings ? "Settings" : "Agents")}
+            </h1>
             <p className="small muted">
               {agent
                 ? `Local chat agent${agent.runtime ? ` · ${runtimes[agent.runtime].label}` : ""}`
                 : adding
                   ? "Set up a local chat agent."
-                  : "Create and open local chat agents."}
+                  : settings
+                    ? "Manage this installation."
+                    : "Create and open local chat agents."}
             </p>
           </div>
+          {!agent && !adding && !settings && add}
           {agent && (
             <Badge tone="pass">Active · {agents.length} of 1 agents</Badge>
           )}
         </header>
-        {adding ? (
+        {settings ? (
+          <RuntimeSettings
+            state={runtimeState}
+            load={loadRuntimes}
+            exit={() => setScreen("agents")}
+          />
+        ) : adding ? (
           <Wizard
             blocked={blocked}
+            runtimeState={runtimeState}
             setWorking={setWorking}
             cancel={() => setScreen("agents")}
             activated={(entry) => {
@@ -221,16 +278,25 @@ function App() {
               </p>
             ) : (
               <EmptyState
-                title="No agents yet"
+                title={
+                  readyAccount ? "No agents yet" : "Connect a runtime first"
+                }
                 icon={
                   <span className="glyph">
                     <Bot aria-hidden="true" />
                   </span>
                 }
-                action={add}
+                action={
+                  !readyAccount && (
+                    <Button onClick={() => setScreen("settings")}>
+                      Connect a runtime
+                    </Button>
+                  )
+                }
               >
-                Add a local chat agent and choose its runtime and workspace
-                access.
+                {readyAccount
+                  ? "Add a local chat agent and choose its runtime and workspace access."
+                  : "Connect and verify an account in Settings before adding your first agent."}
               </EmptyState>
             )}
           </div>

@@ -5,6 +5,7 @@ import { config, draft, type Draft } from "../src/shared/draft";
 const workspaceId = randomUUID();
 const valid: Draft = {
   revisionId: randomUUID(),
+  accountId: randomUUID(),
   name: "  Mira  ",
   color: "Teal",
   persona: "Help with research.",
@@ -35,8 +36,9 @@ it("accepts a blank persona with the wizard's compatibility preset", () => {
 it.each([
   { name: "   " },
   { revisionId: "bad" },
-  { runtime: "codex" },
-  { effort: "invalid" },
+  { accountId: "bad" },
+  { runtime: "gemini" },
+  { effort: "bad effort!" },
   { fullAccess: "true" },
   { accessToken: "not-an-input" },
   { persona: "A".repeat(8001) },
@@ -47,7 +49,7 @@ it.each([
   expect(draft.safeParse({ ...valid, ...patch }).success).toBe(false);
 });
 
-it("applies the same runtime validation and rejects relative paths on the registry bus", () => {
+it("validates stored configurations structurally and rejects relative paths on the registry bus", () => {
   const { name, revisionId, folders, ...settings } = valid;
   expect(draft.parse({ name, revisionId, folders, ...settings })).toBeDefined();
   expect(
@@ -63,6 +65,6 @@ it("applies the same runtime validation and rejects relative paths on the regist
     }).success,
   ).toBe(false);
   expect(
-    config.safeParse({ ...settings, model: "gpt-5.4", folders: [] }).success,
+    config.safeParse({ ...settings, model: "bad model!", folders: [] }).success,
   ).toBe(false);
 });

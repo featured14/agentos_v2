@@ -4,6 +4,7 @@ import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { beforeEach, expect, it, vi } from "vitest";
 import { installAgentIpc, shellAuthorization } from "../src/main/agent-ipc";
+import { avatars } from "../src/main/avatars";
 import type { Draft } from "../src/shared/draft";
 import { channels, type Activation, type Folder } from "../src/shared/shell";
 
@@ -43,16 +44,25 @@ function setup() {
     confirm: vi.fn().mockResolvedValue(undefined),
   };
   const ready = vi.fn().mockReturnValue(true);
+  const eligible = vi.fn().mockResolvedValue(true);
+  const binding = vi.fn().mockResolvedValue(true);
   installAgentIpc(
     window,
     shellAuthorization(window, url),
     registry,
     confirmation,
     ready,
+    {
+      eligible,
+      withBinding: async (_choice, run) =>
+        (await binding()) ? run() : undefined,
+    },
+    avatars(tmpdir()),
   );
 
   const draft: Draft = {
     revisionId: randomUUID(),
+    accountId: randomUUID(),
     name: "Mira",
     preset: "personal",
     color: "Teal",
@@ -89,7 +99,16 @@ function setup() {
       },
     });
   }
-  return { registry, confirmation, ready, draft, activate, recordSaved };
+  return {
+    registry,
+    confirmation,
+    ready,
+    eligible,
+    binding,
+    draft,
+    activate,
+    recordSaved,
+  };
 }
 
 beforeEach(() => {
@@ -209,4 +228,25 @@ it("refuses to activate a changed draft using an existing revision ID", async ()
   expect(registry.create).toHaveBeenCalledTimes(1);
   expect(registry.activate).toHaveBeenCalledTimes(1);
   expect(confirmation.confirm).toHaveBeenCalledTimes(1);
+});
+
+it("rejects direct activation without a verified account and model", async () => {
+  const { activate, eligible, registry, confirmation } = setup();
+  eligible.mockResolvedValue(false);
+  expect(await activate()).toMatchObject({
+    error: expect.stringContaining("Connect a runtime account"),
+  });
+  expect(confirmation.confirm).not.toHaveBeenCalled();
+  expect(registry.create).not.toHaveBeenCalled();
+});
+
+it("rejects activation if the account is lost during native confirmation", async () => {
+  const { activate, binding, registry, confirmation } = setup();
+  confirmation.confirm.mockImplementation(async () => {
+    binding.mockResolvedValue(false);
+  });
+  expect(await activate()).toMatchObject({
+    error: expect.stringContaining("no longer available"),
+  });
+  expect(registry.create).not.toHaveBeenCalled();
 });

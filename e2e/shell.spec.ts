@@ -4,9 +4,23 @@ import {
   test,
   type ElectronApplication,
 } from "@playwright/test";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+
+// Two generated 16×16 VP8 frames. No external video asset is needed by QA.
+const avatarClip = Buffer.from(
+  "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIWEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIA7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDBXQYxMYXZmNjEuNy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIern+FjCJSe2cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QdzWUA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAwc3PWY8CLY8WIern+FjCJSe1nyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z12OeBAKO8gQAAgLACAJ0BKhAAEAAARwiFhYiFhIgCAgJ1qgP4Agz9KAD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAfQAsQEABRCsABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED",
+  "base64",
+);
 
 function launch(directory: string) {
   return electron.launch({
@@ -31,10 +45,17 @@ async function expectBackground(app: ElectronApplication) {
 }
 
 const coverage = {
-  tag: ["@main", "@preload", "@renderer", "@storage", "@agent-registry"],
+  tag: [
+    "@main",
+    "@preload",
+    "@renderer",
+    "@storage",
+    "@agent-registry",
+    "@runtimes",
+  ],
 };
 
-test("startup, setup and persistence", coverage, async ({}, info) => {
+test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
   const directory = await mkdtemp(join(tmpdir(), "agentos-shell-"));
   let app: ElectronApplication | undefined;
   async function capture(name: string, instance: ElectronApplication) {
@@ -67,7 +88,7 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
     ).toBeVisible();
     await capture("01-startup", app);
     await expect(
-      page.getByRole("heading", { name: "No agents yet" }),
+      page.getByRole("heading", { name: "Connect a runtime first" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Collapse sidebar" }),
@@ -112,6 +133,29 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
 
     const addAgent = page.getByRole("button", { name: "Add agent" });
     const agents = sidebar.getByRole("region", { name: "Agents" });
+    await expect(addAgent).toBeDisabled();
+    await addAgent.focus();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Connect a runtime account first.",
+    );
+    await page
+      .getByRole("button", { name: "Connect a runtime", exact: true })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Runtimes & Accounts" }),
+    ).toBeVisible();
+    const codex = page.getByRole("region", { name: "Codex" });
+    await expect(
+      codex.getByRole("combobox", { name: "Default Model" }),
+    ).toHaveCount(0);
+    await codex.getByRole("button", { name: "Add account" }).click();
+    await codex.getByRole("textbox", { name: "Account label" }).fill("Work");
+    await codex.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect(codex.getByText("Connected", { exact: true })).toBeVisible();
+    await expect(
+      codex.getByRole("combobox", { name: "Default Model" }),
+    ).toHaveText("Fixture live model");
+    await page.getByRole("button", { name: "Continue to Agents" }).click();
     await addAgent.click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
@@ -122,7 +166,7 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
       page.getByRole("heading", { name: "Set the identity" }),
     ).toBeFocused();
     await capture("04-identity", app);
-    await expect(page.getByText("Step 1 of 4")).toBeVisible();
+    await expect(page.getByText("Step 1 of 5")).toBeVisible();
     await expect(
       page.getByRole("textbox", { name: "Persona prompt (optional)" }),
     ).toHaveValue("");
@@ -132,23 +176,47 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
       "Enter a name for your agent.",
     );
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Mira");
-    const colour = page.getByRole("combobox", { name: "Agent colour" });
-    await colour.press("Space");
-    await page.getByRole("option", { name: "Blue" }).click();
-    await expect(colour).toHaveText("Blue");
+    await page.getByRole("button", { name: "Blue", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Blue", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await page.getByRole("button", { name: "Custom", exact: true }).click();
+    await page.getByRole("textbox", { name: "Hex colour" }).fill("#abcdef");
+    await page.getByRole("button", { name: "Apply colour" }).click();
+    await next.click();
+    for (const state of [
+      "Idle",
+      "Thinking",
+      "Working",
+      "Speaking",
+      "Listening",
+    ])
+      await expect(page.getByLabel(`Upload ${state} video`)).toBeVisible();
+    await page.getByLabel("Upload Listening video").setInputFiles({
+      name: "listening.webm",
+      mimeType: "video/webm",
+      buffer: avatarClip,
+    });
+    await expect(
+      page.locator("video[aria-label='Listening preview']"),
+    ).toBeVisible();
     await next.click();
     const runtime = page.getByRole("combobox", {
       name: "Runtime",
       exact: true,
     });
+    await expect(runtime).toHaveText("Codex");
     await runtime.click();
-    await page.getByRole("option", { name: "Codex", exact: true }).click();
+    await expect(page.getByRole("option", { name: "Claude Code" })).toHaveCount(
+      0,
+    );
+    await page.keyboard.press("Escape");
     await expect(
       page.getByRole("combobox", { name: "Model", exact: true }),
-    ).toHaveText("gpt-5.4");
-    await expect(
-      page.getByRole("combobox", { name: "Account" }),
-    ).toBeDisabled();
+    ).toHaveText("Fixture live model");
+    await expect(page.getByRole("combobox", { name: "Account" })).toHaveText(
+      "Work",
+    );
     await next.click();
     await expect(
       page.getByRole("switch", { name: "Full access" }),
@@ -164,7 +232,7 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
     await expect(permission).toHaveText("Read & write");
     await capture("05-access", app);
     await next.click();
-    await expect(page.getByText("Step 4 of 4")).toBeVisible();
+    await expect(page.getByText("Step 5 of 5")).toBeVisible();
     await expect(page.getByText("No custom persona")).toBeVisible();
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
@@ -173,6 +241,12 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();
+    const avatars = join(directory, "avatars");
+    const agentIds = await readdir(avatars);
+    expect(agentIds).toHaveLength(1);
+    expect(
+      await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
+    ).toEqual(avatarClip);
     await capture("07-chat", app);
     await expectBackground(app);
     await app.close();

@@ -52,4 +52,29 @@ if (process.platform === "darwin") {
     "-o",
     "out/core/group-members",
   ]);
+  await promisify(execFile)("/usr/bin/xcrun", [
+    "clang",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "-fobjc-arc",
+    "-framework",
+    "Foundation",
+    "-framework",
+    "Security",
+    "src/native/runtime-keychain.m",
+    "-o",
+    "out/core/runtime-keychain",
+  ]);
+  await promisify(execFile)("/usr/bin/xcrun", [
+    "clang",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "src/native/runtime-pty.c",
+    "-o",
+    "out/core/runtime-pty",
+  ]);
 }

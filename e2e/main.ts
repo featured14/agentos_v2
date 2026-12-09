@@ -35,4 +35,29 @@ startApp(
       focusable: false,
       paintWhenInitiallyHidden: true,
     }),
+  () => {
+    const checked = {
+      status: "connected" as const,
+      identity: "fixture@example.test",
+      plan: "Fixture",
+      models: [
+        {
+          id: "fixture-model",
+          label: "Fixture live model",
+          efforts: ["medium", "high"],
+          defaultEffort: "medium",
+        },
+      ],
+    };
+    return {
+      detect: (runtime) =>
+        Promise.resolve({ path: "/fixture/" + runtime, version: "1.2.3" }),
+      signIn: async (_profile, _bin, login) => {
+        login.verifying();
+        return checked;
+      },
+      check: () => Promise.resolve(checked),
+      clear: () => Promise.resolve(),
+    };
+  },
 );

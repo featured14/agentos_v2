@@ -27,34 +27,31 @@ it("publishes pending results, isolates probe failures and replaces results on r
   expect(run).toHaveBeenCalledTimes(2);
 });
 
-it("reports an optional CLI as missing without trying to run it", async () => {
-  const version = vi.fn();
+it("reports an optional CLI as missing", async () => {
   const result = await runtimeCheck(
     "claude",
     "Claude Code",
-    async () => undefined,
-    version,
+    async () => null,
   ).run();
   expect(result).toMatchObject({
     state: "warning",
     detail: expect.stringContaining("Install Claude Code"),
   });
-  expect(version).not.toHaveBeenCalled();
 });
 
 it("reports detected CLI path and version and never guesses sign-in status", async () => {
-  const find = async () => "/usr/local/bin/codex";
-  const run = vi.fn().mockResolvedValue("5.1.0");
-  expect(await runtimeCheck("codex", "Codex", find, run).run()).toEqual({
+  const path = "/usr/local/bin/codex";
+  const detect = vi.fn().mockResolvedValue({ path, version: "5.1.0" });
+  expect(await runtimeCheck("codex", "Codex", detect).run()).toEqual({
     state: "pass",
-    detail: "/usr/local/bin/codex · v5.1.0 · Sign-in not checked",
+    detail: "/usr/local/bin/codex · v5.1.0",
   });
-  expect(run).toHaveBeenCalledWith("/usr/local/bin/codex");
-  const unavailable = vi.fn().mockRejectedValue(new Error("internal"));
-  expect(
-    await runtimeCheck("codex", "Codex", find, unavailable).run(),
-  ).toMatchObject({
-    state: "warning",
-    detail: expect.stringContaining("codex --version"),
-  });
+  expect(detect).toHaveBeenCalledWith("codex");
+  const unavailable = async () => ({ path });
+  expect(await runtimeCheck("codex", "Codex", unavailable).run()).toMatchObject(
+    {
+      state: "warning",
+      detail: expect.stringContaining("codex --version"),
+    },
+  );
 });

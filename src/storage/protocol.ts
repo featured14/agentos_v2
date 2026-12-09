@@ -1,8 +1,11 @@
 import { z } from "zod";
 import { registryReplies, registryRequest } from "../agent-registry/protocol";
 
+import { runtimeRequest, runtimeList, runtimeWrite } from "../runtimes/storage";
+
 export const storageRequest = z.union([
   registryRequest,
+  runtimeRequest,
   z.strictObject({ type: z.literal("storage.snapshot") }),
   z.strictObject({ type: z.literal("storage.close") }),
 ]);
@@ -11,6 +14,8 @@ export const snapshotReply = z.strictObject({ path: z.string() });
 export const storageReply = z.union([
   ...Object.values(registryReplies),
   snapshotReply,
+  runtimeList,
+  runtimeWrite,
   z.null(),
 ]);
 export const storageEvent = z.enum([

@@ -20,7 +20,7 @@ async function withSidebar(
   try {
     const page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "No agents yet" }),
+      page.getByRole("heading", { name: "Connect a runtime first" }),
     ).toBeVisible();
     await page.mouse.move(400, 30);
     await run(page);

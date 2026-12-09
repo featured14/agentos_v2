@@ -133,3 +133,29 @@ against a second runtime before adding transports.
 See [Agent definitions](./agent-definitions.md) for registry and executor design.
 
 TODO: Route the demo run command through a module-owned handler when another module needs a command route.
+
+## Runtime accounts
+
+The runtimes module detects installed CLIs independently of account health. Its
+SQLite tables contain account metadata, last check results, cached per-account
+model/effort capabilities and defaults for new agents. The account ID is the
+opaque credential reference. Claude OAuth setup tokens live in a per-account
+macOS Keychain item accessed by the kernel's native helper. Codex uses a
+dedicated, file-backed sign-in directory inside userData and does not import
+the user's global CLI sign-in. Provider output stays in the kernel. Any
+browser verification code that Claude requests is entered in a native prompt.
+
+Codex reads account status and models over the app-server protocol. Claude Code
+verifies the setup token with a one-turn, tool-free request, then reads the
+CLI's streaming initialization model catalog. That verification may use a
+small amount of Claude quota. A catalog failure is shown explicitly. A refresh
+failure preserves any previous catalog for a still-verified account. There is
+no static fallback for these runtimes. Sign-out deletes local credentials and
+does not revoke the authorization on the provider's website.
+
+The shell only offers verified accounts for a detected runtime. Activation
+checks the explicit account/model/effort binding again after native confirmation.
+Changing a default never changes a saved agent's account. Older agent revisions
+without an account binding remain readable and are not given an account
+automatically. Avatar previews use local object URLs, while validated clips
+are copied into userData under the activated agent ID and video state.

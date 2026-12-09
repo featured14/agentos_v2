@@ -4,6 +4,9 @@ import {
   type BrowserWindow,
   type IpcMainInvokeEvent,
 } from "electron";
+import { z } from "zod";
+import { avatarUpload, type Avatars } from "./avatars";
+import type { Runtimes } from "../runtimes/module";
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
@@ -43,10 +46,31 @@ export function installAgentIpc(
   registry: ReturnType<typeof loadStorage>["registry"],
   confirmation: Confirmation,
   ready: () => boolean,
+  runtimes: Pick<Runtimes, "eligible" | "withBinding">,
+  clips: Avatars,
 ) {
   const picked = new Map<string, string>();
   let picking = false;
   let activating = false;
+  let uploading = false;
+  ipcMain.handle(channels.avatarStage, async (event, ...args: unknown[]) => {
+    authorize(event, args, 1);
+    const parsed = avatarUpload.safeParse(args[0]);
+    if (!parsed.success || uploading || activating || !ready()) return null;
+    uploading = true;
+    try {
+      return await clips.stage(parsed.data);
+    } catch {
+      return null;
+    } finally {
+      uploading = false;
+    }
+  });
+  ipcMain.handle(channels.avatarDiscard, async (event, ...args: unknown[]) => {
+    authorize(event, args, 1);
+    const id = z.uuid().parse(args[0]);
+    if (!activating) await clips.discard(id);
+  });
   ipcMain.handle(
     channels.agents,
     async (event, ...args: unknown[]): Promise<ChatAgent[]> => {
@@ -110,7 +134,8 @@ export function installAgentIpc(
       const parsed = draft.safeParse(args[0]);
       if (!parsed.success)
         return { error: "Review the agent settings and try again." };
-      if (activating) return { error: "An activation is already in progress." };
+      if (activating || uploading)
+        return { error: "An activation is already in progress." };
       if (!ready())
         return {
           error: "Resolve startup failures and retry the checks first.",
@@ -121,7 +146,13 @@ export function installAgentIpc(
         };
       activating = true;
       try {
-        const { name, revisionId, folders, ...settings } = parsed.data;
+        const { name, revisionId, folders, avatars, ...settings } = parsed.data;
+        if (!(await runtimes.eligible(settings)))
+          return {
+            error:
+              "Connect a runtime account and choose one of its supported models first.",
+          };
+        const media = clips.resolve(avatars);
         const grants = [];
         for (const { id, mode } of folders) {
           const path = picked.get(id);
@@ -135,7 +166,7 @@ export function installAgentIpc(
         const definition = {
           name,
           kind: "main" as const,
-          config: { ...settings, folders: grants },
+          config: { ...settings, folders: grants, avatars: media.refs },
         };
         const existing = await registry.get(id, revisionId);
         if (
@@ -189,23 +220,35 @@ export function installAgentIpc(
                 "A workspace folder changed. Select it again before activating.",
             };
         }
-        if (!existing)
-          await registry.create({
-            agentId: id,
-            revisionId,
-            author: "local-user",
-            reason: "Added from AgentOS setup",
-            definition,
-          });
-        try {
-          await registry.activate(id, revisionId, true);
-        } catch {
-          return {
+        return (
+          (await runtimes.withBinding(
+            settings,
+            async (): Promise<Activation> => {
+              if (!existing) {
+                await media.save(id);
+                await registry.create({
+                  agentId: id,
+                  revisionId,
+                  author: "local-user",
+                  reason: "Added from AgentOS setup",
+                  definition,
+                });
+              }
+              try {
+                await registry.activate(id, revisionId, true);
+              } catch {
+                return {
+                  error:
+                    "The revision was saved, but activation could not be confirmed. Retry Activate with these settings.",
+                };
+              }
+              return { agent };
+            },
+          )) ?? {
             error:
-              "The revision was saved, but activation could not be confirmed. Retry Activate with these settings.",
-          };
-        }
-        return { agent };
+              "The selected account or model is no longer available. Review runtime settings and try again.",
+          }
+        );
       } catch {
         return {
           error:

@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Lock } from "lucide-react";
-import { draft as validate, name, runtimes, type Draft } from "../shared/draft";
+import { draft as validate, name, type Draft } from "../shared/draft";
+import {
+  accepts,
+  connectedAccounts,
+  initialSelection,
+  type RuntimeState,
+} from "../shared/runtimes";
+import { AvatarStep, uploadAvatar, type AvatarSlots } from "./avatar-step";
 import type { ChatAgent } from "../shared/shell";
 import { AccessStep, type PickedFolder } from "./access-step";
 import { IdentityStep, ReviewStep, RuntimeStep } from "./setup-fields";
@@ -12,6 +19,11 @@ const steps = [
     "Identity",
     "Set the identity",
     "Name your agent and decide how it should work.",
+  ],
+  [
+    "Avatar",
+    "Choose avatar videos",
+    "Add optional clips for each activity state.",
   ],
   [
     "Runtime",
@@ -32,27 +44,48 @@ const steps = [
 
 export function Wizard({
   blocked,
+  runtimeState,
   cancel,
   activated,
   setWorking,
 }: {
   blocked?: string;
+  runtimeState?: RuntimeState;
   cancel(): void;
   activated(agent: ChatAgent): void;
   setWorking(busy: boolean): void;
 }) {
-  const [draft, setDraft] = useState<Draft>(() => ({
-    name: "",
-    revisionId: crypto.randomUUID(),
-    preset: "blank",
-    color: "Teal",
-    persona: "",
-    runtime: "claude",
-    model: runtimes.claude.models[0],
-    effort: "medium",
-    fullAccess: false,
-    folders: [],
-  }));
+  const accounts = connectedAccounts(runtimeState);
+  const [draft, setDraft] = useState<Draft>(() => {
+    const first = accounts.find((a) => a.isDefault) ?? accounts[0];
+    return {
+      name: "",
+      revisionId: crypto.randomUUID(),
+      preset: "blank",
+      color: "Teal",
+      persona: "",
+      runtime: first?.runtime ?? "claude",
+      accountId: first?.id ?? "",
+      ...(first
+        ? initialSelection(first, runtimeState?.defaults[first.runtime])
+        : { model: "", effort: null }),
+      fullAccess: false,
+      folders: [],
+    };
+  });
+  const account = accounts.find((a) => a.id === draft.accountId);
+  const bindingReady = !!account && accepts(account, draft);
+  const slots = useRef<AvatarSlots>({});
+  const [, renderSlots] = useState<AvatarSlots>({});
+  useEffect(
+    () => () => {
+      for (const clip of Object.values(slots.current)) {
+        URL.revokeObjectURL(clip.url);
+        void window.shell.avatarDiscard(clip.id).catch(() => undefined);
+      }
+    },
+    [],
+  );
   const [folders, setFolders] = useState<PickedFolder[]>([]);
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
@@ -88,6 +121,33 @@ export function Wizard({
       setPicking(false);
     }
   }
+  async function changeAvatar(state: keyof AvatarSlots, file?: File) {
+    setPicking(true);
+    setWorking(true);
+    setError("");
+    try {
+      const before = slots.current[state];
+      const next = file ? await uploadAvatar(state, file) : undefined;
+      if (before) {
+        URL.revokeObjectURL(before.url);
+        void window.shell.avatarDiscard(before.id).catch(() => undefined);
+      }
+      const updated = { ...slots.current };
+      if (next) updated[state] = next;
+      else delete updated[state];
+      slots.current = updated;
+      renderSlots(updated);
+    } catch (error) {
+      setError(
+        error instanceof Error
+          ? error.message
+          : "The video could not be uploaded.",
+      );
+    } finally {
+      setPicking(false);
+      setWorking(false);
+    }
+  }
   async function next() {
     if (busy || picking) return;
     if (step === 0 && !name.safeParse(draft.name).success) {
@@ -96,13 +156,20 @@ export function Wizard({
       return;
     }
     setError("");
+    if (step === 2 && !bindingReady) {
+      setError("Choose a connected account and a supported model and effort.");
+      return;
+    }
     if (step < steps.length - 1) {
       setStep(step + 1);
       return;
     }
-    if (blocked) return;
+    if (blocked || !bindingReady) return;
     const candidate = {
       ...draft,
+      avatars: Object.fromEntries(
+        Object.entries(slots.current).map(([state, clip]) => [state, clip.id]),
+      ),
       folders: folders.map(({ id, mode }) => ({ id, mode })),
     };
     const settings = JSON.stringify(candidate);
@@ -178,8 +245,23 @@ export function Wizard({
               {step === 0 && (
                 <IdentityStep draft={draft} update={update} invalid={!!error} />
               )}
-              {step === 1 && <RuntimeStep draft={draft} update={update} />}
+              {step === 1 && (
+                <AvatarStep
+                  slots={slots.current}
+                  color={draft.color}
+                  busy={picking}
+                  change={(state, file) => void changeAvatar(state, file)}
+                />
+              )}
               {step === 2 && (
+                <RuntimeStep
+                  draft={draft}
+                  update={update}
+                  accounts={accounts}
+                  defaults={runtimeState?.defaults ?? {}}
+                />
+              )}
+              {step === 3 && (
                 <AccessStep
                   folders={folders}
                   fullAccess={draft.fullAccess}
@@ -189,8 +271,18 @@ export function Wizard({
                   toggle={(fullAccess) => update({ fullAccess })}
                 />
               )}
-              {step === 3 && (
-                <ReviewStep draft={draft} folders={folders} blocked={blocked} />
+              {step === 4 && (
+                <ReviewStep
+                  draft={draft}
+                  folders={folders}
+                  account={account}
+                  blocked={
+                    blocked ??
+                    (!bindingReady
+                      ? "The selected account or model is unavailable. Go back to Runtime."
+                      : undefined)
+                  }
+                />
               )}
               {error && (
                 <p
@@ -223,9 +315,13 @@ export function Wizard({
               )}
               <Button
                 type="submit"
-                disabled={busy || picking || (step === 3 && !!blocked)}
+                disabled={
+                  busy ||
+                  picking ||
+                  (step === 4 && (!!blocked || !bindingReady))
+                }
               >
-                {step === 3 ? (
+                {step === 4 ? (
                   <>
                     {busy ? "Confirming…" : "Activate"}
                     <Lock />

@@ -7,6 +7,7 @@ import {
   Monitor,
   TriangleAlert,
 } from "lucide-react";
+import { colors } from "../shared/draft";
 import type { ChatAgent } from "../shared/shell";
 import {
   Sidebar,
@@ -21,7 +22,6 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "./components/ui/sidebar";
-import { Avatar } from "./ui/feedback";
 import "./app-sidebar.css";
 
 const items = [
@@ -36,6 +36,8 @@ export function AppSidebar({
   selected,
   limited,
   showAgents,
+  showSettings,
+  settingsOpen,
   openAgent,
   working,
 }: {
@@ -44,6 +46,8 @@ export function AppSidebar({
   limited: boolean;
   working: boolean;
   showAgents(): void;
+  showSettings(): void;
+  settingsOpen: boolean;
   openAgent(agent: ChatAgent): void;
 }) {
   const { open } = useSidebar();
@@ -85,13 +89,21 @@ export function AppSidebar({
               <SidebarMenuItem key={label}>
                 <SidebarMenuButton
                   type="button"
-                  aria-label={`${label} · Coming later`}
-                  aria-disabled="true"
-                  tooltip={`${label} · Later`}
+                  aria-label={
+                    label === "Settings" ? label : `${label} · Coming later`
+                  }
+                  aria-disabled={label !== "Settings" || working}
+                  isActive={label === "Settings" && settingsOpen}
+                  tooltip={label === "Settings" ? label : `${label} · Later`}
+                  onClick={
+                    label === "Settings" && !working ? showSettings : undefined
+                  }
                 >
                   <Icon aria-hidden="true" />
                   <span className="sidebar-label">{label}</span>
-                  <span className="sidebar-label sidebar-later">Later</span>
+                  {label !== "Settings" && (
+                    <span className="sidebar-label sidebar-later">Later</span>
+                  )}
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
@@ -127,7 +139,16 @@ export function AppSidebar({
                   tooltip={agent.name}
                   onClick={() => openAgent(agent)}
                 >
-                  <Avatar color={agent.color} />
+                  <span
+                    className="sidebar-agent-colour"
+                    aria-hidden="true"
+                    style={{
+                      backgroundColor:
+                        agent.color &&
+                        (colors[agent.color as keyof typeof colors] ??
+                          agent.color),
+                    }}
+                  />
                   <span className="person sidebar-label">
                     <strong>{agent.name}</strong>
                     <span className="caption muted">Local chat agent</span>

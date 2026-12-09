@@ -13,11 +13,17 @@ import {
   storageRequest,
 } from "./protocol";
 
+import {
+  runtimeList,
+  runtimeWrite,
+  type RuntimeRequest,
+} from "../runtimes/storage";
+
 export const storageManifest: Manifest = {
   id: "storage",
   version: "0.1.0",
   dependencies: [],
-  provides: ["agent.registry"],
+  provides: ["agent.registry", "runtime.storage"],
   requires: [],
 };
 
@@ -45,6 +51,11 @@ export function loadStorage(workerPath: string, databasePath: string) {
   }
 
   return {
+    runtimes: {
+      list: () => call({ type: "runtime.list" }, runtimeList),
+      write: (request: Exclude<RuntimeRequest, { type: "runtime.list" }>) =>
+        call(request, runtimeWrite, null),
+    },
     registry: {
       create: (
         input: Omit<
