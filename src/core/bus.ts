@@ -1,0 +1,113 @@
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+
+const base = { version: z.literal(1) };
+const rpc = { ...base, id: z.uuid() };
+const envelope = z.discriminatedUnion("kind", [
+  z.strictObject({ ...rpc, kind: z.literal("request"), data: z.unknown() }),
+  z.strictObject({ ...rpc, kind: z.literal("reply"), data: z.unknown() }),
+  z.strictObject({
+    ...rpc,
+    kind: z.literal("error"),
+    message: z.string().max(200),
+  }),
+  z.strictObject({ ...base, kind: z.literal("event"), data: z.unknown() }),
+]);
+type Frame = z.infer<typeof envelope>;
+type Pending<T> = {
+  resolve: (value: T) => void;
+  reject: (error: Error) => void;
+};
+
+export class Bus<Request, Reply, Event> {
+  private pending = new Map<string, Pending<Reply>>();
+  private closed = false;
+  onRequest?: (request: Request) => Reply | Promise<Reply>;
+  onEvent?: (event: Event) => void;
+
+  constructor(
+    private send: (frame: Frame) => void,
+    private requestSchema: z.ZodType<Request>,
+    private replySchema: z.ZodType<Reply>,
+    private eventSchema: z.ZodType<Event>,
+  ) {}
+
+  call(data: Request): Promise<Reply> {
+    if (this.closed || this.pending.size >= 64)
+      return Promise.reject(new Error("Bus unavailable"));
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.pending.delete(id);
+      };
+      const fail = (error: Error) => {
+        finish();
+        reject(error);
+      };
+      const timer = setTimeout(
+        () => fail(new Error("Request timed out")),
+        3000,
+      );
+      this.pending.set(id, {
+        resolve: (value) => {
+          finish();
+          resolve(value);
+        },
+        reject: fail,
+      });
+      try {
+        this.send({ version: 1, kind: "request", id, data });
+      } catch {
+        fail(new Error("Request could not be sent"));
+      }
+    });
+  }
+
+  emit(data: Event): void {
+    if (!this.closed) this.send({ version: 1, kind: "event", data });
+  }
+
+  async receive(raw: unknown): Promise<void> {
+    if (this.closed) return;
+    const parsed = envelope.safeParse(raw);
+    if (!parsed.success) return;
+    const frame = parsed.data;
+    if (frame.kind === "event") {
+      const event = this.eventSchema.safeParse(frame.data);
+      if (event.success) this.onEvent?.(event.data);
+    } else if (frame.kind === "request") {
+      const request = this.requestSchema.safeParse(frame.data);
+      try {
+        if (!request.success || !this.onRequest)
+          throw new Error("Invalid request");
+        const data = await this.onRequest(request.data);
+        if (!this.closed)
+          this.send({ version: 1, kind: "reply", id: frame.id, data });
+      } catch {
+        if (!this.closed)
+          this.send({
+            version: 1,
+            kind: "error",
+            id: frame.id,
+            message: "Request rejected",
+          });
+      }
+    } else {
+      const pending = this.pending.get(frame.id);
+      if (!pending) return;
+      if (frame.kind === "error") pending.reject(new Error(frame.message));
+      else {
+        const reply = this.replySchema.safeParse(frame.data);
+        if (reply.success) pending.resolve(reply.data);
+        else pending.reject(new Error("Invalid reply"));
+      }
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    for (const pending of this.pending.values())
+      pending.reject(new Error("Peer disconnected"));
+  }
+}
