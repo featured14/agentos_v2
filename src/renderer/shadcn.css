@@ -39,6 +39,14 @@
   --size-section: 24px;
   --size-display: 34px;
   --duration-fast: 120ms;
+  --sidebar: var(--surface-chrome);
+  --sidebar-foreground: var(--text);
+  --sidebar-primary: var(--accent);
+  --sidebar-primary-foreground: var(--text-on-accent);
+  --sidebar-accent: var(--surface-hover);
+  --sidebar-accent-foreground: var(--text);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--accent-bright);
   --nav-rail-width: 58px;
   --nav-panel-width: 228px;
 }
