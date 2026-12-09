@@ -104,8 +104,10 @@ test("startup, setup and persistence", coverage, async ({}, info) => {
     await capture("03-overlay", app);
     await page.keyboard.press("Escape");
     await expect
-      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
-      .toBe(58);
+      .poll(async () =>
+        Math.abs(((await sidebar.boundingBox())?.width ?? 0) - 58),
+      )
+      .toBeLessThanOrEqual(1);
 
     await page.getByRole("button", { name: "Add agent" }).click();
     await expect(

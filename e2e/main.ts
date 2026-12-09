@@ -34,5 +34,10 @@ startApp(
       show: false,
       focusable: false,
       paintWhenInitiallyHidden: true,
+      webPreferences: {
+        ...options.webPreferences,
+        // Keep CSS transitions running without showing the test window.
+        backgroundThrottling: false,
+      },
     }),
 );

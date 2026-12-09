@@ -133,6 +133,12 @@ test(
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.mouse.move(400, 30);
     await expect(sidebar).toHaveCSS("width", "58px");
+    const expectOverlayClosed = () =>
+      expect
+        .poll(async () =>
+          Math.abs(((await sidebar.boundingBox())?.width ?? 0) - railWidth),
+        )
+        .toBeLessThanOrEqual(1);
     const content = await main.boundingBox();
     const height = (await sidebar.boundingBox())!.height;
     const rows = [
@@ -153,7 +159,7 @@ test(
       await page.mouse.move(i % 2 === 0 ? 1 : railWidth - 1, y);
       await expect(sidebar).toHaveCSS("width", `${width}px`);
       await page.mouse.move(400, 30);
-      await expect(sidebar).toHaveCSS("width", "58px");
+      await expectOverlayClosed();
     }
 
     await page.mouse.move(1, 1);
@@ -190,7 +196,7 @@ test(
 
     expect(await main.boundingBox()).toEqual(content);
     await page.mouse.move(400, 30);
-    await expect(sidebar).toHaveCSS("width", "58px");
+    await expectOverlayClosed();
     expect(await main.boundingBox()).toEqual(content);
   },
 );
