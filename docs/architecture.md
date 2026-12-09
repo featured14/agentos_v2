@@ -76,4 +76,6 @@ task board, delegated execution and runtime adapters, then the engineering
 publication gate. Give runtime adapters capability contracts and validate them
 against a second runtime before adding transports.
 
+See [Agent definitions](./agent-definitions.md) for registry and executor design.
+
 TODO: Route the demo run command through a module-owned handler when another module needs a command route.

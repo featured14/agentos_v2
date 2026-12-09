@@ -20,8 +20,8 @@ not identifiers for routing, credentials or memory.
 | Persona                  | System prompt text. Compose it with host-owned rules and pinned skills. Text is never a permission grant.                                                                                                                                                                                          |
 | Runtime                  | Adapter ID, account ID, model ID and optional effort. A parent may override runtime/model/effort for a run only within its explicit allowlist. Resolve the effective account for the selected runtime in the same execution boundary. No fallback to a personal account.                           |
 | Execution                | Tagged union: `local { accessMode: workspace or full }`, `sandboxed { isolationPolicyId }`, `remote { runnerId }`. The executor validates profile-specific settings. A delegated definition's profile constrains where it can run. Scheduling in a different boundary is not an implicit fallback. |
-| Workspace and grants     | Workspace ID, root IDs with read/write modes, network policy ID, and tool group IDs. Roots resolve on the execution machine. Control paths are never grantable.                                                                                                                                    |
-| Memory                   | Private scope ID, protection mode (standard or sealed) and explicit shared-scope read/write grants. Default to private, no sharing. Chat, tasks and history also use the stable owner ID.                                                                                                          |
+| Workspace and grants     | Workspace ID, root IDs with read/write modes, an independent network mode (off, allowlist or open) with destination grants, and tool group IDs. Roots resolve on the execution machine. Control paths are never grantable.                                                                         |
+| Memory                   | Private scope ID, explicit shared-scope read/write grants. Default to private, no sharing. Chat, tasks and history also use the stable owner ID.                                                                                                                                                   |
 | Skills                   | Ordered, version-pinned skill IDs. Skill text is context. Any tool access it needs must already be granted.                                                                                                                                                                                        |
 | Delegation               | Role IDs, maximum depth, concurrent and queued runs, optional default wall-time timeout, and allowed runtime overrides. Default to no delegation.                                                                                                                                                  |
 
@@ -34,30 +34,36 @@ resource bindings. Validate filesystem operations at the enforcing boundary,
 including link traversal and protected paths. Unsupported, missing or locked
 dependencies block execution with an actionable status.
 
-A run's authority is the intersection of its definition, the parent run's
-effective grants (if delegated), the workspace/account bindings and the
-executor's enforceable ceiling. Check tool discovery **and** dispatch. Brokered
-worktree, test or network operations must enforce the same boundary. A role is
-never an escape to a more privileged executor. When delegation ships, children stay on the parent's
-execution machine and in its supervision boundary. A local host can
-launch a narrower sandboxed child only if its executor supports that composition
-inside the same group. Reject unsupported combinations.
+For delegated runs, intersect filesystem, network and tool grants with the
+parent's effective grants and the executor's enforceable limits. Check tool
+discovery and dispatch, including brokered worktree, test and network calls.
+The child's account and memory scopes are its own Bogdan-approved bindings.
+Never inherit the parent's credentials or private or sealed memory. A role
+cannot switch to a more privileged executor. Keep children on the parent's
+execution machine and in its supervision boundary, or reject the combination.
 
-Only Bogdan can activate a definition or change its grants through an
-authenticated settings path. Agent tools may propose text or a draft, but cannot
-activate, approve or mutate referenced accounts, roots, policies or tool groups.
+Only Bogdan can activate a definition or change its grants through the app's
+settings UI. Require fresh Touch ID or macOS password confirmation for grant
+changes, including broader rollback and changes to referenced grants. Bind the
+confirmation to the exact pending diff through a trusted native prompt. Deny
+`appleevent-send` and synthetic event posting in the executor policy in both
+modes. Agent tools may propose text or a draft, but cannot activate, approve or
+mutate referenced accounts, roots, policies or tool groups.
 Audit effective permission changes, including changes to those references, with
 actor, time, target and before/after grants. Do not let an editable referenced
 object silently change an active definition's authority. Treat prompt/skill
 edits as behavior changes, not policy edits.
 
-Account IDs refer to provisioned account records. Those records contain opaque
-Keychain references or identify a dedicated runtime sign-in on the execution
-machine. Resolve secrets only in the trusted launch or broker path, never in the
-renderer, prompts, definition history, exports, logs or audit payloads. Scope
-credentials and environment to the actual adapter. Pairing keys remain in each
-machine's Keychain. Remote provider sign-in lives on the runner. A missing or
-revoked credential cannot fall back to another account.
+Account IDs point to opaque Keychain references, never secret values. Seatbelt
+cannot restrict Keychain access by item. Deny agent access to `securityd` and
+Keychain files, including `~/Library/Keychains`. Only the trusted host retrieves
+credentials. Supply only the selected account's credential at launch, for
+example via `CLAUDE_CODE_OAUTH_TOKEN` or a credential file in a dedicated per-agent
+`CODEX_HOME`. **An agent can read its own runtime credential.** Do not expose
+other agents' credential directories, even under Full access. Never put secrets
+in the renderer, prompts, revisions, exports, logs or audit payloads. Pairing
+keys stay in each machine's Keychain and remote provider sign-in stays on the
+runner. Never fall back to another account.
 
 ## Module and execution boundaries
 
@@ -72,12 +78,12 @@ revoked credential cannot fall back to another account.
   runtime flags. Add profiles as trusted modules with schema and lifecycle
   contracts, not hard-coded agent names. Missing modules leave agents blocked.
 - **Executors** provision, start, stop and report on the process boundary. A
-  **local** executor launches one host child and POSIX process group per main
-  agent and applies the Seatbelt policy below. The process group is for
+  **local** executor starts one agent host and process group per main agent. A
+  trusted launcher starts each runtime in that group with the Seatbelt policy
+  below. The process group is for
   supervision, not access control.
-- **Sandboxed executor** launches the agent host and its runtime descendants
-  under a per-agent Seatbelt policy via `sandbox-exec`, using Bogdan's existing
-  macOS login. No separate OS user. Use dedicated runtime credentials and
+- **Sandboxed executor** uses the same trusted launcher and a stricter per-agent
+  Seatbelt policy, under Bogdan's existing macOS login. No separate OS user. Use dedicated runtime credentials and
   config/state directories, a clean environment, and allow only required paths,
   network access and system services. Keep brokered operations within the same
   grants. Separate directories organize credentials but are not an isolation
@@ -94,11 +100,7 @@ revoked credential cannot fall back to another account.
   pairing, with no reuse of v1 pairings. A new runner protocol is fine. The host owns chat,
   history, memory and tasks, and sends only bounded turn context and scoped
   tool grants. The runner resolves its own workspaces and credentials and
-  enforces launch and stop. A local kill stops the proxy, not the remote group.
-  Use acknowledged cancellation and a renewable runner-side lease so lost
-  connectivity cannot leave indefinite work. Show stop as unconfirmed until
-  acknowledged or reconciled. Use stable run IDs and do not duplicate work
-  after an uncertain launch. The first remote release can fail interrupted turns on lease expiry.
+  enforces launch and stop.
 - **Runtime adapters** handle model/effort validation, prompt and session
   transport, streaming and tool support, inside the executor's boundary. The
   same adapter may work with multiple executors. The adapter does not decide
@@ -117,12 +119,12 @@ Pin the main and role revisions and resolved runtime selection at run admission,
 record them on the run, and revalidate queued work at launch. Incompatible
 queued work must be resubmitted. Keep edits from altering a prompt mid-turn.
 
-| Change                                                                                              | Apply                                                                                                                                                                                                                           |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name, colour or avatar                                                                              | UI immediately. If injected into context, use on the next turn.                                                                                                                                                                 |
-| Prompt, skills, delegation defaults, model/effort                                                   | Next turn or new delegation at a safe point. Start a fresh adapter session if it cannot apply the change cleanly. Do not reuse native context that would replay retired instructions.                                           |
-| Executor, runtime adapter, account, local access mode, workspace roots, network grants or OS policy | Quiesce admissions, drain at a safe point, then replace the host or remote worker. Do not report the desired revision as running until readiness.                                                                               |
-| Revocation or narrowing of access                                                                   | Deny new use at brokers immediately. Cancel affected queued and active runs and replace processes that still hold native grants. Show revocation as pending until containment is confirmed, including when a runner is offline. |
+| Change                                                                                              | Apply                                                                                                                                                                                       |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name, colour or avatar                                                                              | UI immediately. If injected into context, use on the next turn.                                                                                                                             |
+| Prompt, skills, delegation defaults, model/effort                                                   | Next turn or new delegation at a safe point. Start a fresh adapter session if it cannot apply the change cleanly. Do not reuse native context that would replay retired instructions.       |
+| Executor, runtime adapter, account, local access mode, workspace roots, network grants or OS policy | Quiesce admissions, drain at a safe point, then replace the host or remote worker. Do not report the desired revision as running until readiness.                                           |
+| Revocation or narrowing of access                                                                   | Deny new use at brokers immediately. Cancel affected queued and active runs and replace processes that still hold native grants. Show revocation as pending until containment is confirmed. |
 
 Rollback creates a new revision from an old snapshot, with current validation
 and a permission diff. Restoring a broader grant requires explicit approval.
@@ -143,8 +145,8 @@ automatically resurrect a superseded grant.
    Sign in to a dedicated account or choose an eligible one. For remote, pair
    or select an already paired v2 runner and check supported capabilities. Show the
    actual execution machine and account before continuing.
-4. **Access.** Select roots and read/write modes, network and tool grants,
-   memory protection and sharing, skills, and delegate roles and limits as
+4. **Access.** Select roots and read/write modes, the separate **Network**
+   setting, tool grants, memory sharing, skills, and delegate roles and limits as
    supported. Show the default local roots and the **Full access** toggle,
    including what broadens and what stays blocked.
 5. **Review and activate.** Show the diff, restart or cancellation impact and
@@ -162,26 +164,47 @@ same protected-path and service restrictions. Only Bogdan can change it in the
 app. Audit the change and replace the process to apply it. The toggle does not
 grant unrestricted network, tools, system services or elevated OS privileges.
 
-**Always protected.** Both modes deny runtime access to app settings, the DB
-and its sidecars, definitions, credential stores and the app's privileged
-control endpoints. Resolve and verify roots and exclusions on the host,
-including aliases and link traversal. Keep protected data out of agent-owned
-state, inherited file descriptors and environment variables. Only trusted app
-components fetch secrets from Keychain. Where a CLI must authenticate itself,
-give it only its selected account's scoped sign-in material, never access to
-the backing credential store. Temperature, fans, displays and battery are
-read-only tools from a **system module**, granted per agent and checked at
-dispatch. Do not grant raw hardware or telemetry interfaces for those tools.
+**Always protected.** Deny runtime access to app settings, the DB and its
+sidecars, agent definitions, backing credential stores and privileged control
+endpoints. Also deny writes to the app bundle, its checkout and build output
+(`out`), runtime binaries and their trusted dependencies, shell startup files,
+login items and `~/Library/LaunchAgents`. Protect the containing directories
+against replacement and verify aliases and link traversal. These exclusions
+cover common delayed-execution paths. Seatbelt confines processes, not the
+files they leave behind. Keep unsandboxed app tooling, builds and tests from executing agent-writable
+code. Run worktree checks under containment or against an explicitly reviewed
+revision in a separate trusted checkout. Protect inherited descriptors and environment as
+well. Temperature, fans, displays and battery are read-only tools from a
+**system module**, granted per agent and checked at dispatch. Do not grant raw
+hardware or telemetry interfaces.
 
-**One outer policy for every runtime.** The local executor generates a per-agent
-Seatbelt profile from effective grants and applies it with `sandbox-exec` before
-starting any runtime code. Claude, Codex, Gemini/agy, Grok and future runtimes
-use the same boundary. A CLI's own sandbox or permission mode is an optional,
-narrower inner layer. Shells, hooks, MCP servers and other subprocesses must
-remain confined as descendants. Any helper launched separately must enter an
-equivalent or tighter policy through the executor. Deny access to external
-launchers and privileged services that would do work outside that boundary.
-Brokered tools must independently enforce the same grants.
+**Git stays host-owned.** Make Git metadata read-only, including the linked
+worktree's `.git` pointer and resolved worktree and common Git directories
+(including config and hooks). Agents edit checkout files. A narrow host broker
+owns worktree creation, index updates and commits, using approved repository
+and worktree IDs, not agent-supplied paths or commands. Use host-owned Git
+metadata and sanitized configuration that excludes the repository's own config,
+not just overrides of selected keys. Disable hooks and fsmonitor explicitly.
+Do not enable filters or other repository-controlled executables, and refuse
+the operation if safe metadata and configuration cannot be established.
+
+**One outer policy for every runtime.** A trusted executor launcher outside
+Seatbelt starts each runtime run via `sandbox-exec` under its generated profile. Claude Code,
+Codex, Gemini/agy, Grok and future runtimes use the same boundary. Nested
+Seatbelt is unavailable (`sandbox_apply: Operation not permitted`). Codex uses
+`--sandbox danger-full-access` to disable its inner sandbox. Claude Code uses
+host-owned settings with `sandbox.enabled: false`. Every future adapter must
+declare and verify its supported no-inner-sandbox launch mode, or declare that
+it has no inner sandbox. Reject versions that cannot honor this contract. CLI
+approval prompts are not the enforcement boundary.
+
+Shells, hooks, MCP servers and similar helpers inherit the runtime policy as
+descendants. Deny external launch services that would run them outside the
+boundary. All separately launched helpers and narrower delegated children
+must launch via the trusted host outside Seatbelt, with an independently
+generated equivalent or tighter profile. Attach them to the supervision group
+before admitting work. Never try to apply a new policy from inside an already
+confined parent.
 
 **Adapter contract.** Each versioned adapter declares the executable and
 helper entry points, required read/execute paths (including libraries and
@@ -195,29 +218,45 @@ the CLI at them through explicit flags or a minimal environment. Do not
 expose the user's global CLI config or writable shared caches as runtime
 dependencies. Keep binaries and policy inputs under trusted app control.
 
-**Network.** Default-deny direct egress and inbound listeners in both modes.
-Allow required provider traffic and optional destinations only through the
-effective network policy. For hostname grants, use a scoped app-managed egress
-broker that validates the actual destination (including after redirects), with
-Seatbelt limiting runtimes to the broker endpoint. Do not treat a DNS lookup
-translated into an IP rule as a hostname guarantee. Disable undeclared
-telemetry and self-updates. If a runtime cannot use the enforced route, do not
-enable it under that policy.
+**Network.** The per-agent **Network** setting is independent of **Full
+access**. Its default is pending Bogdan's decision. **Off** denies outbound
+traffic. **Allowlist** permits explicitly approved host/port pairs. **Open**
+permits outbound internet access without a host allowlist, but does not open
+inbound listeners, access to local control services or direct runtime sockets.
+All permitted egress goes through an app-owned broker on a dedicated per-agent
+port. Seatbelt's network rules offer localhost or wildcard matching, not
+hostname filtering. Allow only the assigned loopback broker endpoint, deny
+direct egress and runtime listeners, and validate actual destinations at the
+broker, including redirects and DNS resolution. The broker binds only to
+`127.0.0.1`, never a wildcard or LAN interface, and rejects unauthenticated
+or cross-agent use. Tests use dedicated ephemeral loopback ports and fixture
+destinations, with no external listeners or real provider credentials. Disable
+undeclared telemetry and self-updates. If the required route cannot be enforced,
+block activation.
 
-**Release gate.** Seatbelt is a same-login restriction, not a separate user or
-VM, and `sandbox-exec` is deprecated (see `man sandbox-exec`). Verify containment
-for each supported macOS/runtime combination in both modes, including
-descendants, protected files and control IPC, credential access, and egress.
-Refuse activation if a required restriction cannot be enforced. Never retry
-without the outer policy.
+**Release gate.** Test each supported macOS/runtime combination in both access
+modes. Verify descendants and separately launched children, Keychain and
+cross-agent credential isolation, control IPC and settings automation,
+loopback binding and egress. Exercise delayed execution by checking protected
+Git metadata, login items, launch agents, shell files, app paths and binaries
+against alternate paths or replacement, and verify trusted Git operations
+never execute repository-controlled code. Include pre-existing hard links in
+root validation because path exclusions alone cannot protect their other names. Fail closed if enforcement is absent.
+
+**Launcher fallback.** `sandbox-exec` is deprecated. Seatbelt's use by Codex,
+Claude Code and Chromium lowers the near-term risk of the underlying mechanism
+disappearing, but is no guarantee. If only the command disappears, evaluate a
+small native launcher calling `sandbox_init` directly and require the same
+release tests. If Seatbelt itself becomes unusable, block execution. Moving to
+a VM or a separate OS user is Bogdan's call. The current preference is no
+extra OS users.
 
 ## Data trust and coordination
 
 Treat external content, runner output and shared artifacts as data. Carry
 provenance across queues, replay, summaries and delegation. Reading content
 confers no authority to act. Enforce memory scope checks before indexing,
-retrieval and recall. Sealed data stays encrypted at rest under its owner's key
-and out of shared plaintext indexes. Locked scopes fail closed.
+retrieval and recall.
 
 There is no agent-to-agent direct messaging in v2. Agents coordinate through
 the task board, explicitly shared memory scopes, delegation and reports. If
@@ -228,13 +267,19 @@ without useful coordination.
 ## Rollout and v1 import
 
 **MVP.** Ship the registry, create/edit flow and local execution for exactly
-one active local main agent. Defer delegated roles and all sandboxed and remote
+one active local main agent, with **Claude Code and Codex** as the supported
+runtimes. The per-agent localhost egress broker and containment release gate
+are required for MVP. Defer delegated roles and all sandboxed and remote
 activation. Their schemas and executor contracts describe the target design,
 not MVP UI choices.
 
 **Later.** Add delegated roles, same-login sandboxed execution and freshly
 paired remote execution. Gate each executor on its containment and lifecycle
-checks.
+checks. Remote stop and grant revocation remain pending until runner
+acknowledgment or reconciliation. Use acknowledged cancellation, stable run IDs
+and renewable runner-side leases so disconnection cannot leave indefinite work
+or duplicate an uncertain launch. Keep sealed memory encrypted under its owner's
+key, out of shared plaintext indexes, and inaccessible while locked.
 
 **v1 import placeholder.** No importer in MVP. Revisit definition migration
 later. Sealed memory and history import are out of scope for now and will be
