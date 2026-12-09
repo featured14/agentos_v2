@@ -142,6 +142,9 @@ function App() {
       <Plus /> Add agent
     </Button>
   );
+  const connect = (
+    <Button onClick={() => setScreen("settings")}>Connect a runtime</Button>
+  );
   const blocked =
     limited || listStatus !== "ready"
       ? "Resolve startup or registry failures before activating."
@@ -243,23 +246,6 @@ function App() {
               <p className="shell-notice muted" role="status">
                 Loading agents…
               </p>
-            ) : !readyAccount ? (
-              <EmptyState
-                title="Connect a runtime first"
-                icon={
-                  <span className="glyph">
-                    <Bot aria-hidden="true" />
-                  </span>
-                }
-                action={
-                  <Button onClick={() => setScreen("settings")}>
-                    Connect a runtime
-                  </Button>
-                }
-              >
-                Connect and verify an account in Settings before adding your
-                first agent.
-              </EmptyState>
             ) : agents.length > 0 ? (
               <div className="agent-overview stack">
                 {agents.map((entry) => (
@@ -274,8 +260,21 @@ function App() {
                     <Badge tone="pass">Active</Badge>
                   </Button>
                 ))}
-                <div>{add}</div>
+                <div>{readyAccount ? add : connect}</div>
               </div>
+            ) : !readyAccount ? (
+              <EmptyState
+                title="Connect a runtime first"
+                icon={
+                  <span className="glyph">
+                    <Bot aria-hidden="true" />
+                  </span>
+                }
+                action={connect}
+              >
+                Connect and verify an account in Settings before adding your
+                first agent.
+              </EmptyState>
             ) : (
               <EmptyState
                 title="No agents yet"

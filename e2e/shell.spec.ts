@@ -271,6 +271,23 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(addAgent).toHaveCount(1);
     await expect(header.getByRole("button")).toHaveCount(0);
     await capture("07b-agents-list", app);
+
+    // Signing out of the last account keeps existing agents listed; only
+    // Add agent waits for a connected account again.
+    await sidebar
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    const work = codex.locator('[aria-label="Work"]');
+    await work.getByRole("button", { name: "Sign out" }).click();
+    await work.getByRole("button", { name: "Confirm sign-out" }).click();
+    await expect(work.getByRole("button", { name: "Sign out" })).toHaveCount(0);
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await expect(list.getByRole("button", { name: /Mira/ })).toBeVisible();
+    await expect(addAgent).toHaveCount(0);
+    await expect(
+      list.getByRole("button", { name: "Connect a runtime", exact: true }),
+    ).toBeVisible();
+    await capture("07c-agents-signed-out", app);
     await expectBackground(app);
     await app.close();
     app = await launch(directory);
