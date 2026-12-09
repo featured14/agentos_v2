@@ -295,9 +295,14 @@ test(
     const { duration, delay } = await sidebar.evaluate((element) => {
       const style = getComputedStyle(element);
       const index = style.transitionProperty.split(", ").indexOf("width");
+      // Shorter transition lists repeat, as in CSS.
+      const at = (list: string) => {
+        const values = list.split(", ");
+        return parseFloat(values[index % values.length]!);
+      };
       return {
-        duration: parseFloat(style.transitionDuration.split(", ")[index]!),
-        delay: parseFloat(style.transitionDelay.split(", ")[index]!),
+        duration: at(style.transitionDuration),
+        delay: at(style.transitionDelay),
       };
     });
     expect(delay).toBe(0);
