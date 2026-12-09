@@ -1,16 +1,29 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { StopCommand } from "../shared/agent-protocol";
 import type { CoreStatus } from "../shared/status";
 
 declare global {
   interface Window {
-    core: { status(): Promise<CoreStatus> };
+    core: {
+      status(): Promise<CoreStatus>;
+      stop(command: StopCommand): Promise<boolean>;
+    };
   }
 }
 
 function App() {
   const [status, setStatus] = useState<CoreStatus>();
   const [unavailable, setUnavailable] = useState(false);
+  const [stopError, setStopError] = useState(false);
+  async function stop(command: StopCommand) {
+    setStopError(false);
+    try {
+      setStopError(!(await window.core.stop(command)));
+    } catch {
+      setStopError(true);
+    }
+  }
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -49,49 +62,47 @@ function App() {
         ))}
       </ul>
       <h2>Agent processes</h2>
-      <table>
-        <thead>
-          <tr>
-            {[
-              "Agent",
-              "PID",
-              "State",
-              "Active",
-              "Queued",
-              "RSS (MiB)",
-              "CPU (%)",
-              "Last failure",
-            ].map((label) => (
-              <th key={label} scope="col">
-                {label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {status?.agents.map((agent) => (
-            <tr key={agent.id}>
-              <th scope="row">{agent.id}</th>
-              <td>{agent.pid ?? "—"}</td>
-              <td>{agent.state}</td>
-              <td>
-                {agent.active}/{agent.limits.concurrent}
-              </td>
-              <td>
-                {agent.queued}/{agent.limits.queued}
-              </td>
-              <td>
-                {agent.usage?.rssMiB.toFixed(1) ?? "—"} / {agent.limits.rssMiB}
-              </td>
-              <td>
-                {agent.usage?.cpuPercent?.toFixed(0) ?? "—"} /{" "}
-                {agent.limits.cpuPercent}
-              </td>
-              <td>{agent.lastFailure ?? "—"}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      {stopError && <p role="alert">Could not stop the selected process</p>}
+      <ul>
+        {status?.agents.map((agent) => (
+          <li key={agent.id}>
+            {agent.id} · {agent.state} · PID {agent.pid ?? "—"} · {agent.queued}{" "}
+            queued{" "}
+            <button
+              type="button"
+              disabled={agent.state === "offline" || agent.state === "stopping"}
+              onClick={() =>
+                void stop({ type: "stopAgent", agentId: agent.id })
+              }
+            >
+              Stop agent
+            </button>
+            {agent.lastFailure && <p>{agent.lastFailure}</p>}
+            {agent.subagents.length > 0 && (
+              <ul>
+                {agent.subagents.map((run) => (
+                  <li key={run.id}>
+                    Subagent · PID {run.pid}{" "}
+                    <button
+                      type="button"
+                      disabled={run.stopping || agent.state !== "running"}
+                      onClick={() =>
+                        void stop({
+                          type: "stopSubagent",
+                          agentId: agent.id,
+                          runId: run.id,
+                        })
+                      }
+                    >
+                      {run.stopping ? "Stopping…" : "Stop subagent"}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
     </main>
   );
 }

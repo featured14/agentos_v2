@@ -1,15 +1,14 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import type { AgentRequest } from "../shared/agent-protocol";
-import type { AgentStatus, Limits } from "../shared/status";
+import type { AgentRequest, RunSettings } from "../shared/agent-protocol";
+import type { AgentStatus } from "../shared/status";
 import { agentBus } from "./agent-bus";
-import { Governor, type ResourceBackend } from "./resources";
+import { signalGroup } from "./process-group";
 
 export class AgentProcess {
   readonly status: AgentStatus;
   private child?: ChildProcess;
   private bus?: ReturnType<typeof agentBus>;
-  private governor = new Governor();
   private cleanup?: Promise<boolean>;
   private failures = 0;
   private disabled = false;
@@ -17,20 +16,17 @@ export class AgentProcess {
 
   constructor(
     id: string,
-    limits: Limits,
+    private settings: RunSettings,
     private executable: string,
     private entry: string,
-    private resources: ResourceBackend,
     private maxRestarts: number,
   ) {
     this.status = {
       id,
-      limits,
       pid: null,
       state: "offline",
-      active: 0,
+      subagents: [],
       queued: 0,
-      usage: null,
       lastFailure: null,
     };
   }
@@ -38,16 +34,11 @@ export class AgentProcess {
   start(): void {
     if (this.disabled || this.child || this.cleanup) return;
     this.status.state = "starting";
-    this.governor = new Governor();
-    const child = spawn(
-      this.executable,
-      [`--max-old-space-size=${this.status.limits.heapMiB}`, this.entry],
-      {
-        detached: true,
-        stdio: ["ignore", "ignore", "ignore", "ipc"],
-        env: { ELECTRON_RUN_AS_NODE: "1" },
-      },
-    );
+    const child = spawn(this.executable, [this.entry], {
+      detached: true,
+      stdio: ["ignore", "ignore", "ignore", "ipc"],
+      env: { ELECTRON_RUN_AS_NODE: "1" },
+    });
     this.child = child;
     const bus = agentBus((frame) => {
       if (!child.connected) throw new Error("Agent disconnected");
@@ -57,10 +48,9 @@ export class AgentProcess {
     });
     this.bus = bus;
     this.status.pid = child.pid ?? null;
-    bus.onEvent = ({ active, queued, wallExpired }) => {
+    bus.onEvent = ({ subagents, queued }) => {
       if (this.status.state === "stopping") return;
-      Object.assign(this.status, { active, queued });
-      if (wallExpired) this.fail("Run wall-time limit");
+      Object.assign(this.status, { subagents, queued });
     };
     child.on("message", (message) => {
       void bus.receive(message).catch(() => {
@@ -78,7 +68,7 @@ export class AgentProcess {
       if (this.child === child) this.fail("Agent disconnected");
     });
     void bus
-      .call({ type: "start", limits: this.status.limits })
+      .call({ type: "start", settings: this.settings })
       .then((reply) => {
         if (reply.type !== "ready") throw new Error("Invalid readiness reply");
         if (this.bus === bus && this.status.state === "starting")
@@ -95,26 +85,7 @@ export class AgentProcess {
     return this.bus.call(request);
   }
 
-  sample(
-    table: Awaited<ReturnType<ResourceBackend["snapshot"]>>,
-    now: number,
-  ): void {
-    const { pid, state, limits } = this.status;
-    if (!pid || (state !== "running" && state !== "starting")) return;
-    const members = table.filter((member) => member.group === pid);
-    // An in-flight snapshot may precede process creation.
-    if (!members.length) return;
-    const { usage, reason, throttle } = this.governor.sample(
-      members,
-      now,
-      limits,
-    );
-    this.status.usage = usage;
-    if (reason) this.fail(reason);
-    else if (throttle) this.resources.deprioritize(members);
-  }
-
-  fail(reason: string): void {
+  private fail(reason: string): void {
     if (!this.child || this.cleanup || this.status.state === "stopping") return;
     this.status.lastFailure = reason;
     void this.end().then((clean) => {
@@ -127,7 +98,10 @@ export class AgentProcess {
   async stop(): Promise<void> {
     this.disabled = true;
     clearTimeout(this.retry);
-    if (this.child) await this.end();
+    if (this.child && !(await this.end()))
+      throw new Error("Agent group could not be stopped");
+    if (this.status.pid !== null)
+      throw new Error("Agent group could not be stopped");
   }
 
   private end(): Promise<boolean> {
@@ -136,7 +110,7 @@ export class AgentProcess {
     this.bus?.close();
     this.bus = undefined;
     const pid = this.status.pid;
-    this.cleanup = this.reap(pid)
+    this.cleanup = this.reap(pid, this.child)
       .catch(() => false)
       .then((clean) => {
         this.child = undefined;
@@ -144,43 +118,42 @@ export class AgentProcess {
         Object.assign(this.status, {
           pid: clean ? null : pid,
           state: "offline",
-          active: 0,
+          subagents: [],
           queued: 0,
-          usage: null,
         });
         if (!clean) {
           this.disabled = true;
-          this.status.lastFailure = "Group cleanup could not be verified";
+          this.status.lastFailure = "Group could not be stopped";
         }
         return clean;
       });
     return this.cleanup;
   }
 
-  private async reap(pid: number | null): Promise<boolean> {
-    if (!pid) return true;
-    this.resources.signal(pid, "SIGTERM");
-    await delay(150);
-    try {
-      if (
-        !(await this.resources.snapshot()).some(
-          (member) => member.group === pid,
-        )
-      )
-        return true;
-    } catch {
-      /* Still escalate if the sampler is unavailable. */
+  private async reap(
+    pid: number | null,
+    child?: ChildProcess,
+  ): Promise<boolean> {
+    if (pid === null) return true;
+    // Register before sending TERM. On crash the child may already be reaped.
+    const hostExited =
+      child && child.exitCode === null && child.signalCode === null
+        ? new Promise<boolean>((resolve) => {
+            const onExit = () => {
+              clearTimeout(timer);
+              resolve(true);
+            };
+            const timer = setTimeout(() => {
+              child.off("exit", onExit);
+              resolve(false);
+            }, 1500);
+            child.once("exit", onExit);
+          })
+        : Promise.resolve(true);
+    if (signalGroup(pid, "SIGTERM")) {
+      await delay(150);
+      signalGroup(pid, "SIGKILL");
     }
-    this.resources.signal(pid, "SIGKILL");
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (
-        !(await this.resources.snapshot()).some(
-          (member) => member.group === pid,
-        )
-      )
-        return true;
-      await delay(50);
-    }
-    return false;
+    return hostExited;
   }
 }

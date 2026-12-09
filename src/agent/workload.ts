@@ -6,9 +6,5 @@ const ms = Number(duration);
 if (kind === "cpu") {
   new Worker(join(__dirname, "burn.js"), { workerData: ms });
 } else {
-  const allocation =
-    kind === "memory" ? Buffer.alloc(96 * 1024 * 1024, 1) : null;
-  setTimeout(() => {
-    allocation?.at(0);
-  }, ms);
+  setTimeout(() => {}, ms);
 }

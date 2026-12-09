@@ -1,135 +1,178 @@
+import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import { Supervisor } from "../src/core/supervisor";
-import { posixResources } from "../src/core/resources";
 
-const limits = {
-  concurrent: 1,
-  queued: 2,
-  heapMiB: 64,
-  rssMiB: 125,
-  cpuPercent: 300,
-  wallMs: 4000,
-};
+const settings = { concurrent: 1, queued: 2 };
 const supervisorForTest = () =>
-  new Supervisor(
-    process.execPath,
-    resolve("out/agent/host.js"),
-    posixResources,
-    150,
-  );
+  new Supervisor(process.execPath, resolve("out/agent/host.js"));
+const idle = { type: "run", work: "idle", durationMs: 20000 } as const;
 
-it("bounds admission, kills an over-budget group, and restarts it without touching its sibling", async () => {
+async function isAlive(pid: number): Promise<boolean> {
+  try {
+    process.kill(pid, 0);
+    if (process.platform === "linux") {
+      // A container's PID 1 may leave orphaned zombies unreaped.
+      const stat = await readFile(`/proc/${pid}/stat`, "utf8");
+      return stat[stat.lastIndexOf(")") + 2] !== "Z";
+    }
+    return true;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "ESRCH" || error.code === "ENOENT")
+    )
+      return false;
+    throw error;
+  }
+}
+
+it("stops one agent's group, including a child that cannot handle TERM, and leaves its sibling running", async () => {
   const supervisor = supervisorForTest();
-  const alpha = supervisor.add("alpha", limits, 1);
-  const beta = supervisor.add("beta", { ...limits, rssMiB: 512 });
+  const alpha = supervisor.add("alpha", { ...settings, concurrent: 2 });
+  const beta = supervisor.add("beta", settings);
   supervisor.start();
   try {
     await vi.waitFor(() => {
       expect(alpha.status.state).toBe("running");
       expect(beta.status.state).toBe("running");
     });
-    const original = alpha.status.pid;
+    const leader = alpha.status.pid;
     const sibling = beta.status.pid;
-    expect(original).not.toBe(sibling);
+    if (leader === null || sibling === null)
+      throw new Error("Missing host PID");
+    expect(leader).not.toBe(sibling);
+    await alpha.request({ ...idle, count: 3 });
+    await beta.request({ ...idle, count: 1 });
+    const children = alpha.status.subagents.map(({ pid }) => pid);
+    const betaChild = beta.status.subagents[0];
+    const stubborn = children[0];
+    if (stubborn === undefined || !betaChild)
+      throw new Error("Missing subagent");
+    expect(children).toHaveLength(2);
+    expect(alpha.status.queued).toBe(1);
+    expect(await Promise.all(children.map(isAlive))).toEqual([true, true]);
+
+    process.kill(stubborn, "SIGSTOP");
     await expect(
-      alpha.request({
-        type: "run",
-        count: 6,
-        work: "memory",
-        durationMs: 3500,
-      }),
-    ).resolves.toEqual({ type: "accepted", count: 3 });
-    expect(alpha.status).toMatchObject({ active: 1, queued: 2 });
-    await vi.waitFor(
-      () => {
-        expect(alpha.status.lastFailure).toBe("Memory limit");
-        expect(alpha.status.state).toBe("running");
-        expect(alpha.status.pid).not.toBe(original);
-      },
-      { timeout: 5000 },
-    );
-    expect(
-      (await posixResources.snapshot()).some(
-        (member) => member.group === original,
-      ),
-    ).toBe(false);
+      supervisor.control({ type: "stopAgent", agentId: "alpha" }),
+    ).resolves.toBe(true);
+    await vi.waitFor(async () => {
+      expect(await Promise.all([leader, ...children].map(isAlive))).toEqual([
+        false,
+        false,
+        false,
+      ]);
+    });
+    expect(alpha.status).toMatchObject({
+      state: "offline",
+      pid: null,
+      subagents: [],
+      queued: 0,
+      lastFailure: null,
+    });
     expect(beta.status.pid).toBe(sibling);
+    expect(await isAlive(betaChild.pid)).toBe(true);
     await expect(
       beta.request({ type: "echo", text: "still here" }),
-    ).resolves.toEqual({ type: "echo", text: "still here" });
-  } finally {
-    await supervisor.stop();
-  }
-}, 9000);
-
-it("expires a run by wall time and does not drain its queue into a failed generation", async () => {
-  const supervisor = supervisorForTest();
-  const agent = supervisor.add(
-    "deadline",
-    { ...limits, wallMs: 300, rssMiB: 512 },
-    0,
-  );
-  supervisor.start();
-  try {
-    await vi.waitFor(() => expect(agent.status.state).toBe("running"));
-    await agent.request({
-      type: "run",
-      count: 2,
-      work: "idle",
-      durationMs: 2000,
+    ).resolves.toEqual({
+      type: "echo",
+      text: "still here",
     });
-    await vi.waitFor(
-      () =>
-        expect(agent.status).toMatchObject({
-          lastFailure: "Run wall-time limit",
-          state: "offline",
-          pid: null,
-          active: 0,
-          queued: 0,
-        }),
-      { timeout: 3000 },
-    );
   } finally {
     await supervisor.stop();
   }
 });
 
-it("reaps surviving children after a host crashes and restarts the agent", async () => {
+it("stops only the selected run and starts the next queued run", async () => {
   const supervisor = supervisorForTest();
-  const agent = supervisor.add("crash", { ...limits, rssMiB: 512 }, 1);
+  const agent = supervisor.add("alpha", settings);
+  const sibling = supervisor.add("beta", settings);
   supervisor.start();
   try {
-    await vi.waitFor(() => expect(agent.status.state).toBe("running"));
-    const group = agent.status.pid;
-    if (group === null) throw new Error("Missing agent PID");
-    await agent.request({
-      type: "run",
-      count: 1,
-      work: "idle",
-      durationMs: 3500,
+    await vi.waitFor(() => {
+      expect(agent.status.state).toBe("running");
+      expect(sibling.status.state).toBe("running");
     });
+    await expect(agent.request({ ...idle, count: 6 })).resolves.toEqual({
+      type: "accepted",
+      count: 3,
+    });
+    const run = agent.status.subagents[0];
+    if (!run) throw new Error("Missing subagent");
+    const stop = { type: "stopSubagent", runId: run.id };
+    await expect(
+      supervisor.control({ ...stop, agentId: "alpha", pid: run.pid }),
+    ).rejects.toThrow();
+    await expect(
+      supervisor.control({ ...stop, agentId: "beta" }),
+    ).resolves.toBe(false);
+    expect(await isAlive(run.pid)).toBe(true);
+    await expect(
+      supervisor.control({ ...stop, agentId: "alpha" }),
+    ).resolves.toBe(true);
     await vi.waitFor(async () => {
-      const members = (await posixResources.snapshot()).filter(
-        (member) => member.group === group,
-      );
-      expect(members).toHaveLength(2);
+      expect(await isAlive(run.pid)).toBe(false);
+      expect(agent.status.subagents).toHaveLength(1);
+      expect(agent.status.subagents[0]?.id).not.toBe(run.id);
+      expect(agent.status.queued).toBe(1);
     });
-    process.kill(group, "SIGKILL");
-    await vi.waitFor(
-      () => {
-        expect(agent.status.lastFailure).toMatch(/Agent (exited|disconnected)/);
-        expect(agent.status.state).toBe("running");
-        expect(agent.status.pid).not.toBe(group);
-      },
-      { timeout: 5000 },
-    );
-    expect(
-      (await posixResources.snapshot()).some(
-        (member) => member.group === group,
-      ),
-    ).toBe(false);
+    await expect(
+      supervisor.control({ ...stop, agentId: "alpha" }),
+    ).resolves.toBe(false);
+    expect(agent.status.state).toBe("running");
   } finally {
     await supervisor.stop();
   }
-}, 9000);
+});
+
+it("times out one run without restarting the agent or clearing its queue", async () => {
+  const supervisor = supervisorForTest();
+  const agent = supervisor.add("deadline", settings);
+  supervisor.start();
+  try {
+    await vi.waitFor(() => expect(agent.status.state).toBe("running"));
+    const leader = agent.status.pid;
+    await agent.request({ ...idle, count: 1, wallMs: 300 });
+    await agent.request({ ...idle, count: 1 });
+    const run = agent.status.subagents[0];
+    if (!run) throw new Error("Missing subagent");
+    await vi.waitFor(async () => {
+      expect(await isAlive(run.pid)).toBe(false);
+      expect(agent.status.queued).toBe(0);
+    });
+    expect(agent.status).toMatchObject({
+      state: "running",
+      pid: leader,
+      lastFailure: null,
+    });
+  } finally {
+    await supervisor.stop();
+  }
+});
+
+it("cleans up a crashed host's child before restarting", async () => {
+  const supervisor = supervisorForTest();
+  const agent = supervisor.add("crash", settings, 1);
+  supervisor.start();
+  try {
+    await vi.waitFor(() => expect(agent.status.state).toBe("running"));
+    const host = agent.status.pid;
+    await agent.request({ ...idle, count: 1 });
+    const run = agent.status.subagents[0];
+    if (host === null || !run) throw new Error("Missing PID");
+    process.kill(host, "SIGKILL");
+    await vi.waitFor(
+      async () => {
+        expect(agent.status.lastFailure).toMatch(/Agent (exited|disconnected)/);
+        expect(agent.status.state).toBe("running");
+        expect(agent.status.pid).not.toBe(host);
+        expect(await isAlive(run.pid)).toBe(false);
+      },
+      { timeout: 5000 },
+    );
+  } finally {
+    await supervisor.stop();
+  }
+});

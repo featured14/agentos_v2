@@ -1,8 +1,8 @@
 # AgentOS v2
 
 AgentOS v2 is a modular Electron control plane. This first skeleton includes
-two independent echo agents and a read-only window for module health, process
-IDs, queue depth, and sampled resource usage. It has no durable user data or
+two independent echo agents and a window for module health, agent and subagent
+processes, queue depth, and manual stop controls. It has no durable user data or
 real CLI adapters. See [the architecture](docs/architecture.md).
 
 ## Run locally
@@ -17,9 +17,9 @@ npm start
 ```
 
 Set `AGENTOS_DEMO=idle` to queue three harmless jobs on Alpha at startup.
-Use `AGENTOS_DEMO=memory` to demonstrate the group RSS limit, or
-`AGENTOS_DEMO=cpu` for one bounded CPU demo. Beta stays up and Alpha's last
-failure remains visible after a successful restart. No demo runs by default.
+Use `AGENTOS_DEMO=cpu` for jobs that exercise worker threads. Stop a subagent
+to let the next queued run start, or stop Alpha to terminate its process group
+and discard its queue. No demo runs by default.
 
 ## Checks
 
@@ -31,5 +31,5 @@ npm test
 ```
 
 Tests build the subprocess entries before Vitest runs. Integration tests need
-permission to launch Node children and run `/bin/ps` on a POSIX host. Unit tests
+permission to launch and signal Node children on a POSIX host. Unit tests
 can be run separately with `npx vitest run tests/core.test.ts`.

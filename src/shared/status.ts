@@ -1,26 +1,12 @@
-export interface Limits {
-  concurrent: number;
-  queued: number;
-  rssMiB: number;
-  cpuPercent: number;
-  wallMs: number;
-  heapMiB: number;
-}
-
-export interface Usage {
-  rssMiB: number;
-  cpuPercent: number | null;
-}
+import type { SubagentStatus } from "./agent-protocol";
 
 export interface AgentStatus {
   id: string;
   pid: number | null;
   state: "starting" | "running" | "stopping" | "offline";
-  active: number;
+  subagents: SubagentStatus[];
   queued: number;
-  usage: Usage | null;
   lastFailure: string | null;
-  limits: Limits;
 }
 
 export interface CoreStatus {
@@ -29,3 +15,4 @@ export interface CoreStatus {
 }
 
 export const statusChannel = "core:status";
+export const stopChannel = "core:stop";

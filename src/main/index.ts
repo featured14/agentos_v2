@@ -1,10 +1,16 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import {
+  app,
+  BrowserWindow,
+  ipcMain,
+  session,
+  type IpcMainInvokeEvent,
+} from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { Supervisor } from "../core/supervisor";
 import { echoManifest, loadEcho } from "../agent/demo-module";
-import { statusChannel, type CoreStatus } from "../shared/status";
+import { statusChannel, stopChannel, type CoreStatus } from "../shared/status";
 
 const page = join(__dirname, "../renderer/index.html");
 const url = pathToFileURL(page).href;
@@ -35,7 +41,6 @@ const modules = new ModuleRegistry([
   },
 ]);
 
-// Register all agents while loading the composition, before entering the sample loop.
 app.enableSandbox();
 let stopping = false;
 let readyToQuit = false;
@@ -79,15 +84,26 @@ void app
     });
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
-    ipcMain.handle(statusChannel, (event, ...args: unknown[]): CoreStatus => {
+    const authorize = (
+      event: IpcMainInvokeEvent,
+      args: unknown[],
+      arity: number,
+    ) => {
       if (
-        args.length ||
+        args.length !== arity ||
         event.sender !== window.webContents ||
         event.senderFrame !== window.webContents.mainFrame ||
-        event.senderFrame.url !== url
+        event.senderFrame?.url !== url
       )
-        throw new Error("Unauthorized status request");
+        throw new Error("Unauthorized core request");
+    };
+    ipcMain.handle(statusChannel, (event, ...args: unknown[]): CoreStatus => {
+      authorize(event, args, 0);
       return { modules: modules.status, agents: supervisor.status };
+    });
+    ipcMain.handle(stopChannel, (event, ...args: unknown[]) => {
+      authorize(event, args, 1);
+      return supervisor.control(args[0]);
     });
     await window.loadFile(page);
   })

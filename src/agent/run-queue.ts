@@ -1,27 +1,35 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import type { Limits } from "../shared/status";
-import type { AgentEvent, AgentRequest } from "../shared/agent-protocol";
+import type {
+  AgentEvent,
+  AgentRequest,
+  RunSettings,
+} from "../shared/agent-protocol";
 
 type Job = Omit<Extract<AgentRequest, { type: "run" }>, "count" | "type">;
 
+interface Run {
+  child: ChildProcess;
+  deadline?: NodeJS.Timeout;
+  escalation?: NodeJS.Timeout;
+}
+
 export class RunQueue {
   private queued: Job[] = [];
-  private active = new Set<ChildProcess>();
-  private wallExpired = 0;
+  private active = new Map<string, Run>();
 
   constructor(
-    private limits: Limits,
+    private settings: RunSettings,
     private report: (event: AgentEvent) => void,
   ) {}
 
   submit(count: number, job: Job): number {
-    if (this.wallExpired !== 0) return 0;
     const accepted = Math.min(
       count,
-      this.limits.concurrent -
+      this.settings.concurrent -
         this.active.size +
-        this.limits.queued -
+        this.settings.queued -
         this.queued.length,
     );
     for (let i = 0; i < accepted; i++) this.queued.push(job);
@@ -29,43 +37,60 @@ export class RunQueue {
     return accepted;
   }
 
+  stop(id: string): boolean {
+    const run = this.active.get(id);
+    if (
+      !run?.child.pid ||
+      run.child.exitCode !== null ||
+      run.child.signalCode !== null
+    )
+      return false;
+    if (run.escalation) return true;
+    clearTimeout(run.deadline);
+    if (!run.child.kill("SIGTERM")) return false;
+    run.escalation = setTimeout(() => run.child.kill("SIGKILL"), 150);
+    this.publish();
+    return true;
+  }
+
   private publish(): void {
     this.report({
-      active: this.active.size,
+      subagents: Array.from(this.active).flatMap(([id, run]) =>
+        run.child.pid === undefined
+          ? []
+          : [
+              {
+                id,
+                pid: run.child.pid,
+                stopping: run.escalation !== undefined,
+              },
+            ],
+      ),
       queued: this.queued.length,
-      wallExpired: this.wallExpired,
     });
   }
 
   private pump(): void {
-    while (
-      this.wallExpired === 0 &&
-      this.active.size < this.limits.concurrent
-    ) {
+    while (this.active.size < this.settings.concurrent) {
       const job = this.queued.shift();
       if (!job) break;
       const child = spawn(
         process.execPath,
-        [
-          `--max-old-space-size=${this.limits.heapMiB}`,
-          join(__dirname, "workload.js"),
-          job.work,
-          String(job.durationMs),
-        ],
+        [join(__dirname, "workload.js"), job.work, String(job.durationMs)],
         { stdio: "ignore" },
       );
-      this.active.add(child);
-      const timer = setTimeout(() => {
-        this.wallExpired++;
-        this.queued = [];
-        this.publish();
-      }, this.limits.wallMs);
+      const id = randomUUID();
+      const run: Run = { child };
+      this.active.set(id, run);
+      if (job.wallMs !== undefined)
+        run.deadline = setTimeout(() => this.stop(id), job.wallMs);
       child.on("error", () => {
         /* close also fires on spawn failure */
       });
       child.once("close", () => {
-        clearTimeout(timer);
-        this.active.delete(child);
+        clearTimeout(run.deadline);
+        clearTimeout(run.escalation);
+        this.active.delete(id);
         this.pump();
       });
     }

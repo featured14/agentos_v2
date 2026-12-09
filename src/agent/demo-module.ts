@@ -12,20 +12,17 @@ export const echoManifest = {
 } satisfies Manifest;
 
 export function loadEcho(supervisor: Supervisor, demo: string | undefined) {
-  const limits = {
-    concurrent: 1,
-    queued: 4,
-    rssMiB: 140,
-    cpuPercent: 60,
-    wallMs: 6000,
-    heapMiB: 64,
-  };
-  const alpha = supervisor.add("echo-alpha", limits, echoManifest.maxRestarts);
-  const beta = supervisor.add("echo-beta", limits, echoManifest.maxRestarts);
+  const settings = { concurrent: 1, queued: 4 };
+  const alpha = supervisor.add(
+    "echo-alpha",
+    settings,
+    echoManifest.maxRestarts,
+  );
+  const beta = supervisor.add("echo-beta", settings, echoManifest.maxRestarts);
   let timer: NodeJS.Timeout | undefined;
   return {
     start() {
-      if (demo !== "cpu" && demo !== "memory" && demo !== "idle") return;
+      if (demo !== "cpu" && demo !== "idle") return;
       const deadline = performance.now() + 3000;
       timer = setInterval(() => {
         if (alpha.status.state === "running") {
