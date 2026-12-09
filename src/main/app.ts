@@ -1,23 +1,32 @@
-import { app, BrowserWindow, ipcMain, session } from "electron";
+import { app, BrowserWindow, ipcMain, safeStorage, session } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
 import { StartupChecks } from "../core/startup";
-import { runtimeChecks } from "./runtime-checks";
+import { loadRuntimes, runtimeManifest } from "../runtimes/module";
+import { provider, type RuntimeProvider } from "../runtimes/provider";
+import { encryptedCredentials } from "../runtimes/credentials";
+import { runtimeAction } from "../shared/runtimes";
+import { avatars, cleanAvatarDrafts } from "./avatars";
+import { sandboxCheck } from "./runtime-checks";
 import {
   installAgentIpc,
   shellAuthorization,
   type Confirmation,
 } from "./agent-ipc";
-import { channels } from "../shared/shell";
+import { channels, type StartupStatus } from "../shared/shell";
 
 export function startApp(
   confirmation: Confirmation,
   output = join(__dirname, ".."),
   createWindow = (options: Electron.BrowserWindowConstructorOptions) =>
     new BrowserWindow(options),
+  createProvider: (data: string, helpers: string) => RuntimeProvider = (
+    data,
+    helpers,
+  ) => provider(data, helpers, encryptedCredentials(safeStorage)),
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -30,6 +39,11 @@ export function startApp(
     join(app.getPath("userData"), "agentos.db"),
   );
 
+  const runtimes = loadRuntimes(
+    storage.runtimes,
+    createProvider(app.getPath("userData"), join(output, "core")),
+  );
+  const clips = avatars(app.getPath("userData"));
   let storageStart: Promise<void> = Promise.resolve();
   const modules: ModuleRegistry = new ModuleRegistry([
     {
@@ -58,7 +72,7 @@ export function startApp(
               : { state: "pass", detail: "Required modules healthy" };
           },
         },
-        ...runtimeChecks,
+        sandboxCheck,
       ],
       load: () => ({
         start: () => supervisor.start(),
@@ -90,6 +104,11 @@ export function startApp(
       ],
       load: () => storage,
     },
+    {
+      manifest: runtimeManifest,
+      checks: runtimes.checks,
+      load: () => runtimes,
+    },
   ]);
   const checks = new StartupChecks(
     [...modules.checks].sort(
@@ -120,7 +139,7 @@ export function startApp(
     stopping = true;
     void (starting ?? Promise.resolve())
       .catch(() => undefined)
-      .then(() => modules.stop())
+      .then(() => Promise.all([modules.stop(), clips.stop()]))
       .catch(() => {
         process.exitCode = 1;
       })
@@ -145,6 +164,8 @@ export function startApp(
         return;
       }
       if (stopping) return;
+      await cleanAvatarDrafts(app.getPath("userData"));
+      if (stopping) return;
       beginChecks();
       const window = createWindow({
         title: "AgentOS v2",
@@ -163,17 +184,42 @@ export function startApp(
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
       const authorize = shellAuthorization(window, url);
-      ipcMain.handle(channels.checks, (event, ...args: unknown[]) => {
-        authorize(event, args, 0);
-        return {
-          checks: checks.status,
-          confirmationAvailable: confirmation.available(),
-        };
-      });
+      ipcMain.handle(
+        channels.checks,
+        (event, ...args: unknown[]): StartupStatus => {
+          authorize(event, args, 0);
+          return {
+            checks: checks.status,
+            confirmationAvailable: confirmation.available(),
+          };
+        },
+      );
       ipcMain.handle(channels.retry, (event, ...args: unknown[]) => {
         authorize(event, args, 0);
         beginChecks();
       });
+      ipcMain.handle(channels.runtimes, (event, ...args: unknown[]) => {
+        authorize(event, args, 0);
+        return runtimes.state();
+      });
+      ipcMain.handle(
+        channels.runtimeAction,
+        async (event, ...args: unknown[]) => {
+          authorize(event, args, 1);
+          const parsed = runtimeAction.safeParse(args[0]);
+          if (!parsed.success)
+            return { error: "Invalid runtime settings request." };
+          try {
+            await runtimes.action(parsed.data);
+            return {};
+          } catch {
+            return {
+              error:
+                "The runtime action could not complete. Check the CLI and account status, then try again.",
+            };
+          }
+        },
+      );
       installAgentIpc(
         window,
         authorize,
@@ -184,6 +230,8 @@ export function startApp(
           !starting &&
           checks.ready &&
           storage.health() === "healthy",
+        runtimes,
+        clips,
       );
       await window.loadFile(page);
     })

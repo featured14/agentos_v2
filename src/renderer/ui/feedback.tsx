@@ -32,6 +32,7 @@ export function Avatar({
     <ShadcnAvatar
       size={large ? "lg" : "default"}
       data-color={color}
+      style={color?.startsWith("#") ? { color } : undefined}
       aria-hidden="true"
     >
       <AvatarFallback>

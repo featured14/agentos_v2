@@ -1,0 +1,90 @@
+import { type ModelInfo, type Selection } from "../shared/runtimes";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select";
+import { Field } from "./ui/controls";
+
+export function Choice({
+  label,
+  value,
+  options,
+  change,
+  disabled,
+}: {
+  label: string;
+  value: string;
+  options: { id: string; label: string }[];
+  change(value: string): void;
+  disabled?: boolean;
+}) {
+  return (
+    <Field label={label}>
+      {(id) => (
+        <Select
+          value={value}
+          onValueChange={change}
+          disabled={disabled || !options.length}
+        >
+          <SelectTrigger id={id}>
+            <SelectValue placeholder="Unavailable" />
+          </SelectTrigger>
+          <SelectContent>
+            {options.map((option) => (
+              <SelectItem key={option.id} value={option.id}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      )}
+    </Field>
+  );
+}
+
+export function ModelFields({
+  models,
+  choice,
+  change,
+  prefix = "",
+  disabled,
+}: {
+  models: ModelInfo[];
+  choice: Selection;
+  change(next: Selection): void;
+  prefix?: string;
+  disabled?: boolean;
+}) {
+  const efforts = models.find(({ id }) => id === choice.model)?.efforts ?? [];
+  return (
+    <div className="fields">
+      <Choice
+        label={prefix + "Model"}
+        value={choice.model}
+        options={models}
+        disabled={disabled}
+        change={(id) => {
+          const model = models.find((m) => m.id === id);
+          if (model)
+            change({
+              model: id,
+              effort: model.defaultEffort ?? model.efforts[0] ?? null,
+            });
+        }}
+      />
+      <Choice
+        label={prefix + "Effort"}
+        value={choice.effort ?? ""}
+        options={efforts.map((id) => ({
+          id,
+          label: id.length ? id[0]?.toUpperCase() + id.slice(1) : id,
+        }))}
+        disabled={disabled}
+        change={(effort) => change({ ...choice, effort })}
+      />
+    </div>
+  );
+}

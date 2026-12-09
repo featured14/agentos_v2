@@ -188,8 +188,13 @@
   height: 18px;
 }
 
-.app-sidebar [data-slot="sidebar-menu-button"] > [data-slot="avatar"] {
-  margin-inline-start: -8px;
+.app-sidebar .sidebar-agent-colour {
+  width: 10px;
+  height: 10px;
+  margin-inline: 5px;
+  flex: 0 0 10px;
+  border-radius: 50%;
+  background: var(--muted-foreground);
 }
 
 .app-sidebar

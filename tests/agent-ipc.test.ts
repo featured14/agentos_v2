@@ -1,9 +1,18 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  stat,
+} from "node:fs/promises";
+import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { beforeEach, expect, it, vi } from "vitest";
 import { installAgentIpc, shellAuthorization } from "../src/main/agent-ipc";
+import { avatars } from "../src/main/avatars";
 import type { Draft } from "../src/shared/draft";
 import { channels, type Activation, type Folder } from "../src/shared/shell";
 
@@ -27,7 +36,7 @@ const event = {
   senderFrame: sender.mainFrame,
 } as unknown as IpcMainInvokeEvent;
 
-function setup() {
+function setup(clips = avatars(tmpdir())) {
   const registry = {
     create: vi.fn<Parameters<typeof installAgentIpc>[2]["create"]>(),
     get: vi
@@ -43,16 +52,25 @@ function setup() {
     confirm: vi.fn().mockResolvedValue(undefined),
   };
   const ready = vi.fn().mockReturnValue(true);
+  const eligible = vi.fn().mockResolvedValue(true);
+  const binding = vi.fn().mockResolvedValue(true);
   installAgentIpc(
     window,
     shellAuthorization(window, url),
     registry,
     confirmation,
     ready,
+    {
+      eligible,
+      withBinding: async (_choice, run) =>
+        (await binding()) ? run() : undefined,
+    },
+    clips,
   );
 
   const draft: Draft = {
     revisionId: randomUUID(),
+    accountId: randomUUID(),
     name: "Mira",
     preset: "personal",
     color: "Teal",
@@ -89,7 +107,16 @@ function setup() {
       },
     });
   }
-  return { registry, confirmation, ready, draft, activate, recordSaved };
+  return {
+    registry,
+    confirmation,
+    ready,
+    eligible,
+    binding,
+    draft,
+    activate,
+    recordSaved,
+  };
 }
 
 beforeEach(() => {
@@ -209,4 +236,64 @@ it("refuses to activate a changed draft using an existing revision ID", async ()
   expect(registry.create).toHaveBeenCalledTimes(1);
   expect(registry.activate).toHaveBeenCalledTimes(1);
   expect(confirmation.confirm).toHaveBeenCalledTimes(1);
+});
+
+it("rejects direct activation without a verified account and model", async () => {
+  const { activate, eligible, registry, confirmation } = setup();
+  eligible.mockResolvedValue(false);
+  expect(await activate()).toMatchObject({
+    error: expect.stringContaining("Connect a runtime account"),
+  });
+  expect(confirmation.confirm).not.toHaveBeenCalled();
+  expect(registry.create).not.toHaveBeenCalled();
+});
+
+it("rejects activation if the account is lost during native confirmation", async () => {
+  const { activate, binding, registry, confirmation } = setup();
+  confirmation.confirm.mockImplementation(async () => {
+    binding.mockResolvedValue(false);
+  });
+  expect(await activate()).toMatchObject({
+    error: expect.stringContaining("no longer available"),
+  });
+  expect(registry.create).not.toHaveBeenCalled();
+});
+
+it("copies avatar clips after creating the revision and clears staging only after successful activation", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentos-activation-media-"));
+  const clips = avatars(dir);
+  const { activate, registry, draft, recordSaved } = setup(clips);
+  const bytes = new TextEncoder().encode("0000ftypisom0000");
+  const saved = join(dir, "avatars", draft.revisionId, "listening.mp4");
+  try {
+    const clip = await clips.stage({
+      state: "listening",
+      ext: "mp4",
+      bytes: bytes.buffer,
+    });
+    const input = { avatars: { listening: clip } };
+    registry.create.mockRejectedValueOnce(new Error("create failed"));
+    expect(await activate(input)).toHaveProperty("error");
+    await expect(stat(saved)).rejects.toMatchObject({ code: "ENOENT" });
+
+    registry.activate.mockRejectedValueOnce(new Error("activation failed"));
+    expect(await activate(input)).toMatchObject({
+      error: expect.stringContaining("revision was saved"),
+    });
+    expect(await readFile(saved)).toEqual(Buffer.from(bytes));
+    recordSaved(false);
+    expect(await activate(input)).toHaveProperty("agent");
+    const directory = (await readdir(dir)).find((name) =>
+      name.startsWith("avatar-draft-"),
+    );
+    expect(await readdir(join(dir, directory ?? "missing"))).toEqual([]);
+
+    recordSaved(true);
+    expect(await activate(input)).toHaveProperty("agent");
+    expect(registry.create).toHaveBeenCalledTimes(2);
+    expect(registry.activate).toHaveBeenCalledTimes(2);
+  } finally {
+    await clips.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
 });

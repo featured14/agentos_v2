@@ -1,7 +1,8 @@
+import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
-import { runtimeCheck } from "../src/main/runtime-checks";
+import { detectRuntime, searchPaths } from "../src/main/runtime-checks";
 
 const { spawn, signalGroup } = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -19,20 +20,29 @@ it("kills the entire detached CLI process group on timeout, even if its wrapper 
     });
     spawn.mockReturnValue(child);
     const path = "/test/bin/codex";
-    const result = runtimeCheck("codex", "Codex", async () => path).run();
+    const result = detectRuntime("codex", async () => path);
     await Promise.resolve();
     child.emit("exit", 0);
     // A descendant still has the stdout pipe, so close has not fired.
     await vi.advanceTimersByTimeAsync(3000);
-    expect(await result).toMatchObject({ state: "warning" });
+    expect(await result).toMatchObject({ path, version: undefined });
     expect(spawn).toHaveBeenCalledWith(
       path,
       ["--version"],
-      expect.objectContaining({ detached: true }),
+      expect.objectContaining({
+        detached: true,
+        env: { PATH: searchPaths().join(":"), HOME: homedir() },
+      }),
     );
     expect(signalGroup).toHaveBeenCalledWith(child.pid, "SIGKILL");
     expect(child.stdout.destroyed).toBe(true);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("reports an absent CLI without launching it", async () => {
+  spawn.mockClear();
+  expect(await detectRuntime("claude", async () => undefined)).toBeNull();
+  expect(spawn).not.toHaveBeenCalled();
 });

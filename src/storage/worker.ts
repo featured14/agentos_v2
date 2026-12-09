@@ -6,6 +6,8 @@ import { z } from "zod";
 import { agentRegistrySchema } from "../agent-registry/migrations";
 import { registryRepository } from "../agent-registry/repository";
 import { Bus } from "../core/bus";
+import { runtimeSchema } from "../runtimes/migrations";
+import { runtimeRepository } from "../runtimes/storage";
 import { migrate, snapshot } from "./migrations";
 import { storageEvent, storageReply, storageRequest } from "./protocol";
 
@@ -39,8 +41,9 @@ function start(port: MessagePort) {
     )
       throw new Error("Could not enable WAL");
     connection.exec("PRAGMA synchronous = FULL");
-    migrate(connection, [agentRegistrySchema], backups);
+    migrate(connection, [agentRegistrySchema, runtimeSchema], backups);
     const registry = registryRepository(connection);
+    const runtimes = runtimeRepository(connection);
     bus.onRequest = (request) => {
       switch (request.type) {
         case "storage.snapshot":
@@ -49,6 +52,11 @@ function start(port: MessagePort) {
           connection.close();
           setImmediate(() => port.close());
           return null;
+        case "runtime.list":
+        case "runtime.save":
+        case "runtime.delete":
+        case "runtime.default":
+          return runtimes(request);
         default:
           return registry(request);
       }

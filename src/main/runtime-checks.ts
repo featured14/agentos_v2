@@ -3,9 +3,10 @@ import { homedir } from "node:os";
 import { access, constants, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { signalGroup } from "../core/process-group";
+import type { Detection, RuntimeId } from "../shared/runtimes";
 import type { CheckProvider } from "../core/startup";
 
-const searchPaths = () => [
+export const searchPaths = () => [
   ...new Set(
     [
       ...(process.env.PATH ?? "").split(":"),
@@ -18,7 +19,7 @@ const searchPaths = () => [
   ),
 ];
 
-export async function findExecutable(name: string) {
+async function findExecutable(name: string) {
   for (const dir of searchPaths()) {
     const path = join(dir, name);
     try {
@@ -70,64 +71,52 @@ function detectVersion(path: string): Promise<string | undefined> {
   });
 }
 
-export function runtimeCheck(
-  id: "claude" | "codex",
-  label: string,
+export async function detectRuntime(
+  id: RuntimeId,
   find = findExecutable,
-  version = detectVersion,
+): Promise<Detection> {
+  const path = await find(id);
+  return path ? { path, version: await detectVersion(path) } : null;
+}
+
+export function runtimeCheck(
+  id: RuntimeId,
+  label: string,
+  detect: (id: RuntimeId) => Promise<Detection>,
 ): CheckProvider {
   return {
     id,
     label,
     async run() {
-      const path = await find(id);
-      if (!path)
-        return {
-          state: "warning",
-          detail: `Not found. Install ${label} and make ${id} available on PATH.`,
-        };
-      const installed = await version(path).catch(() => undefined);
-      return installed
-        ? {
-            state: "pass",
-            detail: `${path} · v${installed} · Sign-in not checked`,
-          }
+      const found = await detect(id);
+      return found?.version
+        ? { state: "pass", detail: `${found.path} · v${found.version}` }
         : {
             state: "warning",
-            detail: `${path} · Version unavailable. Run ${id} --version in Terminal.`,
+            detail: found
+              ? `${found.path} · Version unavailable. Run ${id} --version in Terminal.`
+              : `Not found. Install ${label} and make ${id} available on PATH.`,
           };
     },
   };
 }
 
-export const runtimeChecks: CheckProvider[] = [
-  runtimeCheck("claude", "Claude Code"),
-  runtimeCheck("codex", "Codex"),
-  {
-    id: "sandbox",
-    label: "Sandbox launcher",
-    async run() {
-      const available = await access(
-        "/usr/bin/sandbox-exec",
-        constants.X_OK,
-      ).then(
-        () => true,
-        () => false,
-      );
-      return {
-        state: "warning",
-        detail: available
-          ? "sandbox-exec is available. The executor is not built yet."
-          : "sandbox-exec was not found. Execution is unavailable.",
-      };
-    },
-  },
-  {
-    id: "credentials",
-    label: "Credentials",
-    run: () => ({
+export const sandboxCheck: CheckProvider = {
+  id: "sandbox",
+  label: "Sandbox launcher",
+  async run() {
+    const available = await access(
+      "/usr/bin/sandbox-exec",
+      constants.X_OK,
+    ).then(
+      () => true,
+      () => false,
+    );
+    return {
       state: "warning",
-      detail: "Account provisioning is not available in this release.",
-    }),
+      detail: available
+        ? "sandbox-exec is available. The executor is not built yet."
+        : "sandbox-exec was not found. Execution is unavailable.",
+    };
   },
-];
+};

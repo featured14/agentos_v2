@@ -1,0 +1,100 @@
+.work-body.runtime-settings {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(9rem, 11rem) minmax(0, 1fr);
+  gap: 1.5rem;
+  padding: 1.5rem clamp(1rem, 3vw, 2.5rem);
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: stretch;
+}
+.settings-nav button {
+  justify-content: space-between;
+}
+.settings-content {
+  gap: 1rem;
+  max-width: 760px;
+}
+.runtime-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+  gap: 0.9rem;
+}
+.runtime-card h3,
+.runtime-card h4 {
+  margin: 0;
+}
+.runtime-path {
+  overflow-wrap: anywhere;
+}
+.runtime-card-head,
+.runtime-actions {
+  flex-wrap: wrap;
+}
+.runtime-defaults,
+.runtime-account {
+  gap: 0.6rem;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.runtime-account .row {
+  flex-wrap: wrap;
+}
+.runtime-actions {
+  margin-top: 0.25rem;
+}
+@media (max-width: 900px) {
+  .work-body.runtime-settings {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1rem;
+  }
+  .settings-nav {
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+.colour-field {
+  margin: 0;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.colour-field legend {
+  margin-bottom: 0.45rem;
+}
+.colour-field button[aria-pressed="true"] {
+  border-color: var(--ring);
+}
+.colour-dot {
+  display: block;
+  width: 0.9rem;
+  height: 0.9rem;
+  border-radius: 50%;
+}
+.colour-popover {
+  color: var(--foreground);
+  background: var(--popover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1rem;
+}
+.colour-popover:not(:popover-open) {
+  display: none;
+}
+.avatar-slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.55rem;
+}
+.avatar-slots input,
+.avatar-slots video {
+  width: 100%;
+}
+.avatar-filename {
+  overflow-wrap: anywhere;
+}
