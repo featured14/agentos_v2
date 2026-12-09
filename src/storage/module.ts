@@ -1,0 +1,144 @@
+import { Worker } from "node:worker_threads";
+import type { z } from "zod";
+import {
+  registryReplies,
+  type RegistryRequest,
+} from "../agent-registry/protocol";
+import { Bus } from "../core/bus";
+import type { Manifest } from "../core/modules";
+import {
+  snapshotReply,
+  storageEvent,
+  storageReply,
+  storageRequest,
+} from "./protocol";
+
+export const storageManifest: Manifest = {
+  id: "storage",
+  version: "0.1.0",
+  dependencies: [],
+  provides: ["agent.registry"],
+  requires: [],
+};
+
+export function loadStorage(workerPath: string, databasePath: string) {
+  let worker: Worker | undefined;
+  let bus:
+    | Bus<
+        z.infer<typeof storageRequest>,
+        z.infer<typeof storageReply>,
+        z.infer<typeof storageEvent>
+      >
+    | undefined;
+  let failure: string | null = null;
+  let ready = false;
+  let startup: Promise<void> | undefined;
+  let shutdown: Promise<void> | undefined;
+
+  async function call<T>(
+    request: z.infer<typeof storageRequest>,
+    schema: z.ZodType<T>,
+    timeoutMs?: number | null,
+  ): Promise<T> {
+    if (!ready || !bus || shutdown) throw new Error("Storage unavailable");
+    return schema.parse(await bus.call(request, timeoutMs));
+  }
+
+  return {
+    registry: {
+      create: (
+        input: Omit<
+          Extract<RegistryRequest, { type: "registry.create" }>,
+          "type"
+        >,
+      ) =>
+        call(
+          { ...input, type: "registry.create" },
+          registryReplies["registry.create"],
+          null,
+        ),
+      list: (after?: string, limit = 100) =>
+        call(
+          { type: "registry.list", after, limit },
+          registryReplies["registry.list"],
+        ),
+      get: (agentId: string, revisionId?: string) =>
+        call(
+          { type: "registry.get", agentId, revisionId },
+          registryReplies["registry.get"],
+        ),
+      activate: (agentId: string, revisionId: string, enabled: boolean) =>
+        call(
+          { type: "registry.activate", agentId, revisionId, enabled },
+          registryReplies["registry.activate"],
+          null,
+        ),
+    },
+    snapshot: () => call({ type: "storage.snapshot" }, snapshotReply, null),
+    get failure() {
+      return failure;
+    },
+    health: (): "healthy" | "degraded" => (ready ? "healthy" : "degraded"),
+    start() {
+      startup ??= new Promise<void>((resolve) => {
+        let peer: Worker;
+        try {
+          peer = new Worker(workerPath, { workerData: databasePath });
+        } catch {
+          failure = "Storage worker could not start. No writes are available.";
+          resolve();
+          return;
+        }
+        worker = peer;
+        const connection = new Bus(
+          (frame) => peer.postMessage(frame),
+          storageRequest,
+          storageReply,
+          storageEvent,
+        );
+        bus = connection;
+        peer.on("message", (frame: unknown) => void connection.receive(frame));
+        // Worker errors are followed by exit, which updates health and rejects calls.
+        peer.on("error", () => {});
+        peer.once("exit", () => {
+          ready = false;
+          connection.close();
+          worker = undefined;
+          if (!shutdown)
+            failure ??= "Storage worker exited. No writes are available.";
+          resolve();
+        });
+        connection.onEvent = (status) => {
+          if (status === "ready") ready = true;
+          else
+            failure =
+              status === "integrity-failed"
+                ? "Storage integrity check failed. Writes are disabled."
+                : "Storage startup or migration failed. Writes are disabled.";
+          resolve();
+        };
+      });
+      return startup;
+    },
+    stop() {
+      shutdown ??= (async () => {
+        const peer = worker;
+        if (!peer) return;
+        if (ready && bus) {
+          const exited = new Promise<void>((resolve) =>
+            peer.once("exit", () => resolve()),
+          );
+          try {
+            await bus.call({ type: "storage.close" });
+            await exited;
+            return;
+          } catch {
+            // If graceful shutdown fails, terminate the worker below.
+          }
+        }
+        await peer.terminate();
+      })();
+      return shutdown;
+    },
+  };
+}

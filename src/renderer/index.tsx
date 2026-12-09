@@ -54,6 +54,7 @@ function App() {
     <main>
       <h1>AgentOS v2</h1>
       {unavailable && <p role="status">Core status unavailable</p>}
+      {status?.storageFailure && <p role="alert">{status.storageFailure}</p>}
       <h2>Modules</h2>
       <ul>
         {status?.modules.map((module) => (

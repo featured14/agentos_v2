@@ -12,6 +12,7 @@ export interface AgentStatus {
 export type ModuleHealth = "healthy" | "degraded" | "offline";
 
 export interface CoreStatus {
+  storageFailure: string | null;
   modules: { id: string; version: string; health: ModuleHealth }[];
   agents: AgentStatus[];
 }

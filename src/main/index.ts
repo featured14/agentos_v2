@@ -8,6 +8,7 @@ import {
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
+import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
 import { echoManifest, loadEcho } from "./demo-module";
 import {
@@ -30,6 +31,10 @@ const demoTimeout =
 if (demoTimeout && !demoTimeout.success)
   console.warn("Ignoring invalid AGENTOS_DEMO_WALL_MS");
 const echo = loadEcho(supervisor, process.env.AGENTOS_DEMO, demoTimeout?.data);
+const storage = loadStorage(
+  join(__dirname, "../storage/worker.js"),
+  join(app.getPath("userData"), "agentos.db"),
+);
 const modules = new ModuleRegistry([
   {
     manifest: {
@@ -45,6 +50,7 @@ const modules = new ModuleRegistry([
       health: () => "healthy",
     }),
   },
+  { manifest: storageManifest, load: () => storage },
   {
     manifest: echoManifest,
     load: () => echo,
@@ -52,6 +58,7 @@ const modules = new ModuleRegistry([
 ]);
 
 app.enableSandbox();
+let starting: Promise<void> | undefined;
 let stopping = false;
 let readyToQuit = false;
 app.on("before-quit", (event) => {
@@ -59,8 +66,9 @@ app.on("before-quit", (event) => {
   event.preventDefault();
   if (stopping) return;
   stopping = true;
-  void modules
-    .stop()
+  void (starting ?? Promise.resolve())
+    .catch(() => undefined)
+    .then(() => modules.stop())
     .catch(() => {
       process.exitCode = 1;
     })
@@ -80,7 +88,14 @@ void app
     session.defaultSession.setPermissionRequestHandler(
       (_contents, _permission, callback) => callback(false),
     );
-    await modules.start();
+    if (!app.requestSingleInstanceLock()) {
+      app.quit();
+      return;
+    }
+    if (stopping) return;
+    starting = modules.start();
+    await starting;
+    if (stopping) return;
     const window = new BrowserWindow({
       title: "AgentOS v2",
       width: 860,
@@ -109,7 +124,11 @@ void app
     };
     ipcMain.handle(statusChannel, (event, ...args: unknown[]): CoreStatus => {
       authorize(event, args, 0);
-      return { modules: modules.status, agents: supervisor.status };
+      return {
+        modules: modules.status,
+        agents: supervisor.status,
+        storageFailure: storage.failure,
+      };
     });
     ipcMain.handle(controlChannel, (event, ...args: unknown[]) => {
       authorize(event, args, 1);

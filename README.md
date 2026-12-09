@@ -2,12 +2,12 @@
 
 AgentOS v2 is a modular Electron control plane. This first skeleton includes
 two independent echo agents and a window for module health, agent and subagent
-processes, queue depth, and manual stop and restart controls. It has no durable user data or
-real CLI adapters. See [the architecture](docs/architecture.md).
+processes, queue depth, and manual stop and restart controls. It includes a SQLite-backed agent
+registry, without settings editing or real CLI adapters yet. See [the architecture](docs/architecture.md).
 
 ## Run locally
 
-Use macOS or Linux and Node 24 LTS (Node 22.12+ also builds the skeleton).
+Use macOS or Linux and Node 24 LTS (Node 22.13+ also runs the SQLite tests).
 Electron supplies its embedded Node runtime to the agent hosts. On macOS, install
 the Xcode Command Line Tools to build the small process-listing helper.
 
@@ -26,6 +26,17 @@ To exercise a timeout in the window, enter a timeout such as `1000` ms and
 choose **Queue demo run**. The job normally runs for 20 seconds. For startup
 demos, set `AGENTOS_DEMO_WALL_MS=1000` alongside `AGENTOS_DEMO`. Timeouts start
 when a run leaves the queue.
+
+## Local storage
+
+The app creates `agentos.db` in Electron’s userData directory, typically
+`~/Library/Application Support/agentos-v2/` on macOS. A dedicated worker runs
+the integrity check and takes a consistent snapshot in `storage-backups/`
+before applying pending migrations and keeps the five newest migration snapshots.
+Keep the database and its WAL sidecars
+together. Use a storage snapshot rather than copying the live database file.
+Startup failures appear in the status window and disable writes. Registry
+definitions can store Keychain reference IDs, never credential values.
 
 ## Checks
 
