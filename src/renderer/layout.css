@@ -438,6 +438,15 @@ svg {
 .brand [data-slot="button"] {
   flex: none;
 }
+.sidebar-toggle-arrow {
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: rotate(0deg);
+  transition: transform 200ms ease;
+}
+.sidebar-toggle-arrow[data-direction="right"] {
+  transform: rotate(180deg);
+}
 .app-wordmark {
   display: flex;
   align-items: center;
@@ -459,6 +468,11 @@ svg {
 }
 .brand-rest > span {
   color: var(--accent);
+}
+.sidebar[data-expanded="false"] .app-wordmark {
+  margin-inline-start: 3px;
+  font-size: 15px;
+  letter-spacing: 0;
 }
 .sidebar[data-expanded="false"] .brand-rest {
   max-width: 0;

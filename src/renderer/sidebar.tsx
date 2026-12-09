@@ -1,12 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bot,
   ListTodo,
   Brain,
   Settings,
   Monitor,
-  PanelLeftClose,
-  PanelLeftOpen,
   TriangleAlert,
 } from "lucide-react";
 import type { ChatAgent } from "../shared/shell";
@@ -42,15 +40,21 @@ export function Sidebar({
   );
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
-  const expanded = pinned || hover || focus;
+  const hoverSuppressed = useRef(false);
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const state = pinned ? "pinned" : hover || focus ? "overlay" : "collapsed";
+  const expanded = state !== "collapsed";
+
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
   function toggle() {
+    window.clearTimeout(leaveTimer.current);
+    // Wait for real movement off the toggle after collapsing.
+    hoverSuppressed.current = pinned;
     setPinned(!pinned);
     localStorage.setItem(preference, String(!pinned));
-    if (pinned) {
-      setFocus(false);
-      setHover(false);
-    }
+    setFocus(false);
+    setHover(false);
   }
 
   return (
@@ -60,11 +64,38 @@ export function Sidebar({
         data-expanded={expanded}
         aria-label="AgentOS sidebar"
         onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") setHover(true);
+          if (
+            pinned ||
+            hoverSuppressed.current ||
+            event.pointerType !== "mouse"
+          )
+            return;
+          window.clearTimeout(leaveTimer.current);
+          setHover(true);
         }}
-        onPointerLeave={() => setHover(false)}
+        onPointerMove={(event) => {
+          if (
+            pinned ||
+            !hoverSuppressed.current ||
+            event.pointerType !== "mouse"
+          )
+            return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest(".sidebar-toggle")
+          )
+            return;
+          hoverSuppressed.current = false;
+          window.clearTimeout(leaveTimer.current);
+          setHover(true);
+        }}
+        onPointerLeave={(event) => {
+          if (pinned || event.pointerType !== "mouse") return;
+          window.clearTimeout(leaveTimer.current);
+          leaveTimer.current = window.setTimeout(() => setHover(false), 150);
+        }}
         onFocus={(event) => {
-          if (event.target.matches(":focus-visible")) setFocus(true);
+          if (!pinned && event.target.matches(":focus-visible")) setFocus(true);
         }}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget))
@@ -72,24 +103,45 @@ export function Sidebar({
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !pinned) {
+            window.clearTimeout(leaveTimer.current);
             setFocus(false);
             setHover(false);
           }
         }}
       >
         <div className="brand">
+          <IconButton
+            className="sidebar-toggle"
+            aria-label={pinned ? "Collapse sidebar" : "Expand sidebar"}
+            aria-expanded={pinned}
+            icon={
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <rect x="3" y="4" width="18" height="16" rx="2" />
+                <path d="M8 4v16" />
+                <g
+                  className="sidebar-toggle-arrow"
+                  data-direction={pinned ? "left" : "right"}
+                >
+                  <path d="M12 12h6m-6 0 2.5-2.5M12 12l2.5 2.5" />
+                </g>
+              </svg>
+            }
+            onClick={toggle}
+          />
           <span className="app-wordmark" aria-label="AgentOS" role="img">
             A
             <span className="brand-rest" aria-hidden="true">
               GENT<span>OS</span>
             </span>
           </span>
-          <IconButton
-            aria-label={pinned ? "Collapse sidebar" : "Expand sidebar"}
-            aria-expanded={expanded}
-            icon={pinned ? <PanelLeftClose /> : <PanelLeftOpen />}
-            onClick={toggle}
-          />
         </div>
         <nav className="nav" aria-label="Primary navigation">
           {items.map(([label, Icon], i) => (
