@@ -9,14 +9,28 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { Supervisor } from "../core/supervisor";
-import { echoManifest, loadEcho } from "../agent/demo-module";
-import { statusChannel, stopChannel, type CoreStatus } from "../shared/status";
+import { echoManifest, loadEcho } from "./demo-module";
+import {
+  statusChannel,
+  controlChannel,
+  type CoreStatus,
+} from "../shared/status";
+
+import { shellCommand, wallTime } from "../shared/agent-protocol";
 
 const page = join(__dirname, "../renderer/index.html");
 const url = pathToFileURL(page).href;
 const supervisor = new Supervisor(
   process.execPath,
   join(__dirname, "../agent/host.js"),
+);
+const demoWallMs = process.env.AGENTOS_DEMO_WALL_MS;
+const echo = loadEcho(
+  supervisor,
+  process.env.AGENTOS_DEMO,
+  demoWallMs === undefined
+    ? undefined
+    : wallTime.safeParse(Number(demoWallMs)).data,
 );
 const modules = new ModuleRegistry([
   {
@@ -26,18 +40,16 @@ const modules = new ModuleRegistry([
       dependencies: [],
       provides: ["agent.supervision"],
       requires: [],
-      placement: "kernel",
-      maxRestarts: 0,
     },
     load: () => ({
       start: () => supervisor.start(),
       stop: () => supervisor.stop(),
-      health: () => "running",
+      health: () => "healthy",
     }),
   },
   {
     manifest: echoManifest,
-    load: () => loadEcho(supervisor, process.env.AGENTOS_DEMO),
+    load: () => echo,
   },
 ]);
 
@@ -101,9 +113,12 @@ void app
       authorize(event, args, 0);
       return { modules: modules.status, agents: supervisor.status };
     });
-    ipcMain.handle(stopChannel, (event, ...args: unknown[]) => {
+    ipcMain.handle(controlChannel, (event, ...args: unknown[]) => {
       authorize(event, args, 1);
-      return supervisor.control(args[0]);
+      const command = shellCommand.parse(args[0]);
+      return command.type === "demoRun"
+        ? echo.run(command.agentId, command.wallMs)
+        : supervisor.control(command);
     });
     await window.loadFile(page);
   })

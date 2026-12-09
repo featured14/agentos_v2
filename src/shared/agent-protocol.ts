@@ -3,22 +3,40 @@ import { z } from "zod";
 export const runSettings = z.strictObject({
   concurrent: z.number().int().min(1).max(16),
   queued: z.number().int().min(0).max(128),
+  termGraceMs: z.number().int().min(1).max(60_000).default(3000),
 });
 export type RunSettings = z.infer<typeof runSettings>;
 
+export const agentSettings = runSettings.extend({
+  maxRestarts: z.number().int().min(0).max(32).default(2),
+});
+export type AgentSettingsInput = z.input<typeof agentSettings>;
+export type AgentSettings = z.output<typeof agentSettings>;
+
+export const wallTime = z.number().int().min(100).max(300_000);
+const agentId = z.string().min(1).max(128);
 const runId = z.uuid();
-export const stopCommand = z.discriminatedUnion("type", [
+export const controlCommand = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("stopAgent"),
-    agentId: z.string().min(1).max(128),
+    agentId,
   }),
+  z.strictObject({ type: z.literal("restartAgent"), agentId }),
   z.strictObject({
     type: z.literal("stopSubagent"),
-    agentId: z.string().min(1).max(128),
+    agentId,
     runId,
   }),
 ]);
-export type StopCommand = z.infer<typeof stopCommand>;
+export const shellCommand = z.union([
+  controlCommand,
+  z.strictObject({
+    type: z.literal("demoRun"),
+    agentId,
+    wallMs: wallTime.optional(),
+  }),
+]);
+export type ShellCommand = z.infer<typeof shellCommand>;
 
 export const agentRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start"), settings: runSettings }),
@@ -27,9 +45,9 @@ export const agentRequest = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("run"),
     count: z.number().int().min(1).max(32),
-    work: z.enum(["idle", "cpu"]),
+    work: z.enum(["idle", "cpu", "tree"]),
     durationMs: z.number().int().min(1).max(300_000),
-    wallMs: z.number().int().min(100).max(300_000).optional(),
+    wallMs: wallTime.optional(),
   }),
 ]);
 export type AgentRequest = z.infer<typeof agentRequest>;

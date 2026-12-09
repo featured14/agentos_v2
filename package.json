@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "start": "electron .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.renderer.json",
     "lint": "eslint src tests scripts",
     "format:check": "prettier --check .",
     "test": "npm run test:core",

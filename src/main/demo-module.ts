@@ -1,4 +1,4 @@
-import type { Manifest } from "../core/modules";
+import type { Manifest, Module } from "../core/modules";
 import type { Supervisor } from "../core/supervisor";
 
 export const echoManifest = {
@@ -7,20 +7,32 @@ export const echoManifest = {
   dependencies: ["core"],
   provides: ["demo.echo"],
   requires: ["agent.supervision"],
-  placement: "kernel",
-  maxRestarts: 2,
 } satisfies Manifest;
 
-export function loadEcho(supervisor: Supervisor, demo: string | undefined) {
+export function loadEcho(
+  supervisor: Supervisor,
+  demo: string | undefined,
+  wallMs: number | undefined,
+): Module & {
+  run(agentId: string, wallMs?: number): Promise<boolean>;
+} {
   const settings = { concurrent: 1, queued: 4 };
-  const alpha = supervisor.add(
-    "echo-alpha",
-    settings,
-    echoManifest.maxRestarts,
-  );
-  const beta = supervisor.add("echo-beta", settings, echoManifest.maxRestarts);
+  const alpha = supervisor.add("echo-alpha", settings);
+  const beta = supervisor.add("echo-beta", settings);
   let timer: NodeJS.Timeout | undefined;
   return {
+    async run(agentId, wallMs) {
+      const agent = [alpha, beta].find(({ status }) => status.id === agentId);
+      if (!agent || agent.status.state !== "running") return false;
+      const reply = await agent.request({
+        type: "run",
+        count: 1,
+        work: "idle",
+        durationMs: 20_000,
+        wallMs,
+      });
+      return reply.type === "accepted" && reply.count === 1;
+    },
     start() {
       if (demo !== "cpu" && demo !== "idle") return;
       const deadline = performance.now() + 3000;
@@ -32,6 +44,7 @@ export function loadEcho(supervisor: Supervisor, demo: string | undefined) {
               type: "run",
               count: 3,
               work: demo,
+              wallMs,
               durationMs: demo === "cpu" ? 5500 : 3500,
             })
             .catch(() => {});

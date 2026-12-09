@@ -20,14 +20,14 @@ untrusted executables on this basis.
 
 ## Module and bus contracts
 
-A manifest declares identity, version, dependencies, provided/required
-capabilities, placement (in-process, worker thread, or process), and bounded
-restart policy. The registry rejects missing dependencies, cycles, and missing
-capabilities in the dependency closure. Load, start and stop have explicit
-lifecycles. Dependencies start first and stop last. The composition root supplies
-trusted factories. The skeleton ships an in-process lifecycle coordinator for
-the supervised echo processes. Future remote module factories can proxy lifecycle
-over IPC or a MessagePort. No filesystem discovery or third-party plugin loading.
+A manifest declares identity, version, dependencies and provided/required
+capabilities. The registry validates the dependency graph before loading.
+Dependencies start first and stop last. Failed startup rolls back only modules
+that successfully started. Modules clean up partial work if their own start
+fails, and their stop methods must be idempotent. Health is `healthy`,
+`degraded`, or `offline` (reported by the registry for unstarted modules).
+Factories run in the kernel today. Future factories can proxy lifecycle calls
+to a worker or process without changing the manifest.
 
 The duplex bus uses versioned, schema-validated request, response and event
 envelopes. Each private connection is bound to the peer that owns it. Request IDs
@@ -38,16 +38,24 @@ thread inside a subagent.
 
 ## Process controls
 
-One process group belongs to each main agent. A manual agent stop sends TERM
-to that group and escalates to KILL after a short grace period. It disables
-automatic restart. A crashed host gets the same group cleanup before a bounded
-restart. Neither path signals other agent groups.
+One process group belongs to each main agent. A manual stop sends TERM to
+the group, escalates to KILL if it is still live, and cancels automatic
+restart. An agent's validated `termGraceMs` setting defaults to 3000 ms and
+applies to agents and subagents. Crash recovery checks that no live group
+members remain before restarting, including when a signal probe fails for a
+group that contains only zombies. An agent host that loses IPC kills its own
+group. The agent's `maxRestarts` budget defaults to two and resets after 30
+seconds of readiness. A manually stopped or exhausted agent can be restarted
+from the UI or bus once cleanup is confirmed.
 
 Each host owns a bounded FIFO backlog and tracks active subagents by opaque run
-ID. A stop request targets a direct child in that host, not a caller-supplied
-PID or the whole group. An optional wall-time timer starts when a child is
-launched and uses that same child stop path. The next queued run starts only
-when a slot opens. The demo subagents have no child processes of their own.
+ID. On stop, it snapshots the target subtree within its own process group and
+rechecks membership before escalation, retaining known descendants even if the
+root exits early. A slot remains occupied until cleanup completes. This is
+best-effort POSIX process tracking, not atomic containment of a process that
+forks and reparents during a snapshot. Whole-agent stop is the backstop.
+An optional wall-time timer starts when a run is launched and uses the same
+subtree stop path.
 
 There is no resource sampling, telemetry, throttling or CPU/memory enforcement.
 If needed, resource limits can be added later as a module. The skeleton targets

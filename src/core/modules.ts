@@ -1,17 +1,18 @@
+import type { ModuleHealth } from "../shared/status";
+
 export interface Manifest {
   id: string;
   version: string;
   dependencies: readonly string[];
   provides: readonly string[];
   requires: readonly string[];
-  placement: "kernel" | "worker" | "process";
-  maxRestarts: number;
 }
 
 export interface Module {
   start(): void | Promise<void>;
+  /** Idempotent. A failing start must roll back its own partial work. */
   stop(): void | Promise<void>;
-  health(): string;
+  health(): Exclude<ModuleHealth, "offline">;
 }
 
 export interface Definition {
@@ -67,11 +68,18 @@ export class ModuleRegistry {
     try {
       for (const { manifest, load } of this.order()) {
         const module = await load();
+        await module.start();
         this.loaded.set(manifest.id, module);
       }
-      for (const module of this.loaded.values()) await module.start();
     } catch (error) {
-      await this.stop();
+      try {
+        await this.stop();
+      } catch (rollback) {
+        throw new AggregateError(
+          [error, rollback],
+          "Module startup and rollback failed",
+        );
+      }
       throw error;
     }
   }
@@ -90,7 +98,7 @@ export class ModuleRegistry {
       throw new AggregateError(errors, "Module shutdown failed");
   }
 
-  get status() {
+  get status(): { id: string; version: string; health: ModuleHealth }[] {
     return [...this.definitions.values()].map(
       ({ manifest: { id, version } }) => ({
         id,

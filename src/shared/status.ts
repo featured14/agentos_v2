@@ -9,10 +9,12 @@ export interface AgentStatus {
   lastFailure: string | null;
 }
 
+export type ModuleHealth = "healthy" | "degraded" | "offline";
+
 export interface CoreStatus {
-  modules: { id: string; version: string; health: string }[];
+  modules: { id: string; version: string; health: ModuleHealth }[];
   agents: AgentStatus[];
 }
 
 export const statusChannel = "core:status";
-export const stopChannel = "core:stop";
+export const controlChannel = "core:control";

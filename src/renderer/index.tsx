@@ -1,27 +1,28 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import type { StopCommand } from "../shared/agent-protocol";
+import type { ShellCommand } from "../shared/agent-protocol";
 import type { CoreStatus } from "../shared/status";
 
 declare global {
   interface Window {
     core: {
       status(): Promise<CoreStatus>;
-      stop(command: StopCommand): Promise<boolean>;
+      control(command: ShellCommand): Promise<boolean>;
     };
   }
 }
 
 function App() {
   const [status, setStatus] = useState<CoreStatus>();
+  const [wallMs, setWallMs] = useState("");
   const [unavailable, setUnavailable] = useState(false);
-  const [stopError, setStopError] = useState(false);
-  async function stop(command: StopCommand) {
-    setStopError(false);
+  const [controlError, setControlError] = useState(false);
+  async function control(command: ShellCommand) {
+    setControlError(false);
     try {
-      setStopError(!(await window.core.stop(command)));
+      setControlError(!(await window.core.control(command)));
     } catch {
-      setStopError(true);
+      setControlError(true);
     }
   }
   useEffect(() => {
@@ -62,7 +63,20 @@ function App() {
         ))}
       </ul>
       <h2>Agent processes</h2>
-      {stopError && <p role="alert">Could not stop the selected process</p>}
+      <label>
+        Demo run timeout (ms, optional){" "}
+        <input
+          type="number"
+          min={100}
+          max={300000}
+          step={1}
+          value={wallMs}
+          onChange={(event) => setWallMs(event.currentTarget.value)}
+        />
+      </label>
+      {controlError && (
+        <p role="alert">The process command could not be completed</p>
+      )}
       <ul>
         {status?.agents.map((agent) => (
           <li key={agent.id}>
@@ -72,10 +86,33 @@ function App() {
               type="button"
               disabled={agent.state === "offline" || agent.state === "stopping"}
               onClick={() =>
-                void stop({ type: "stopAgent", agentId: agent.id })
+                void control({ type: "stopAgent", agentId: agent.id })
               }
             >
               Stop agent
+            </button>
+            {agent.state === "offline" && agent.pid === null && (
+              <button
+                type="button"
+                onClick={() =>
+                  void control({ type: "restartAgent", agentId: agent.id })
+                }
+              >
+                Restart agent
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={agent.state !== "running"}
+              onClick={() =>
+                void control({
+                  type: "demoRun",
+                  agentId: agent.id,
+                  wallMs: wallMs === "" ? undefined : Number(wallMs),
+                })
+              }
+            >
+              Queue demo run
             </button>
             {agent.lastFailure && <p>{agent.lastFailure}</p>}
             {agent.subagents.length > 0 && (
@@ -87,7 +124,7 @@ function App() {
                       type="button"
                       disabled={run.stopping || agent.state !== "running"}
                       onClick={() =>
-                        void stop({
+                        void control({
                           type: "stopSubagent",
                           agentId: agent.id,
                           runId: run.id,

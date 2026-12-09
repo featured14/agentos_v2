@@ -1,7 +1,7 @@
 import {
-  runSettings,
-  stopCommand,
-  type RunSettings,
+  agentSettings,
+  controlCommand,
+  type AgentSettingsInput,
 } from "../shared/agent-protocol";
 import { AgentProcess } from "./agent-process";
 
@@ -14,15 +14,14 @@ export class Supervisor {
     private entry: string,
   ) {}
 
-  add(id: string, settings: RunSettings, maxRestarts = 2): AgentProcess {
+  add(id: string, settings: AgentSettingsInput): AgentProcess {
     if (this.agents.has(id) || this.running)
       throw new Error("Cannot register agent");
     const agent = new AgentProcess(
       id,
-      runSettings.parse(settings),
+      agentSettings.parse(settings),
       this.executable,
       this.entry,
-      maxRestarts,
     );
     this.agents.set(id, agent);
     return agent;
@@ -33,9 +32,10 @@ export class Supervisor {
   }
 
   async control(command: unknown): Promise<boolean> {
-    const target = stopCommand.parse(command);
+    const target = controlCommand.parse(command);
     const agent = this.agents.get(target.agentId);
-    if (!agent) return false;
+    if (!agent || !this.running) return false;
+    if (target.type === "restartAgent") return agent.restart();
     if (target.type === "stopAgent") {
       await agent.stop();
       return true;
@@ -51,7 +51,7 @@ export class Supervisor {
   start(): void {
     if (this.running) return;
     this.running = true;
-    for (const agent of this.agents.values()) agent.start();
+    for (const agent of this.agents.values()) agent.restart();
   }
 
   async stop(): Promise<void> {

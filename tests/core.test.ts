@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { agentBus } from "../src/core/agent-bus";
 import { ModuleRegistry, type Definition } from "../src/core/modules";
 import { signalGroup } from "../src/core/process-group";
+import { agentSettings } from "../src/shared/agent-protocol";
 
 describe("agent bus", () => {
   it("correlates a reply, validates payloads, and delivers typed events", async () => {
@@ -58,6 +59,20 @@ it("rejects unsafe group IDs before signaling", () => {
   }
 });
 
+it("validates the agent grace period and restart budget separately from modules", () => {
+  const limits = { concurrent: 1, queued: 0 };
+  expect(agentSettings.parse(limits)).toMatchObject({
+    termGraceMs: 3000,
+    maxRestarts: 2,
+  });
+  expect(agentSettings.safeParse({ ...limits, termGraceMs: 0 }).success).toBe(
+    false,
+  );
+  expect(agentSettings.safeParse({ ...limits, maxRestarts: -1 }).success).toBe(
+    false,
+  );
+});
+
 function definition(
   id: string,
   log: string[],
@@ -71,8 +86,6 @@ function definition(
       provides: [id],
       dependencies,
       requires,
-      placement: "kernel",
-      maxRestarts: 0,
     },
     load: () => ({
       start() {
@@ -99,6 +112,28 @@ describe("module registry", () => {
     );
     await registry.stop();
     expect(log).toEqual(["+core", "+demo", "-demo", "-core"]);
+  });
+
+  it("rolls back only successfully started modules", async () => {
+    const log: string[] = [];
+    const failure = definition("failure", log, ["core"]);
+    failure.load = () => ({
+      start() {
+        throw new Error("Broken module");
+      },
+      stop() {
+        log.push("-failure");
+      },
+      health: () => "degraded",
+    });
+    const registry = new ModuleRegistry([
+      definition("core", log),
+      failure,
+      definition("later", log, ["failure"]),
+    ]);
+    await expect(registry.start()).rejects.toThrow("Broken module");
+    await registry.stop();
+    expect(log).toEqual(["+core", "-core"]);
   });
 
   it("rejects missing capabilities and cycles before loading", async () => {

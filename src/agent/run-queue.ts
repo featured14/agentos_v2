@@ -7,12 +7,15 @@ import type {
   RunSettings,
 } from "../shared/agent-protocol";
 
+import { stopSubtree } from "./subtree";
+
 type Job = Omit<Extract<AgentRequest, { type: "run" }>, "count" | "type">;
 
 interface Run {
   child: ChildProcess;
   deadline?: NodeJS.Timeout;
-  escalation?: NodeJS.Timeout;
+  stopping?: boolean;
+  closed?: boolean;
 }
 
 export class RunQueue {
@@ -45,10 +48,20 @@ export class RunQueue {
       run.child.signalCode !== null
     )
       return false;
-    if (run.escalation) return true;
+    if (run.stopping) return true;
     clearTimeout(run.deadline);
-    if (!run.child.kill("SIGTERM")) return false;
-    run.escalation = setTimeout(() => run.child.kill("SIGKILL"), 150);
+    run.stopping = true;
+    void stopSubtree(run.child.pid, this.settings.termGraceMs)
+      .then(() => {
+        run.stopping = false;
+        if (run.closed) this.finish(id);
+        else this.publish();
+      })
+      .catch(() => {
+        // Do not admit replacement work if we lost track of the old subtree.
+        // Exiting triggers supervisor group cleanup.
+        process.exit(1);
+      });
     this.publish();
     return true;
   }
@@ -62,12 +75,17 @@ export class RunQueue {
               {
                 id,
                 pid: run.child.pid,
-                stopping: run.escalation !== undefined,
+                stopping: run.stopping === true,
               },
             ],
       ),
       queued: this.queued.length,
     });
+  }
+
+  private finish(id: string): void {
+    this.active.delete(id);
+    this.pump();
   }
 
   private pump(): void {
@@ -89,9 +107,8 @@ export class RunQueue {
       });
       child.once("close", () => {
         clearTimeout(run.deadline);
-        clearTimeout(run.escalation);
-        this.active.delete(id);
-        this.pump();
+        run.closed = true;
+        if (!run.stopping) this.finish(id);
       });
     }
     this.publish();
