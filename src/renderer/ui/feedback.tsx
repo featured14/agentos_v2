@@ -24,7 +24,10 @@ export function Badge({
   tone?: string;
 }) {
   return (
-    <ShadcnBadge variant="outline" className={toneText[tone]}>
+    <ShadcnBadge
+      variant={tone === "success" ? "success" : "outline"}
+      className={toneText[tone]}
+    >
       {children}
     </ShadcnBadge>
   );

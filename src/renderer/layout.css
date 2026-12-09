@@ -331,12 +331,6 @@
     gap: 1rem;
     max-width: 760px;
   }
-  .runtime-card {
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-    padding: 1rem;
-    gap: 0.9rem;
-  }
   .runtime-card-head,
   .runtime-actions {
     flex-wrap: wrap;

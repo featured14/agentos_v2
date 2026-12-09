@@ -136,13 +136,22 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       page.getByRole("heading", { name: "Runtimes & Accounts" }),
     ).toBeVisible();
     const codex = page.getByRole("region", { name: "Codex" });
+    const claude = page.getByRole("region", { name: "Claude Code" });
+    for (const card of [codex, claude]) {
+      await expect(card).toHaveAttribute("data-slot", "card");
+      await expect(card).toHaveCSS("padding-top", "16px");
+      await expect(card).toHaveCSS("row-gap", "12px");
+    }
     await expect(
       codex.getByRole("combobox", { name: "Default Model" }),
     ).toHaveCount(0);
     await codex.getByRole("button", { name: "Add account" }).click();
     await codex.getByRole("textbox", { name: "Account label" }).fill("Work");
     await codex.getByRole("button", { name: "Sign in", exact: true }).click();
-    await expect(codex.getByText("Connected", { exact: true })).toBeVisible();
+    const connected = codex.getByText("Connected", { exact: true });
+    await expect(connected).toBeVisible();
+    await expect(connected).toHaveAttribute("data-variant", "success");
+    await expect(connected).toHaveCSS("color", "rgb(85, 217, 226)");
     await expect(
       codex.getByRole("combobox", { name: "Default Model" }),
     ).toHaveText("Fixture live model");

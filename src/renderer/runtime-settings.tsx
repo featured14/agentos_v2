@@ -8,6 +8,7 @@ import {
   type RuntimeId,
   type RuntimeState,
 } from "../shared/runtimes";
+import { Card } from "./components/ui/card";
 import { Badge, Notice } from "./ui/feedback";
 import { Button, Field, Input } from "./ui/controls";
 import { ModelFields } from "./model-fields";
@@ -108,8 +109,9 @@ export function RuntimeSettings({
             const preferred =
               connected.find((a) => a.isDefault) ?? connected[0];
             return (
-              <section
-                className="runtime-card stack"
+              <Card
+                className="min-w-0 gap-3 p-4"
+                role="region"
                 key={runtime}
                 aria-label={title}
               >
@@ -255,7 +257,9 @@ export function RuntimeSettings({
                         <Badge
                           tone={
                             entry.status === "connected" && detected?.version
-                              ? "pass"
+                              ? state.checking.includes(entry.id)
+                                ? "pass"
+                                : "success"
                               : "warning"
                           }
                         >
@@ -394,7 +398,7 @@ export function RuntimeSettings({
                     ? "Tokens are encrypted using a key stored in macOS Keychain."
                     : "Each account uses its own local Codex sign-in directory."}
                 </p>
-              </section>
+              </Card>
             );
           })}
         <div className="row runtime-actions">
