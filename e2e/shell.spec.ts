@@ -71,7 +71,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const path = info.outputPath(`${name}.png`);
     await writeFile(path, png);
     await info.attach(name, { path, contentType: "image/png" });
-    const output = process.env.AGENTOS_SCREENSHOT_DIR;
+    // The host test runner keeps AGENTOS_E2E_ARTIFACT_DIR after its checkout is removed.
+    const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
+    const output =
+      process.env.AGENTOS_SCREENSHOT_DIR ??
+      (artifacts && join(artifacts, "screenshots"));
     if (output) {
       await mkdir(output, { recursive: true });
       await writeFile(join(output, `${name}.png`), png);
