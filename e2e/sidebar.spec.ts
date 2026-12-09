@@ -155,7 +155,12 @@ test(
     ];
 
     // Enter independently at different heights and both edges of the collapsed rail.
-    for (const [i, y] of rows.entries()) {
+    // Each entry waits for a full open and delayed close, so use a coarser grid
+    // here; the hit-test sweep below checks every row.
+    const entryRows = rows.filter(
+      (y, i) => i < 3 || y % 96 === 0 || i === rows.length - 1,
+    );
+    for (const [i, y] of entryRows.entries()) {
       await page.mouse.move(i % 2 === 0 ? 1 : railWidth - 1, y);
       await expect(sidebar).toHaveCSS("width", `${width}px`);
       await page.mouse.move(400, 30);
