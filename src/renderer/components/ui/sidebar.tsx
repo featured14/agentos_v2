@@ -27,6 +27,9 @@ type SidebarContextProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   toggleSidebar: () => void;
+  // AgentOS: a collapsed sidebar shows expanded as an overlay while hovered.
+  peeking: boolean;
+  setPeeking: (peeking: boolean) => void;
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
@@ -61,6 +64,7 @@ function SidebarProvider({
       "true",
   );
   const open = openProp ?? _open;
+  const [peeking, setPeeking] = React.useState(false);
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value;
@@ -69,6 +73,8 @@ function SidebarProvider({
       } else {
         _setOpen(openState);
       }
+
+      setPeeking(false);
 
       // The Electron renderer uses file URLs, so persist in local storage.
       localStorage.setItem(SIDEBAR_STORAGE_KEY, String(openState));
@@ -99,7 +105,7 @@ function SidebarProvider({
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
-  const state = open ? "expanded" : "collapsed";
+  const state = open || peeking ? "expanded" : "collapsed";
 
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
@@ -107,8 +113,10 @@ function SidebarProvider({
       open,
       setOpen,
       toggleSidebar,
+      peeking,
+      setPeeking,
     }),
-    [state, open, setOpen, toggleSidebar],
+    [state, open, setOpen, toggleSidebar, peeking],
   );
 
   return (
@@ -140,6 +148,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  expandOnHover = false,
   className,
   children,
   ...props
@@ -147,8 +156,26 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  expandOnHover?: boolean;
 }) {
-  const { state } = useSidebar();
+  const { state, open, peeking, setPeeking } = useSidebar();
+  // AgentOS: hover-to-expand. Opens at once; closes after a short delay so
+  // brief exits (e.g. past the edge) do not flicker.
+  const closeTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  React.useEffect(() => () => clearTimeout(closeTimer.current), []);
+  const hover =
+    expandOnHover && collapsible === "icon"
+      ? {
+          onPointerEnter: () => {
+            clearTimeout(closeTimer.current);
+            if (!open) setPeeking(true);
+          },
+          onPointerLeave: () => {
+            clearTimeout(closeTimer.current);
+            closeTimer.current = setTimeout(() => setPeeking(false), 150);
+          },
+        }
+      : {};
 
   if (collapsible === "none") {
     return (
@@ -167,9 +194,10 @@ function Sidebar({
 
   return (
     <div
-      className="group peer hidden text-sidebar-foreground md:block"
+      className="group peer block text-sidebar-foreground"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
+      data-peek={peeking || undefined}
       data-variant={variant}
       data-side={side}
       data-slot="sidebar"
@@ -181,6 +209,8 @@ function Sidebar({
           "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
+          // A hover overlay keeps the gap at icon width: no layout shift.
+          "group-data-[peek=true]:w-(--sidebar-width-icon)",
           variant === "floating" || variant === "inset"
             ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
@@ -189,7 +219,7 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+          "fixed inset-y-0 z-10 flex h-svh w-(--sidebar-width) transition-[left,right,width,box-shadow] duration-200 ease-linear group-data-[peek=true]:shadow-xl",
           side === "left"
             ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
             : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
@@ -199,6 +229,7 @@ function Sidebar({
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
           className,
         )}
+        {...hover}
         {...props}
       >
         <div

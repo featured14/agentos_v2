@@ -1,19 +1,17 @@
-import { useState, type MouseEvent } from "react";
 import {
-  Bot,
-  ListTodo,
   Brain,
-  Settings,
+  ListTodo,
   Monitor,
+  Settings,
   TriangleAlert,
 } from "lucide-react";
-import { colors } from "../shared/draft";
 import type { ChatAgent } from "../shared/shell";
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -22,7 +20,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "./components/ui/sidebar";
-import "./app-sidebar.css";
+import { agentColour } from "./ui/feedback";
 
 const items = [
   ["Tasks", ListTodo],
@@ -30,6 +28,10 @@ const items = [
   ["Settings", Settings],
   ["System", Monitor],
 ] as const;
+
+// Hidden in the icon rail; fades in and out with the width transition.
+const label =
+  "transition-[opacity,visibility] duration-200 ease-linear group-data-[collapsible=icon]:invisible group-data-[collapsible=icon]:opacity-0";
 
 export function AppSidebar({
   agents,
@@ -51,81 +53,78 @@ export function AppSidebar({
   openAgent(agent: ChatAgent): void;
 }) {
   const { open } = useSidebar();
-  const [leavingAfterCollapse, setLeavingAfterCollapse] = useState(false);
-
-  function releaseHoverOnCollapse(event: MouseEvent<HTMLButtonElement>) {
-    if (open && event.detail > 0) setLeavingAfterCollapse(true);
-  }
 
   return (
     <Sidebar
-      className="app-sidebar"
       collapsible="icon"
+      expandOnHover
       role="complementary"
       aria-label="AgentOS sidebar"
-      data-collapse-click={leavingAfterCollapse || undefined}
-      onPointerLeave={() => setLeavingAfterCollapse(false)}
-      onPointerMove={
-        leavingAfterCollapse ? () => setLeavingAfterCollapse(false) : undefined
-      }
     >
-      <SidebarHeader>
-        <span className="app-wordmark" aria-label="AgentOS" role="img">
+      <SidebarHeader className="relative h-22 shrink-0 overflow-hidden p-0">
+        <span
+          role="img"
+          aria-label="AgentOS"
+          className="absolute top-2 left-4 flex h-8 items-center text-lg font-bold tracking-[2px] whitespace-nowrap"
+        >
           A
-          <span className="sidebar-label" aria-hidden="true">
-            GENT<span>OS</span>
+          <span aria-hidden="true" className={`absolute left-full ${label}`}>
+            GENT<span className="text-sidebar-primary">OS</span>
           </span>
         </span>
         <SidebarTrigger
           aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
           aria-expanded={open}
-          onClick={releaseHoverOnCollapse}
+          className="absolute top-2 right-2 size-8 transition-[top,background-color] duration-200 ease-linear group-data-[collapsible=icon]:top-12"
         />
       </SidebarHeader>
       <SidebarContent>
-        <nav aria-label="Primary navigation">
-          <SidebarMenu>
-            {items.map(([label, Icon]) => (
-              <SidebarMenuItem key={label}>
-                <SidebarMenuButton
-                  type="button"
-                  aria-label={
-                    label === "Settings" ? label : `${label} · Coming later`
-                  }
-                  aria-disabled={label !== "Settings" || working}
-                  isActive={label === "Settings" && settingsOpen}
-                  tooltip={label === "Settings" ? label : `${label} · Later`}
-                  onClick={
-                    label === "Settings" && !working ? showSettings : undefined
-                  }
-                >
-                  <Icon aria-hidden="true" />
-                  <span className="sidebar-label">{label}</span>
-                  {label !== "Settings" && (
-                    <span className="sidebar-label sidebar-later">Later</span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
-          </SidebarMenu>
-        </nav>
+        <SidebarGroup>
+          <nav aria-label="Primary navigation">
+            <SidebarMenu>
+              {items.map(([item, Icon]) => {
+                const enabled = item === "Settings" && !working;
+                return (
+                  <SidebarMenuItem key={item}>
+                    <SidebarMenuButton
+                      type="button"
+                      aria-label={
+                        item === "Settings" ? item : `${item} · Coming later`
+                      }
+                      aria-disabled={!enabled}
+                      isActive={item === "Settings" && settingsOpen}
+                      tooltip={item === "Settings" ? item : `${item} · Later`}
+                      onClick={enabled ? showSettings : undefined}
+                    >
+                      <Icon aria-hidden="true" />
+                      <span>{item}</span>
+                      {item !== "Settings" && (
+                        <span className="ml-auto text-xs text-sidebar-foreground/70">
+                          Later
+                        </span>
+                      )}
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                );
+              })}
+            </SidebarMenu>
+          </nav>
+        </SidebarGroup>
         <SidebarGroup role="region" aria-label="Agents">
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton
-                type="button"
-                aria-label="Agents"
-                disabled={working}
-                tooltip="Agents"
-                onClick={showAgents}
-              >
-                <Bot aria-hidden="true" />
-                <span className="overline sidebar-label">Agents</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
+          <SidebarGroupLabel asChild>
+            <button
+              type="button"
+              disabled={working}
+              onClick={showAgents}
+              className="w-full hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:pointer-events-none group-data-[collapsible=icon]:invisible"
+            >
+              Agents
+            </button>
+          </SidebarGroupLabel>
           {agents.length === 0 && (
-            <p className="caption muted sidebar-label">0 configured</p>
+            <p className={`px-2 text-xs text-sidebar-foreground/70 ${label}`}>
+              0 configured
+            </p>
           )}
           <SidebarMenu>
             {agents.map((agent) => (
@@ -140,19 +139,15 @@ export function AppSidebar({
                   onClick={() => openAgent(agent)}
                 >
                   <span
-                    className="sidebar-agent-colour"
                     aria-hidden="true"
-                    style={{
-                      backgroundColor:
-                        agent.color &&
-                        (colors[agent.color as keyof typeof colors] ??
-                          agent.color),
-                    }}
-                  />
-                  <span className="person sidebar-label">
-                    <strong>{agent.name}</strong>
-                    <span className="caption muted">Local chat agent</span>
+                    className="grid size-4 shrink-0 place-items-center"
+                  >
+                    <span
+                      className="size-2.5 rounded-full bg-muted-foreground"
+                      style={{ backgroundColor: agentColour(agent.color) }}
+                    />
                   </span>
+                  <span>{agent.name}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}
@@ -160,16 +155,17 @@ export function AppSidebar({
         </SidebarGroup>
       </SidebarContent>
       {limited && (
-        <SidebarFooter className="row warning" aria-label="Limited mode">
-          <TriangleAlert />
-          <span className="caption sidebar-label">Limited mode</span>
+        <SidebarFooter
+          aria-label="Limited mode"
+          className="flex-row items-center px-4 text-warning [&>svg]:size-4"
+        >
+          <TriangleAlert aria-hidden="true" />
+          <span className={`text-xs whitespace-nowrap ${label}`}>
+            Limited mode
+          </span>
         </SidebarFooter>
       )}
-      <SidebarRail
-        type="button"
-        aria-hidden="true"
-        onClick={releaseHoverOnCollapse}
-      />
+      <SidebarRail />
     </Sidebar>
   );
 }
