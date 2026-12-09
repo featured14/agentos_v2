@@ -11,7 +11,7 @@
   .caption {
     font-size: 12px;
   }
-  .overline {
+  .eyebrow {
     font: 600 12px/1.35 var(--font-mono);
     letter-spacing: 0.085em;
     text-transform: uppercase;

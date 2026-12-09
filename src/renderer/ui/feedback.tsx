@@ -74,7 +74,9 @@ export function Notice({
       )}
     >
       {icon}
-      <AlertDescription>{children}</AlertDescription>
+      <AlertDescription>
+        <div>{children}</div>
+      </AlertDescription>
     </Alert>
   );
 }

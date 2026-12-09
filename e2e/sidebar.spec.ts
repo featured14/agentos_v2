@@ -70,8 +70,9 @@ async function expectWideHeader(sidebar: Locator, trigger: Locator) {
     .boundingBox())!;
   expect(label.x + label.width).toBeLessThan(toggle.x);
   expect(toggle.y).toBeCloseTo(mark.y);
+  // 8 px inset plus the container's 1 px right border.
   expect(panel.x + panel.width - toggle.x - toggle.width).toBeLessThanOrEqual(
-    8,
+    9,
   );
 }
 
@@ -265,27 +266,32 @@ test(
     await page.mouse.move(400, 30);
     await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
     // Time from the pointer entering to the overlay state, measured in the page,
-    // plus the CSS width transition that follows it.
-    const reaction = sidebar.evaluate(
-      (element) =>
-        new Promise<number>((resolve) => {
-          const wrapper = element.closest('[data-slot="sidebar"]')!;
-          element.addEventListener(
-            "pointerenter",
-            (event) => {
-              const entered = event.timeStamp;
-              new MutationObserver((_, observer) => {
-                if (wrapper.getAttribute("data-peek") !== "true") return;
-                observer.disconnect();
-                resolve(performance.now() - entered);
-              }).observe(wrapper, { attributes: true });
-            },
-            { once: true },
-          );
-        }),
-    );
+    // plus the CSS width transition that follows it. React handles pointerover,
+    // which fires before pointerenter, so time from the first pointerover.
+    await sidebar.evaluate((element) => {
+      const wrapper = element.closest('[data-slot="sidebar"]')!;
+      const probe = window as unknown as { peekLatency?: Promise<number> };
+      probe.peekLatency = new Promise<number>((resolve) => {
+        let entered: number | undefined;
+        window.addEventListener(
+          "pointerover",
+          (event) => {
+            if (entered === undefined && element.contains(event.target as Node))
+              entered = event.timeStamp;
+          },
+          { capture: true },
+        );
+        new MutationObserver((_, observer) => {
+          if (wrapper.getAttribute("data-peek") !== "true") return;
+          observer.disconnect();
+          resolve(performance.now() - (entered ?? Number.NaN));
+        }).observe(wrapper, { attributes: true });
+      });
+    });
     await page.mouse.move(20, 300);
-    const latency = await reaction;
+    const latency = await page.evaluate(
+      () => (window as unknown as { peekLatency: Promise<number> }).peekLatency,
+    );
     const { duration, delay } = await sidebar.evaluate((element) => {
       const style = getComputedStyle(element);
       const index = style.transitionProperty.split(", ").indexOf("width");

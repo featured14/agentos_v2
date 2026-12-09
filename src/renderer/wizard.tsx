@@ -203,7 +203,7 @@ export function Wizard({
     <div className="work-body wizard-area">
       <section className="wizard" aria-labelledby="step-title">
         <header className="wizard-status row spread">
-          <span className="overline">Agent setup</span>
+          <span className="eyebrow">Agent setup</span>
           <Badge>
             Step {step + 1} of {steps.length}
           </Badge>
