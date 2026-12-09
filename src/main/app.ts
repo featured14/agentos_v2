@@ -9,7 +9,7 @@ import { loadRuntimes, runtimeManifest } from "../runtimes/module";
 import { provider, type RuntimeProvider } from "../runtimes/provider";
 import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeAction } from "../shared/runtimes";
-import { avatars, cleanAvatarDrafts } from "./avatars";
+import { avatars } from "./avatars";
 import { sandboxCheck } from "./runtime-checks";
 import {
   installAgentIpc,
@@ -164,8 +164,7 @@ export function startApp(
         return;
       }
       if (stopping) return;
-      await cleanAvatarDrafts(app.getPath("userData"));
-      if (stopping) return;
+      clips.cleanAbandonedDrafts();
       beginChecks();
       const window = createWindow({
         title: "AgentOS v2",

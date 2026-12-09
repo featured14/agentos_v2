@@ -100,7 +100,7 @@ export async function loginClaude(
   pty: string,
   dialogExecutable?: string,
 ) {
-  credentials.requireEncryption();
+  await credentials.requireEncryption();
   const promptLifetime = new AbortController();
   const promptSignal = AbortSignal.any([login.signal, promptLifetime.signal]);
   const token = await session<string>(

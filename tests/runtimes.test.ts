@@ -2,6 +2,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   stat,
   writeFile,
@@ -293,7 +294,7 @@ it("runs Codex sign-in and paginated model listing in the selected isolated home
   const expectedHome = join(dir, "runtime-accounts", "codex", id);
   const bin = join(dir, "fixture");
   const credentials = {
-    requireEncryption: vi.fn(),
+    requireEncryption: vi.fn().mockResolvedValue(undefined),
     read: vi.fn(),
     write: vi.fn(),
   };
@@ -369,12 +370,57 @@ it("removes abandoned draft directories without deleting saved avatars", async (
   }
 });
 
+it("ignores errors while scanning for abandoned avatar drafts", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentos-avatar-cleanup-"));
+  try {
+    const file = join(dir, "not-a-directory");
+    await writeFile(file, "");
+    await expect(cleanAvatarDrafts(file)).resolves.toBeUndefined();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(process.platform !== "darwin")(
+  "atomically replaces a credential when decryption requests re-encryption",
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), "agentos-rotate-"));
+    const path = join(dir, "token.enc");
+    const previous = Buffer.from("old ciphertext");
+    const rotated = Buffer.from("new ciphertext");
+    const storage = {
+      isAsyncEncryptionAvailable: vi.fn().mockResolvedValue(true),
+      encryptStringAsync: vi.fn().mockResolvedValue(rotated),
+      decryptStringAsync: vi.fn().mockResolvedValue({
+        result: "fixture",
+        shouldReEncrypt: true,
+      }),
+    };
+    try {
+      await writeFile(path, previous);
+      const before = await stat(path);
+      await expect(encryptedCredentials(storage).read(dir)).resolves.toBe(
+        "fixture",
+      );
+      expect(storage.decryptStringAsync).toHaveBeenCalledWith(previous);
+      expect(storage.encryptStringAsync).toHaveBeenCalledWith("fixture");
+      expect(await readFile(path)).toEqual(rotated);
+      const after = await stat(path);
+      expect(after.ino).not.toBe(before.ino);
+      expect(after.mode & 0o777).toBe(0o600);
+      expect(await readdir(dir)).toEqual(["token.enc"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 it("fails clearly before launching Claude when credential encryption is unavailable", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentos-no-encryption-"));
   const storage = {
-    isEncryptionAvailable: () => false,
-    encryptString: vi.fn(),
-    decryptString: vi.fn(),
+    isAsyncEncryptionAvailable: vi.fn().mockResolvedValue(false),
+    encryptStringAsync: vi.fn(),
+    decryptStringAsync: vi.fn(),
   };
   try {
     await expect(
@@ -388,7 +434,7 @@ it("fails clearly before launching Claude when credential encryption is unavaila
         },
       ),
     ).rejects.toThrow("Claude credential encryption is unavailable");
-    expect(storage.encryptString).not.toHaveBeenCalled();
+    expect(storage.encryptStringAsync).not.toHaveBeenCalled();
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -405,9 +451,11 @@ it.skipIf(process.platform !== "darwin")(
     const blob = Buffer.from("mock encrypted bytes");
     const token = ["sk", "ant", "oat01", "z".repeat(44)].join("-");
     const storage = {
-      isEncryptionAvailable: () => true,
-      encryptString: vi.fn(() => blob),
-      decryptString: vi.fn(() => token),
+      isAsyncEncryptionAvailable: vi.fn().mockResolvedValue(true),
+      encryptStringAsync: vi.fn().mockResolvedValue(blob),
+      decryptStringAsync: vi
+        .fn()
+        .mockResolvedValue({ result: token, shouldReEncrypt: false }),
     };
     const fixture = `#!${process.execPath}
 ${fixtureEnvCheck}
@@ -477,8 +525,8 @@ if (args[0] === "setup-token") {
       });
       expect(waitForCode).toHaveBeenCalledTimes(1);
       expect(verifying).toHaveBeenCalledTimes(1);
-      expect(storage.encryptString).toHaveBeenCalledWith(token);
-      expect(storage.decryptString).toHaveBeenCalledWith(blob);
+      expect(storage.encryptStringAsync).toHaveBeenCalledWith(token);
+      expect(storage.decryptStringAsync).toHaveBeenCalledWith(blob);
       const credential = join(home, "token.enc");
       expect(await readFile(credential)).toEqual(blob);
       expect((await stat(credential)).mode & 0o777).toBe(0o600);
