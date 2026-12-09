@@ -13,7 +13,7 @@
 }
 
 .app-sidebar {
-  --nav-duration: 180ms;
+  --nav-duration: 200ms;
   --panel-width: var(--nav-panel-width);
   --label-opacity: 1;
   --label-visibility: visible;
