@@ -37,20 +37,37 @@ test("logo hover opens an overlay with a stationary toggle that pins it", async 
   const sidebar = page.getByRole("complementary", { name: "AgentOS sidebar" });
   const dock = page.locator(".nav-dock");
   const main = page.getByRole("main");
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
   const expand = page.getByRole("button", { name: "Expand sidebar" });
-  await page.getByRole("button", { name: "Collapse sidebar" }).click();
+  const logo = page.getByRole("img", { name: "AgentOS", exact: true });
+  const arrow = sidebar.locator(".sidebar-toggle-arrow");
+  const pinnedToggle = await collapse.boundingBox();
+  const pinnedLogo = await logo.boundingBox();
+  expect(pinnedToggle!.x + pinnedToggle!.width).toBeLessThanOrEqual(
+    pinnedLogo!.x,
+  );
+  await expect(arrow).toHaveAttribute("data-direction", "left");
+  await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+  await collapse.click();
   await expect(sidebar).toHaveCSS("width", "58px");
   const toggle = await expand.boundingBox();
+  expect(toggle?.x).toBe(pinnedToggle?.x);
+  await expect(arrow).toHaveAttribute("data-direction", "right");
+  await expect(arrow).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
   const content = await main.boundingBox();
-  await page.getByRole("img", { name: "AgentOS", exact: true }).hover();
+  await logo.hover();
   await expect(sidebar).toHaveCSS("width", "228px");
   await expect(dock).toHaveAttribute("data-pinned", "false");
   expect(await main.boundingBox()).toEqual(content);
   expect(await expand.boundingBox()).toEqual(toggle);
+  await expect(arrow).toHaveAttribute("data-direction", "right");
   await expand.click();
   await expect(dock).toHaveAttribute("data-pinned", "true");
   await expect(dock).toHaveCSS("width", "228px");
   await expect(sidebar).toHaveCSS("width", "228px");
+  await expect(arrow).toHaveAttribute("data-direction", "left");
+  await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+  expect((await collapse.boundingBox())?.x).toBe(pinnedToggle?.x);
 
   await page.getByRole("button", { name: "Collapse sidebar" }).click();
   await expect(sidebar).toHaveCSS("width", "58px");
