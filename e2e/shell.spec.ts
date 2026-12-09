@@ -180,6 +180,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByRole("heading", { name: "Set the identity" }),
     ).toBeFocused();
+    await expect
+      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
+      .toBe(48);
     await capture("04-identity", app);
     await expect(page.getByText("Step 1 of 5")).toBeVisible();
     await expect(
@@ -270,6 +273,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     ).toBeVisible();
     await expect(addAgent).toHaveCount(1);
     await page.mouse.move(600, 400);
+    await expect
+      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
+      .toBe(48);
     await capture("08-agents", app);
     await expectBackground(app);
     await app.close();
