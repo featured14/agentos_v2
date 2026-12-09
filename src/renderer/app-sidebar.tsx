@@ -6,6 +6,8 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import type { ChatAgent } from "../shared/shell";
+import logo from "./assets/agentos-64.png";
+import logo2x from "./assets/agentos-128.png";
 import {
   Sidebar,
   SidebarContent,
@@ -61,16 +63,20 @@ export function AppSidebar({
       aria-label="AgentOS sidebar"
     >
       <SidebarHeader className="relative h-22 shrink-0 overflow-hidden p-0">
-        <span
-          role="img"
-          aria-label="AgentOS"
-          className="absolute top-2 left-4 flex h-8 items-center text-lg font-bold tracking-[2px] whitespace-nowrap"
-        >
-          A
-          <span aria-hidden="true" className={`absolute left-full ${label}`}>
-            GENT<span className="text-sidebar-primary">OS</span>
+        <div className="absolute top-2 left-4 flex h-8 items-center gap-2 whitespace-nowrap group-data-[collapsible=icon]:left-3">
+          <img
+            src={logo}
+            srcSet={`${logo2x} 2x`}
+            alt="AgentOS"
+            className="size-6 shrink-0"
+          />
+          <span
+            aria-hidden="true"
+            className={`text-lg font-bold tracking-[2px] ${label}`}
+          >
+            AGENT<span className="text-sidebar-primary">OS</span>
           </span>
-        </span>
+        </div>
         <SidebarTrigger
           aria-label={open ? "Collapse sidebar" : "Expand sidebar"}
           aria-expanded={open}

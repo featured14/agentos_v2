@@ -64,12 +64,14 @@ async function expectWideHeader(sidebar: Locator, trigger: Locator) {
   const panel = (await sidebar.boundingBox())!;
   const toggle = (await trigger.boundingBox())!;
   const logo = sidebar.getByRole("img", { name: "AgentOS" });
+  await expect(logo).toHaveJSProperty("naturalWidth", 64);
   const mark = (await logo.boundingBox())!;
-  const label = (await logo
-    .getByText("GENTOS", { exact: true })
+  const label = (await sidebar
+    .getByText("AGENTOS", { exact: true })
     .boundingBox())!;
+  expect(mark.x + mark.width).toBeLessThan(label.x);
   expect(label.x + label.width).toBeLessThan(toggle.x);
-  expect(toggle.y).toBeCloseTo(mark.y);
+  expect(toggle.y + toggle.height / 2).toBeCloseTo(mark.y + mark.height / 2);
   // 8 px inset plus the container's 1 px right border.
   expect(panel.x + panel.width - toggle.x - toggle.width).toBeLessThanOrEqual(
     9,
@@ -83,9 +85,7 @@ test(
     const sidebar = sidebarFor(page);
     const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
     const expand = sidebar.getByRole("button", { name: "Expand sidebar" });
-    const wordmark = sidebar
-      .getByRole("img", { name: "AgentOS" })
-      .getByText("GENTOS", { exact: true });
+    const wordmark = sidebar.getByText("AGENTOS", { exact: true });
 
     await expect(collapse).toHaveAttribute("aria-expanded", "true");
     await expect(wordmark).toBeVisible();
