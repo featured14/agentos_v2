@@ -88,6 +88,10 @@ export function trackHover() {
     capture: true,
     passive: true,
   });
+  // Layout also moves when a CSS transition or animation finishes (e.g. the
+  // sidebar width change on Cmd+B), which fires no mutation or scroll.
+  document.addEventListener("transitionend", scheduleRefresh, true);
+  document.addEventListener("animationend", scheduleRefresh, true);
   window.addEventListener("blur", clear);
 
   return () => {
@@ -95,6 +99,8 @@ export function trackHover() {
     document.removeEventListener("mouseleave", onLeave);
     window.removeEventListener("scroll", scheduleRefresh, true);
     window.removeEventListener("wheel", scheduleRefresh, true);
+    document.removeEventListener("transitionend", scheduleRefresh, true);
+    document.removeEventListener("animationend", scheduleRefresh, true);
     window.removeEventListener("blur", clear);
     observer.disconnect();
     clear();
