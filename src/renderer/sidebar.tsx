@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Bot,
   ListTodo,
@@ -42,15 +42,18 @@ export function Sidebar({
   );
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
-  const expanded = pinned || hover || focus;
+  const leaveTimer = useRef<number | undefined>(undefined);
+  const state = pinned ? "pinned" : hover || focus ? "overlay" : "collapsed";
+  const expanded = state !== "collapsed";
+
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), []);
 
   function toggle() {
+    window.clearTimeout(leaveTimer.current);
     setPinned(!pinned);
     localStorage.setItem(preference, String(!pinned));
-    if (pinned) {
-      setFocus(false);
-      setHover(false);
-    }
+    setFocus(false);
+    setHover(false);
   }
 
   return (
@@ -60,11 +63,17 @@ export function Sidebar({
         data-expanded={expanded}
         aria-label="AgentOS sidebar"
         onPointerEnter={(event) => {
-          if (event.pointerType === "mouse") setHover(true);
+          if (pinned || event.pointerType !== "mouse") return;
+          window.clearTimeout(leaveTimer.current);
+          setHover(true);
         }}
-        onPointerLeave={() => setHover(false)}
+        onPointerLeave={(event) => {
+          if (pinned || event.pointerType !== "mouse") return;
+          window.clearTimeout(leaveTimer.current);
+          leaveTimer.current = window.setTimeout(() => setHover(false), 150);
+        }}
         onFocus={(event) => {
-          if (event.target.matches(":focus-visible")) setFocus(true);
+          if (!pinned && event.target.matches(":focus-visible")) setFocus(true);
         }}
         onBlur={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget))
@@ -72,24 +81,25 @@ export function Sidebar({
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape" && !pinned) {
+            window.clearTimeout(leaveTimer.current);
             setFocus(false);
             setHover(false);
           }
         }}
       >
         <div className="brand">
-          <span className="app-wordmark" aria-label="AgentOS" role="img">
-            A
-            <span className="brand-rest" aria-hidden="true">
-              GENT<span>OS</span>
-            </span>
-          </span>
           <IconButton
             aria-label={pinned ? "Collapse sidebar" : "Expand sidebar"}
             aria-expanded={expanded}
             icon={pinned ? <PanelLeftClose /> : <PanelLeftOpen />}
             onClick={toggle}
           />
+          <span className="app-wordmark" aria-label="AgentOS" role="img">
+            A
+            <span className="brand-rest" aria-hidden="true">
+              GENT<span>OS</span>
+            </span>
+          </span>
         </div>
         <nav className="nav" aria-label="Primary navigation">
           {items.map(([label, Icon], i) => (
