@@ -35,14 +35,30 @@ definitions can store Keychain reference IDs, never credential values.
 npm run typecheck
 npm run lint
 npm run format:check
-npm test
+npm run test:affected
 ```
 
 Tests build the subprocess entries before Vitest runs. Integration tests need
 permission to launch and signal Node children on a POSIX host. Unit tests
 can be run separately with `npx vitest run tests/core.test.ts`.
 
-On a desktop host, run the shell flow with `npm run test:e2e`. The test uses a
+For day-to-day changes, use `npm run test:affected` and, on a desktop host,
+`npm run test:e2e:affected`. Both compare the working tree (including untracked
+files) to the merge base with local `main`. Override the ref with
+`npm run test:affected -- --base origin/main` (same option for e2e). Pass
+`--dry-run` after `--` to print the selection without building or running tests.
+The commands
+print the affected `src/<module>/` directories and follow imports and manifest
+dependencies to include consumers. Vitest's `related` search starts from
+changed source files and test files selected by module imports or built-entry
+references. Tag each Playwright spec's tests with `@<module>`
+for every module the flow covers. Core, shared contracts and build config changes
+run both full suites. Docs-only changes run neither suite, but still run the
+typecheck, lint and format checks separately. Use `npm test` and
+`npm run test:e2e` for full runs before a release.
+
+QA agents must use the background e2e scripts. They create hidden, non-focusable
+windows and hide the Dock icon on macOS. The test uses a
 separate main entry and temporary app data. Native confirmation is stubbed only
 in that entry and cannot be switched off in the normal app. The test captures
 screens using Electron; set `AGENTOS_SCREENSHOT_DIR` to also keep copies in a
