@@ -32,7 +32,8 @@ when a run leaves the queue.
 The app creates `agentos.db` in Electron’s userData directory, typically
 `~/Library/Application Support/agentos-v2/` on macOS. A dedicated worker runs
 the integrity check and takes a consistent snapshot in `storage-backups/`
-before applying pending migrations. Keep the database and its WAL sidecars
+before applying pending migrations and keeps the five newest migration snapshots.
+Keep the database and its WAL sidecars
 together. Use a storage snapshot rather than copying the live database file.
 Startup failures appear in the status window and disable writes. Registry
 definitions can store Keychain reference IDs, never credential values.

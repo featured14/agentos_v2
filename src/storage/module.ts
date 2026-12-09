@@ -38,7 +38,7 @@ export function loadStorage(workerPath: string, databasePath: string) {
   async function call<T>(
     request: z.infer<typeof storageRequest>,
     schema: z.ZodType<T>,
-    timeoutMs?: number,
+    timeoutMs?: number | null,
   ): Promise<T> {
     if (!ready || !bus || shutdown) throw new Error("Storage unavailable");
     return schema.parse(await bus.call(request, timeoutMs));
@@ -55,6 +55,7 @@ export function loadStorage(workerPath: string, databasePath: string) {
         call(
           { ...input, type: "registry.create" },
           registryReplies["registry.create"],
+          null,
         ),
       list: (after?: string, limit = 100) =>
         call(
@@ -70,9 +71,10 @@ export function loadStorage(workerPath: string, databasePath: string) {
         call(
           { type: "registry.activate", agentId, revisionId, enabled },
           registryReplies["registry.activate"],
+          null,
         ),
     },
-    snapshot: () => call({ type: "storage.snapshot" }, snapshotReply, 60_000),
+    snapshot: () => call({ type: "storage.snapshot" }, snapshotReply, null),
     get failure() {
       return failure;
     },
@@ -96,7 +98,8 @@ export function loadStorage(workerPath: string, databasePath: string) {
         );
         bus = connection;
         peer.on("message", (frame: unknown) => void connection.receive(frame));
-        peer.on("error", () => connection.close());
+        // Worker errors are followed by exit, which updates health and rejects calls.
+        peer.on("error", () => {});
         peer.once("exit", () => {
           ready = false;
           connection.close();

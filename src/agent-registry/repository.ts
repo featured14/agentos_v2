@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { transaction } from "../storage/migrations";
 import {
@@ -17,7 +16,7 @@ export function registryRepository(db: DatabaseSync) {
   );
   const selectRevision =
     db.prepare(`SELECT id, agent_id AS agentId, schema_version AS schemaVersion,
-    author, created_at AS createdAt, reason, definition FROM agent_revisions WHERE agent_id = ? AND id = ?`);
+    author, created_at AS createdAt, reason, definition FROM agent_revisions WHERE id = ?`);
   const insertAgent = db.prepare(
     "INSERT INTO agents (id) VALUES (?) ON CONFLICT (id) DO NOTHING",
   );
@@ -29,14 +28,28 @@ export function registryRepository(db: DatabaseSync) {
 
   const readAgent = (row: Record<string, unknown>) =>
     agent.parse({ ...row, enabled: row.enabled === 1 });
+  const readRevision = (row: Record<string, unknown>) =>
+    revision.parse({ ...row, definition: JSON.parse(String(row.definition)) });
   return (request: RegistryRequest): RegistryReply => {
     switch (request.type) {
       case "registry.create": {
-        const { agentId, author, reason, definition } = request;
-        const id = randomUUID();
-        const schemaVersion = 1;
-        const createdAt = new Date().toISOString();
-        transaction(db, () => {
+        const { agentId, revisionId: id, author, reason, definition } = request;
+        const serializedDefinition = JSON.stringify(definition);
+        return transaction(db, () => {
+          const existing = selectRevision.get(id);
+          if (existing) {
+            const stored = readRevision(existing);
+            if (
+              stored.agentId !== agentId ||
+              stored.author !== author ||
+              stored.reason !== reason ||
+              JSON.stringify(stored.definition) !== serializedDefinition
+            )
+              throw new Error("Revision ID already used");
+            return stored;
+          }
+          const schemaVersion = 1;
+          const createdAt = new Date().toISOString();
           insertAgent.run(agentId);
           insertRevision.run(
             id,
@@ -45,18 +58,18 @@ export function registryRepository(db: DatabaseSync) {
             author,
             createdAt,
             reason,
-            JSON.stringify(definition),
+            serializedDefinition,
           );
+          return {
+            id,
+            agentId,
+            schemaVersion,
+            author,
+            createdAt,
+            reason,
+            definition,
+          };
         });
-        return {
-          id,
-          agentId,
-          schemaVersion,
-          author,
-          createdAt,
-          reason,
-          definition,
-        };
       }
       case "registry.list":
         return list.all(request.after ?? "", request.limit).map(readAgent);
@@ -65,20 +78,16 @@ export function registryRepository(db: DatabaseSync) {
         if (!row) return null;
         const entry = readAgent(row);
         const id = request.revisionId ?? entry.activeRevisionId;
-        const stored = id ? selectRevision.get(request.agentId, id) : undefined;
+        const stored = id ? selectRevision.get(id) : undefined;
         return {
           agent: entry,
-          revision: stored
-            ? revision.parse({
-                ...stored,
-                definition: JSON.parse(String(stored.definition)),
-              })
-            : null,
+          revision:
+            stored?.agentId === request.agentId ? readRevision(stored) : null,
         };
       }
       case "registry.activate": {
         const { agentId, revisionId, enabled } = request;
-        if (!selectRevision.get(agentId, revisionId))
+        if (selectRevision.get(revisionId)?.agentId !== agentId)
           throw new Error("Revision not found");
         activate.run(revisionId, enabled ? 1 : 0, agentId);
         return { id: agentId, enabled, activeRevisionId: revisionId };

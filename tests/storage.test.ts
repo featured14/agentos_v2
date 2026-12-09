@@ -6,21 +6,26 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { buildSync } from "esbuild";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { migrate, type Schema } from "../src/storage/migrations";
+import {
+  migrate,
+  snapshot,
+  transaction,
+  type Schema,
+} from "../src/storage/migrations";
 import { loadStorage } from "../src/storage/module";
 
 const base: Schema = {
   id: "base",
   dependencies: [],
   migrations: [
-    "CREATE TABLE source (value TEXT)",
-    "INSERT INTO source VALUES ('base')",
+    "CREATE TABLE base_source (value TEXT)",
+    "INSERT INTO base_source VALUES ('base')",
   ],
 };
 const dependent: Schema = {
   id: "dependent",
   dependencies: ["base"],
-  migrations: ["CREATE TABLE copy AS SELECT value FROM source"],
+  migrations: ["CREATE TABLE dependent_copy AS SELECT value FROM base_source"],
 };
 
 let root: string;
@@ -51,7 +56,7 @@ describe("storage migrations", () => {
       );
       migrate(db, [dependent, base], backups);
       migrate(db, [dependent, base], backups);
-      expect(db.prepare("SELECT value FROM copy").all()).toEqual([
+      expect(db.prepare("SELECT value FROM dependent_copy").all()).toEqual([
         { value: "base" },
       ]);
       const copies = readdirSync(backups);
@@ -90,7 +95,103 @@ describe("storage migrations", () => {
         ),
       ).toThrow("Applied migration is missing or has changed");
       expect(readdirSync(backups)).toHaveLength(1);
-      expect(tables(db)).not.toContain("copy");
+      expect(tables(db)).not.toContain("dependent_copy");
+    } finally {
+      db.close();
+    }
+  });
+
+  it.each([
+    {
+      schemas: [{ ...base, migrations: base.migrations.slice(0, 1) }],
+      error: "Applied migration is missing or has changed",
+    },
+    {
+      schemas: [dependent, base],
+      error: "Database has an unknown schema",
+      unknown: true,
+    },
+  ])("refuses incompatible ledgers: $error", ({ schemas, error, unknown }) => {
+    const db = new DatabaseSync(path);
+    try {
+      migrate(db, [base], backups);
+      if (unknown)
+        db.exec("CREATE TABLE schema_migrations_unknown (version INTEGER)");
+      expect(() => migrate(db, schemas, backups)).toThrow(error);
+      expect(readdirSync(backups)).toHaveLength(1);
+      expect(tables(db)).not.toContain("dependent_copy");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("rolls back migrations that create a table outside the module prefix", () => {
+    const db = new DatabaseSync(path);
+    try {
+      expect(() =>
+        migrate(
+          db,
+          [
+            base,
+            {
+              ...dependent,
+              migrations: ["CREATE TABLE base_unowned (value TEXT)"],
+            },
+          ],
+          backups,
+        ),
+      ).toThrow("Migration for dependent created an unowned table");
+      expect(tables(db)).toEqual([]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("keeps the newest five pre-migration snapshots and leaves manual snapshots alone", () => {
+    const db = new DatabaseSync(path);
+    try {
+      const manual = snapshot(db, backups);
+      const migrations = [...base.migrations];
+      migrate(db, [{ ...base, migrations }], backups);
+      const oldest = readdirSync(backups).find((name) =>
+        name.startsWith("pre-migration-"),
+      );
+      expect(oldest).toBeDefined();
+      for (let i = 0; i < 6; i++) {
+        migrations.push("INSERT INTO base_source VALUES ('next')");
+        migrate(db, [{ ...base, migrations }], backups);
+      }
+      const files = readdirSync(backups);
+      expect(files).not.toContain(oldest);
+      const retained = files
+        .filter((name) => name.startsWith("pre-migration-"))
+        .sort();
+      expect(retained).toHaveLength(5);
+      const latest = retained.at(-1);
+      if (!latest) throw new Error("Missing snapshot");
+      const copy = new DatabaseSync(join(backups, latest), { readOnly: true });
+      try {
+        expect(
+          copy.prepare("SELECT count(*) AS total FROM base_source").get(),
+        ).toEqual({ total: 6 });
+      } finally {
+        copy.close();
+      }
+      expect(files.some((name) => join(backups, name) === manual)).toBe(true);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("preserves the original error after SQLite rolls back the transaction", () => {
+    const db = new DatabaseSync(path);
+    try {
+      db.exec("CREATE TABLE example (id INTEGER PRIMARY KEY)");
+      expect(() =>
+        transaction(db, () =>
+          db.exec("INSERT OR ROLLBACK INTO example VALUES (1), (1)"),
+        ),
+      ).toThrow("UNIQUE constraint failed");
     } finally {
       db.close();
     }
@@ -109,8 +210,8 @@ describe("storage migrations", () => {
           db.exec("PRAGMA journal_mode = WAL");
           db.function("crash", () => process.kill(process.pid, "SIGKILL"));
           migrate(db, [{ id: "base", dependencies: [], migrations: [
-            "CREATE TABLE source (value TEXT)",
-            "INSERT INTO source VALUES ('partial'); SELECT crash()"
+            "CREATE TABLE base_source (value TEXT)",
+            "INSERT INTO base_source VALUES ('partial'); SELECT crash()"
           ] }], backups);
         `,
       },
@@ -130,7 +231,7 @@ describe("storage migrations", () => {
       });
       expect(tables(db)).toEqual([]);
       migrate(db, [base], backups);
-      expect(db.prepare("SELECT value FROM source").all()).toEqual([
+      expect(db.prepare("SELECT value FROM base_source").all()).toEqual([
         { value: "base" },
       ]);
     } finally {
@@ -148,7 +249,7 @@ describe("storage worker bus", () => {
   const draft = { author: "owner", reason: "initial", definition };
   const open = () => loadStorage(resolve("out/storage/worker.js"), path);
 
-  it("serializes concurrent callers, keeps revisions immutable, and snapshots live state", async () => {
+  it("serializes concurrent callers, and snapshots live state", async () => {
     const storage = open();
     try {
       await storage.start();
@@ -157,7 +258,11 @@ describe("storage worker bus", () => {
       const callers = Array.from(
         { length: 3 },
         () => (id: string) =>
-          storage.registry.create({ ...draft, agentId: id }),
+          storage.registry.create({
+            ...draft,
+            agentId: id,
+            revisionId: randomUUID(),
+          }),
       );
       const results = await Promise.all(
         callers.flatMap((create) =>
@@ -173,11 +278,20 @@ describe("storage worker bus", () => {
       await expect(
         storage.registry.activate(randomUUID(), first.id, true),
       ).rejects.toThrow("Request rejected");
+      const retry = { ...draft, agentId, revisionId: first.id };
+      expect(await storage.registry.create(retry)).toEqual(first);
+      await expect(
+        storage.registry.create({ ...retry, reason: "different" }),
+      ).rejects.toThrow("Request rejected");
+      await expect(
+        storage.registry.create({ ...retry, agentId: randomUUID() }),
+      ).rejects.toThrow("Request rejected");
       await storage.registry.activate(agentId, first.id, true);
       expect((await storage.registry.get(agentId))?.revision).toEqual(first);
       const next = await storage.registry.create({
         ...draft,
         agentId,
+        revisionId: randomUUID(),
         definition: { ...definition, name: "Next" },
       });
       expect((await storage.registry.get(agentId, next.id))?.revision).toEqual(
@@ -185,11 +299,21 @@ describe("storage worker bus", () => {
       );
       expect((await storage.registry.get(agentId))?.revision).toEqual(first);
       const { path: backupPath } = await storage.snapshot();
-      const backup = new DatabaseSync(backupPath, { readOnly: true });
+      const backup = new DatabaseSync(backupPath);
       try {
         expect(
           backup.prepare("SELECT count(*) AS total FROM agent_revisions").get(),
         ).toEqual({ total: 25 });
+        expect(() =>
+          backup
+            .prepare("UPDATE agent_revisions SET reason = ? WHERE id = ?")
+            .run("edited", next.id),
+        ).toThrow("Agent revisions are immutable");
+        expect(() =>
+          backup
+            .prepare("DELETE FROM agent_revisions WHERE id = ?")
+            .run(next.id),
+        ).toThrow("Agent revisions are immutable");
       } finally {
         backup.close();
       }
@@ -217,10 +341,49 @@ describe("storage worker bus", () => {
         { ...definition, keychainRef: "not-an-id" },
       ]) {
         await expect(
-          storage.registry.create({ ...draft, agentId, definition: invalid }),
+          storage.registry.create({
+            ...draft,
+            agentId,
+            revisionId: randomUUID(),
+            definition: invalid,
+          }),
         ).rejects.toThrow("Request rejected");
       }
       expect(await storage.registry.list()).toEqual([]);
+    } finally {
+      await storage.stop();
+    }
+  });
+
+  it("rejects pending calls and degrades when the ready worker dies", async () => {
+    const fixture = join(root, "disconnect.cjs");
+    writeFileSync(
+      fixture,
+      `
+      const { parentPort } = require("node:worker_threads");
+      let received = 0;
+      parentPort.on("message", () => {
+        if (++received === 2) throw new Error("Simulated worker crash");
+      });
+      parentPort.postMessage({ version: 1, kind: "event", data: "ready" });
+    `,
+    );
+    const storage = loadStorage(fixture, path);
+    try {
+      await storage.start();
+      expect(storage.health()).toBe("healthy");
+      await Promise.all([
+        expect(
+          storage.registry.create({
+            ...draft,
+            agentId: randomUUID(),
+            revisionId: randomUUID(),
+          }),
+        ).rejects.toThrow("Peer disconnected"),
+        expect(storage.snapshot()).rejects.toThrow("Peer disconnected"),
+      ]);
+      expect(storage.health()).toBe("degraded");
+      expect(storage.failure).toMatch(/worker exited/);
     } finally {
       await storage.stop();
     }
@@ -234,7 +397,11 @@ describe("storage worker bus", () => {
       expect(storage.health()).toBe("degraded");
       expect(storage.failure).toMatch(/integrity check failed/);
       await expect(
-        storage.registry.create({ ...draft, agentId: randomUUID() }),
+        storage.registry.create({
+          ...draft,
+          agentId: randomUUID(),
+          revisionId: randomUUID(),
+        }),
       ).rejects.toThrow("Storage unavailable");
     } finally {
       await storage.stop();

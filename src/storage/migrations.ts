@@ -4,6 +4,7 @@ import {
   fsyncSync,
   mkdirSync,
   openSync,
+  readdirSync,
   renameSync,
   rmSync,
 } from "node:fs";
@@ -13,6 +14,9 @@ import type { DatabaseSync } from "node:sqlite";
 export interface Schema {
   id: string;
   dependencies: readonly string[];
+  tablePrefix?: string;
+  // Only for already published migrations that predate prefix checks.
+  legacyTables?: readonly string[];
   // Each entry is one version, starting at 1. Append only.
   migrations: readonly string[];
 }
@@ -24,14 +28,18 @@ export function transaction<T>(db: DatabaseSync, run: () => T): T {
     db.exec("COMMIT");
     return result;
   } catch (error) {
-    db.exec("ROLLBACK");
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }
 
-export function snapshot(db: DatabaseSync, directory: string): string {
+export function snapshot(
+  db: DatabaseSync,
+  directory: string,
+  filename = `snapshot-${randomUUID()}.db`,
+): string {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, `snapshot-${randomUUID()}.db`);
+  const path = join(directory, filename);
   const partial = `${path}.partial`;
   closeSync(openSync(partial, "wx", 0o600));
   try {
@@ -82,7 +90,8 @@ export function migrate(
       .all()
       .map((row) => row.name),
   );
-  const pending = [...ordered].map(({ id, migrations }) => {
+  const pending = [...ordered].map((schema) => {
+    const { id, migrations } = schema;
     const ledger = `schema_migrations_${id}`;
     const applied = ledgers.delete(ledger)
       ? db
@@ -102,21 +111,53 @@ export function migrate(
       )
     )
       throw new Error("Applied migration is missing or has changed");
-    return { ledger, versions: versions.slice(applied.length) };
+    return { schema, ledger, versions: versions.slice(applied.length) };
   });
   if (ledgers.size) throw new Error("Database has an unknown schema");
   if (!pending.some(({ versions }) => versions.length)) return;
 
-  snapshot(db, backupDirectory);
+  mkdirSync(backupDirectory, { recursive: true, mode: 0o700 });
+  const retained = readdirSync(backupDirectory, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isFile() && /^pre-migration-[0-9]{13}\.db$/.test(entry.name),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  const last = retained.at(-1);
+  const timestamp = Math.max(
+    Date.now(),
+    last ? Number(last.slice(14, -3)) + 1 : 0,
+  );
+  snapshot(db, backupDirectory, `pre-migration-${timestamp}.db`);
+  for (const old of retained.slice(0, -4)) rmSync(join(backupDirectory, old));
+
+  const tableNames = db.prepare(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'",
+  );
   transaction(db, () => {
-    for (const { ledger, versions } of pending) {
+    for (const { schema, ledger, versions } of pending) {
       if (!versions.length) continue;
       db.exec(`CREATE TABLE IF NOT EXISTS ${ledger} (
         version INTEGER PRIMARY KEY, checksum TEXT NOT NULL
       ) STRICT`);
+      const existing = new Set(tableNames.all().map((row) => row.name));
+      const prefix = schema.tablePrefix ?? `${schema.id}_`;
       const record = db.prepare(`INSERT INTO ${ledger} VALUES (?, ?)`);
       for (const { sql, version, checksum } of versions) {
         db.exec(sql);
+        for (const { name } of tableNames.all()) {
+          if (
+            typeof name === "string" &&
+            !existing.has(name) &&
+            !name.startsWith(prefix) &&
+            !(version === 1 && schema.legacyTables?.includes(name))
+          )
+            throw new Error(
+              `Migration for ${schema.id} created an unowned table`,
+            );
+          existing.add(name);
+        }
         record.run(version, checksum);
       }
     }

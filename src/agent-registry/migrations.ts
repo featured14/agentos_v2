@@ -3,6 +3,8 @@ import type { Schema } from "../storage/migrations";
 export const agentRegistrySchema: Schema = {
   id: "agent_registry",
   dependencies: [],
+  tablePrefix: "agent_",
+  legacyTables: ["agents"],
   migrations: [
     `CREATE TABLE agents (
       id TEXT PRIMARY KEY,
@@ -20,5 +22,9 @@ export const agentRegistrySchema: Schema = {
       definition TEXT NOT NULL CHECK (json_valid(definition)),
       UNIQUE (agent_id, id)
     ) STRICT;`,
+    `CREATE TRIGGER agent_revisions_no_update BEFORE UPDATE ON agent_revisions
+    BEGIN SELECT RAISE(ABORT, 'Agent revisions are immutable'); END;
+    CREATE TRIGGER agent_revisions_no_delete BEFORE DELETE ON agent_revisions
+    BEGIN SELECT RAISE(ABORT, 'Agent revisions are immutable'); END;`,
   ],
 };

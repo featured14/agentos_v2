@@ -55,7 +55,11 @@ function start(port: MessagePort) {
     };
     port.on("message", (frame: unknown) => void bus.receive(frame));
     bus.emit("ready");
-  } catch {
+  } catch (error) {
+    console.error(
+      "Storage startup failed",
+      error instanceof Error ? error.message : String(error),
+    );
     db?.close();
     bus.emit(failure);
     port.close();

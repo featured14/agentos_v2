@@ -89,19 +89,34 @@ worker takes a consistent `VACUUM INTO` snapshot under userData’s
 `storage-backups` directory. The whole pending batch and its ledger updates
 commit in one transaction. If the process dies before commit, SQLite rolls it
 back on reopen. Migrations must not contain transaction control statements.
-The trusted kernel can also request a snapshot without supplying a path. No
-automated restore or backup retention is included.
+The worker keeps the five most recent pre-migration snapshots. The trusted
+kernel can also request a snapshot without supplying a path. Manual snapshots
+and older, unclassified snapshots are not pruned. Automated restore is not
+included.
 
 Each module exposes typed operations backed by its own small repository of
 prepared SQL statements. Plain SQL keeps ownership and transaction boundaries
 visible without an ORM. There is no raw-SQL bus command, and agents and the
 renderer get no database handles or paths. Repositories are trusted worker code,
 so table ownership is a code boundary, not a SQLite permissions system.
+The migrator rejects new tables outside their module’s prefix. The registry
+uses `agent_` with an exception for the original v1 `agents` table.
 
 The first repository stores registry agents and immutable definition revisions.
-Creating a revision saves a draft without activating it. Activation selects a
-revision of the same agent and updates its enabled flag. The minimal v1
-definition schema accepts name, role and an optional opaque Keychain reference
+Creating a revision saves a draft without activating it. The caller supplies
+the revision UUID. Retrying with that UUID and identical validated inputs
+returns the original revision, including its creation time. Reusing the UUID
+with different inputs is rejected. SQLite triggers reject updates and deletes
+to revisions. Activation selects a revision of the same agent and updates its
+enabled flag.
+
+Writes and snapshot requests have no bus deadline. They wait for a reply or
+worker disconnect. A disconnect does not tell the caller whether work committed
+before the reply was lost. After storage restarts, retry a create with the
+original UUID. Retrying a snapshot can produce another file.
+
+The minimal v1 definition schema accepts name, kind (`main` or `delegated`)
+and an optional opaque Keychain reference
 ID. It rejects extra fields and raw credential parameters. Trusted callers
 must keep secrets out of free-text fields and resolve references through the
 future credential broker. Registry editing, account provisioning, activation

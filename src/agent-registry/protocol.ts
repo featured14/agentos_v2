@@ -28,6 +28,7 @@ export const registryRequest = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("registry.create"),
     agentId,
+    revisionId,
     author: revision.shape.author,
     reason: revision.shape.reason,
     definition,
