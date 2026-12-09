@@ -20,7 +20,7 @@ not identifiers for routing, credentials or memory.
 | Persona                  | System prompt text. Compose it with host-owned rules and pinned skills. Text is never a permission grant.                                                                                                                                                                                          |
 | Runtime                  | Adapter ID, account ID, model ID and optional effort. A parent may override runtime/model/effort for a run only within its explicit allowlist. Resolve the effective account for the selected runtime in the same execution boundary. No fallback to a personal account.                           |
 | Execution                | Tagged union: `local { accessMode: workspace or full }`, `sandboxed { isolationPolicyId }`, `remote { runnerId }`. The executor validates profile-specific settings. A delegated definition's profile constrains where it can run. Scheduling in a different boundary is not an implicit fallback. |
-| Workspace and grants     | Workspace ID, root IDs with read/write modes, an independent network mode (off, allowlist or open) with destination grants, and tool group IDs. Roots resolve on the execution machine. Control paths are never grantable.                                                                         |
+| Workspace and grants     | Workspace ID, root IDs with read/write modes, and tool group IDs. Roots resolve on the execution machine. Control paths are never grantable.                                                                                                                                                       |
 | Memory                   | Private scope ID, explicit shared-scope read/write grants. Default to private, no sharing. Chat, tasks and history also use the stable owner ID.                                                                                                                                                   |
 | Skills                   | Ordered, version-pinned skill IDs. Skill text is context. Any tool access it needs must already be granted.                                                                                                                                                                                        |
 | Delegation               | Role IDs, maximum depth, concurrent and queued runs, optional default wall-time timeout, and allowed runtime overrides. Default to no delegation.                                                                                                                                                  |
@@ -34,9 +34,9 @@ resource bindings. Validate filesystem operations at the enforcing boundary,
 including link traversal and protected paths. Unsupported, missing or locked
 dependencies block execution with an actionable status.
 
-For delegated runs, intersect filesystem, network and tool grants with the
+For delegated runs, intersect filesystem and tool grants with the
 parent's effective grants and the executor's enforceable limits. Check tool
-discovery and dispatch, including brokered worktree, test and network calls.
+discovery and dispatch, including brokered worktree and test calls.
 The child's account and memory scopes are its own Bogdan-approved bindings.
 Never inherit the parent's credentials or private or sealed memory. A role
 cannot switch to a more privileged executor. Keep children on the parent's
@@ -119,12 +119,12 @@ Pin the main and role revisions and resolved runtime selection at run admission,
 record them on the run, and revalidate queued work at launch. Incompatible
 queued work must be resubmitted. Keep edits from altering a prompt mid-turn.
 
-| Change                                                                                              | Apply                                                                                                                                                                                       |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Name, colour or avatar                                                                              | UI immediately. If injected into context, use on the next turn.                                                                                                                             |
-| Prompt, skills, delegation defaults, model/effort                                                   | Next turn or new delegation at a safe point. Start a fresh adapter session if it cannot apply the change cleanly. Do not reuse native context that would replay retired instructions.       |
-| Executor, runtime adapter, account, local access mode, workspace roots, network grants or OS policy | Quiesce admissions, drain at a safe point, then replace the host or remote worker. Do not report the desired revision as running until readiness.                                           |
-| Revocation or narrowing of access                                                                   | Deny new use at brokers immediately. Cancel affected queued and active runs and replace processes that still hold native grants. Show revocation as pending until containment is confirmed. |
+| Change                                                                              | Apply                                                                                                                                                                                       |
+| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Name, colour or avatar                                                              | UI immediately. If injected into context, use on the next turn.                                                                                                                             |
+| Prompt, skills, delegation defaults, model/effort                                   | Next turn or new delegation at a safe point. Start a fresh adapter session if it cannot apply the change cleanly. Do not reuse native context that would replay retired instructions.       |
+| Executor, runtime adapter, account, local access mode, workspace roots or OS policy | Quiesce admissions, drain at a safe point, then replace the host or remote worker. Do not report the desired revision as running until readiness.                                           |
+| Revocation or narrowing of access                                                   | Deny new use at brokers immediately. Cancel affected queued and active runs and replace processes that still hold native grants. Show revocation as pending until containment is confirmed. |
 
 Rollback creates a new revision from an old snapshot, with current validation
 and a permission diff. Restoring a broader grant requires explicit approval.
@@ -145,9 +145,9 @@ automatically resurrect a superseded grant.
    Sign in to a dedicated account or choose an eligible one. For remote, pair
    or select an already paired v2 runner and check supported capabilities. Show the
    actual execution machine and account before continuing.
-4. **Access.** Select roots and read/write modes, the separate **Network**
-   setting, tool grants, memory sharing, skills, and delegate roles and limits as
-   supported. Show the default local roots and the **Full access** toggle,
+4. **Access.** Select roots and read/write modes, tool grants, memory sharing,
+   skills, and delegate roles and limits as supported. Show the default local
+   roots and the **Full access** toggle,
    including what broadens and what stays blocked.
 5. **Review and activate.** Show the diff, restart or cancellation impact and
    failed checks. Save disabled if provisioning is incomplete. Activation is
@@ -162,7 +162,7 @@ explicit read/write modes. The per-agent **Full access** toggle broadens
 filesystem access to what Bogdan's login can normally reach, subject to the
 same protected-path and service restrictions. Only Bogdan can change it in the
 app. Audit the change and replace the process to apply it. The toggle does not
-grant unrestricted network, tools, system services or elevated OS privileges.
+change network access or grant tools, system services or elevated OS privileges.
 
 **Always protected.** Deny runtime access to app settings, the DB and its
 sidecars, agent definitions, backing credential stores and privileged control
@@ -212,22 +212,26 @@ toolchains), writable config/cache/temp/session paths, and required outbound
 hosts and ports by purpose (provider API, sign-in or optional features).
 Declare any required local sockets or services too. The executor resolves and
 validates declarations, approves only the minimum runtime dependencies and
-intersects requests with the applicable grants. Declarations do not grant
-access. Provision per-agent, per-runtime/account state directories and point
-the CLI at them through explicit flags or a minimal environment. Do not
+intersects path and service requests with the applicable grants. Outbound
+host declarations describe runtime dependencies, not an egress allowlist.
+Declarations do not grant access. Provision per-agent, per-runtime/account
+state directories and point the CLI at them through explicit flags or a
+minimal environment. Do not
 expose the user's global CLI config or writable shared caches as runtime
 dependencies. Keep binaries and policy inputs under trusted app control.
 
-**Network.** The per-agent **Network** setting is independent of **Full
-access**. Its default is pending Bogdan's decision. **Off** denies outbound
-traffic. **Allowlist** permits explicitly approved host/port pairs. **Open**
-permits outbound internet access without a host allowlist, but does not open
-inbound listeners, access to local control services or direct runtime sockets.
+**Network.** Network access is **Open** for all agents in the MVP and is
+independent of **Full access**. Main agents always have open web access with
+no setting to turn it off. Subagents also default to open access when
+introduced. Open means outbound access to all public destinations without a
+host allowlist. It does not permit inbound listeners, access to local control
+services or direct runtime sockets.
 All permitted egress goes through an app-owned broker on a dedicated per-agent
 port. Seatbelt's network rules offer localhost or wildcard matching, not
 hostname filtering. Allow only the assigned loopback broker endpoint, deny
 direct egress and runtime listeners, and validate actual destinations at the
-broker, including redirects and DNS resolution. The broker binds only to
+broker, including redirects and DNS resolution, to keep non-public
+destinations out of the public egress route. The broker binds only to
 `127.0.0.1`, never a wildcard or LAN interface, and rejects unauthenticated
 or cross-agent use. Tests use dedicated ephemeral loopback ports and fixture
 destinations, with no external listeners or real provider credentials. Disable
@@ -269,13 +273,15 @@ without useful coordination.
 **MVP.** Ship the registry, create/edit flow and local execution for exactly
 one active local main agent, with **Claude Code and Codex** as the supported
 runtimes. The per-agent localhost egress broker and containment release gate
-are required for MVP. Defer delegated roles and all sandboxed and remote
-activation. Their schemas and executor contracts describe the target design,
-not MVP UI choices.
+are required for MVP, with **Open** network access and no restricted modes.
+Defer delegated roles and all sandboxed and remote activation. Their schemas
+and executor contracts describe the target design, not MVP UI choices.
 
 **Later.** Add delegated roles, same-login sandboxed execution and freshly
-paired remote execution. Gate each executor on its containment and lifecycle
-checks. Remote stop and grant revocation remain pending until runner
+paired remote execution. Revisit optional subagent network restrictions at
+that point if needed, with the egress broker as the enforcement point. Gate
+each executor on its containment and lifecycle checks. Remote stop and grant
+revocation remain pending until runner
 acknowledgment or reconciliation. Use acknowledged cancellation, stable run IDs
 and renewable runner-side leases so disconnection cannot leave indefinite work
 or duplicate an uncertain launch. Keep sealed memory encrypted under its owner's
