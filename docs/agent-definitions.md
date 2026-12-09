@@ -4,8 +4,8 @@
 agent and a delegated role use the same schema. The difference is how they're
 admitted, not a second registry. A data record chooses an installed executor and
 runtime adapter. It cannot install executable code or grant itself authority.
-This extends the [core architecture](./architecture.md). The echo module remains
-a demo.
+This extends the [core architecture](./architecture.md). The setup wizard saves and
+activates a revision without starting the agent.
 
 ## Definition and authority
 

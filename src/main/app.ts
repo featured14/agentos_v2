@@ -1,10 +1,4 @@
-import {
-  app,
-  BrowserWindow,
-  ipcMain,
-  session,
-  type IpcMainInvokeEvent,
-} from "electron";
+import { app, BrowserWindow, ipcMain, session } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
@@ -12,7 +6,11 @@ import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
 import { StartupChecks } from "../core/startup";
 import { runtimeChecks } from "./runtime-checks";
-import { installAgentIpc, type Confirmation } from "./agent-ipc";
+import {
+  installAgentIpc,
+  shellAuthorization,
+  type Confirmation,
+} from "./agent-ipc";
 import { channels } from "../shared/shell";
 
 export function startApp(
@@ -162,19 +160,7 @@ export function startApp(
       });
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
-      const authorize = (
-        event: IpcMainInvokeEvent,
-        args: unknown[],
-        arity: number,
-      ) => {
-        if (
-          args.length !== arity ||
-          event.sender !== window.webContents ||
-          event.senderFrame !== window.webContents.mainFrame ||
-          event.senderFrame?.url !== url
-        )
-          throw new Error("Unauthorized shell request");
-      };
+      const authorize = shellAuthorization(window, url);
       ipcMain.handle(channels.checks, (event, ...args: unknown[]) => {
         authorize(event, args, 0);
         return {

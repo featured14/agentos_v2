@@ -6,6 +6,7 @@ import {
 } from "electron";
 import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import type { loadStorage } from "../storage/module";
 import { draft } from "../shared/draft";
 import {
@@ -18,6 +19,18 @@ import {
 export interface Confirmation {
   available(): boolean;
   confirm(reason: string): Promise<void>;
+}
+
+export function shellAuthorization(window: BrowserWindow, url: string) {
+  return (event: IpcMainInvokeEvent, args: unknown[], arity: number) => {
+    if (
+      args.length !== arity ||
+      event.sender !== window.webContents ||
+      event.senderFrame !== window.webContents.mainFrame ||
+      event.senderFrame?.url !== url
+    )
+      throw new Error("Unauthorized shell request");
+  };
 }
 
 export function installAgentIpc(
@@ -118,17 +131,40 @@ export function installAgentIpc(
             };
           grants.push({ path, mode });
         }
-        const existing = await registry.get(revisionId, revisionId);
-        if (!existing) {
-          let after: string | undefined;
-          while (true) {
-            const page = await registry.list(after);
-            if (page.some(({ enabled }) => enabled))
-              return { error: "This release supports one active local agent." };
-            if (page.length < 100) break;
-            after = page.at(-1)?.id;
-          }
+        const id = revisionId;
+        const definition = {
+          name,
+          kind: "main" as const,
+          config: { ...settings, folders: grants },
+        };
+        const existing = await registry.get(id, revisionId);
+        if (
+          existing &&
+          !isDeepStrictEqual(existing.revision?.definition, definition)
+        )
+          return {
+            error:
+              "This revision ID already belongs to different settings. Start a new draft and try again.",
+          };
+        let after: string | undefined;
+        while (true) {
+          const page = await registry.list(after);
+          if (page.some((agent) => agent.enabled && agent.id !== id))
+            return { error: "This release supports one active local agent." };
+          if (page.length < 100) break;
+          after = page.at(-1)?.id;
         }
+        const agent = {
+          id,
+          name,
+          color: settings.color,
+          runtime: settings.runtime,
+        };
+        if (
+          existing?.agent.enabled &&
+          existing.agent.activeRevisionId === revisionId
+        )
+          return { agent };
         try {
           await confirmation.confirm(
             `activate an AgentOS agent with ${settings.fullAccess ? "Full access" : "workspace-only access"}`,
@@ -153,26 +189,27 @@ export function installAgentIpc(
                 "A workspace folder changed. Select it again before activating.",
             };
         }
-        // A caller-supplied UUID makes retries after a storage interruption idempotent.
-        const id = revisionId;
-        await registry.create({
-          agentId: id,
-          revisionId,
-          author: "local-user",
-          reason: "Added from AgentOS setup",
-          definition: {
-            name,
-            kind: "main",
-            config: { ...settings, folders: grants },
-          },
-        });
-        await registry.activate(id, revisionId, true);
-        return {
-          agent: { id, name, color: settings.color, runtime: settings.runtime },
-        };
+        if (!existing)
+          await registry.create({
+            agentId: id,
+            revisionId,
+            author: "local-user",
+            reason: "Added from AgentOS setup",
+            definition,
+          });
+        try {
+          await registry.activate(id, revisionId, true);
+        } catch {
+          return {
+            error:
+              "The revision was saved, but activation could not be confirmed. Retry Activate with these settings.",
+          };
+        }
+        return { agent };
       } catch {
         return {
-          error: "The agent could not be saved. Check storage and try again.",
+          error:
+            "The agent settings could not be saved or verified. Check storage and try again.",
         };
       } finally {
         activating = false;

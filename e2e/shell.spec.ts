@@ -4,7 +4,7 @@ import {
   test,
   type ElectronApplication,
 } from "@playwright/test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -39,6 +39,7 @@ test("startup, setup and persisted agent and sidebar", async ({}, info) => {
   try {
     app = await launch(directory);
     const page = await app.firstWindow();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(
       page.getByRole("list", { name: "Startup checks" }),
     ).toBeVisible();
@@ -102,6 +103,12 @@ test("startup, setup and persisted agent and sidebar", async ({}, info) => {
     await expect(
       page.getByRole("switch", { name: "Full access" }),
     ).not.toBeChecked();
+    await page.getByRole("button", { name: "Add folder" }).click();
+    const workspace = await realpath(join(directory, "workspace"));
+    const permission = page.getByLabel(`Permission for ${workspace}`);
+    await expect(permission).toHaveValue("read");
+    await permission.selectOption("write");
+    await expect(permission).toHaveValue("write");
     await capture("05-access", app);
     await next.click();
     await capture("06-review", app);

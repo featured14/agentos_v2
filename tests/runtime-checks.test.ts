@@ -1,0 +1,38 @@
+import { EventEmitter } from "node:events";
+import { PassThrough } from "node:stream";
+import { expect, it, vi } from "vitest";
+import { runtimeCheck } from "../src/main/runtime-checks";
+
+const { spawn, signalGroup } = vi.hoisted(() => ({
+  spawn: vi.fn(),
+  signalGroup: vi.fn(),
+}));
+vi.mock("node:child_process", () => ({ spawn }));
+vi.mock("../src/core/process-group", () => ({ signalGroup }));
+
+it("kills the entire detached CLI process group on timeout, even if its wrapper exited", async () => {
+  vi.useFakeTimers();
+  try {
+    const child = Object.assign(new EventEmitter(), {
+      pid: 1234,
+      stdout: new PassThrough(),
+    });
+    spawn.mockReturnValue(child);
+    const path = "/test/bin/codex";
+    const result = runtimeCheck("codex", "Codex", async () => path).run();
+    await Promise.resolve();
+    child.emit("exit", 0);
+    // A descendant still has the stdout pipe, so close has not fired.
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(await result).toMatchObject({ state: "warning" });
+    expect(spawn).toHaveBeenCalledWith(
+      path,
+      ["--version"],
+      expect.objectContaining({ detached: true }),
+    );
+    expect(signalGroup).toHaveBeenCalledWith(child.pid, "SIGKILL");
+    expect(child.stdout.destroyed).toBe(true);
+  } finally {
+    vi.useRealTimers();
+  }
+});

@@ -69,6 +69,9 @@ export function Wizard({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
+  const lastAttempt = useRef<{ settings: string; revisionId: string } | null>(
+    null,
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   const current = steps[step] ?? steps[0];
   useEffect(() => {
@@ -109,14 +112,23 @@ export function Wizard({
       return;
     }
     if (blocked) return;
-    const input = validate.safeParse({
+    const candidate = {
       ...draft,
       folders: folders.map(({ id, mode }) => ({ id, mode })),
-    });
+    };
+    const settings = JSON.stringify(candidate);
+    const previous = lastAttempt.current;
+    const revisionId = previous
+      ? previous.settings === settings
+        ? previous.revisionId
+        : crypto.randomUUID()
+      : candidate.revisionId;
+    const input = validate.safeParse({ ...candidate, revisionId });
     if (!input.success) {
       setError("Review the agent settings and try again.");
       return;
     }
+    lastAttempt.current = { settings, revisionId };
     setBusy(true);
     setWorking(true);
     try {

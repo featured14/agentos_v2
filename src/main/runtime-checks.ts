@@ -1,11 +1,9 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { access, constants, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { promisify } from "node:util";
+import { signalGroup } from "../core/process-group";
 import type { CheckProvider } from "../core/startup";
-
-const execute = promisify(execFile);
 
 const searchPaths = () => [
   ...new Set(
@@ -32,20 +30,51 @@ export async function findExecutable(name: string) {
   }
 }
 
+function detectVersion(path: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    const child = spawn(path, ["--version"], {
+      detached: true,
+      stdio: ["ignore", "pipe", "ignore"],
+      cwd: homedir(),
+      env: { PATH: searchPaths().join(":"), HOME: homedir() },
+    });
+    let output = "";
+    function abort() {
+      clearTimeout(timer);
+      try {
+        if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+      } catch {
+        // If signaling fails, the version is still unavailable.
+      } finally {
+        child.stdout.destroy();
+        resolve(undefined);
+      }
+    }
+    const timer = setTimeout(abort, 3000);
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      output += chunk;
+      if (Buffer.byteLength(output) > 4096) abort();
+    });
+    child.on("error", () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve(
+        code === 0
+          ? output.match(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/)?.[0]
+          : undefined,
+      );
+    });
+  });
+}
+
 export function runtimeCheck(
   id: "claude" | "codex",
   label: string,
   find = findExecutable,
-  version = async (path: string) => {
-    const { stdout } = await execute(path, ["--version"], {
-      timeout: 3000,
-      maxBuffer: 4096,
-      killSignal: "SIGKILL",
-      cwd: homedir(),
-      env: { PATH: searchPaths().join(":"), HOME: homedir() },
-    });
-    return stdout.match(/\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/)?.[0];
-  },
+  version = detectVersion,
 ): CheckProvider {
   return {
     id,

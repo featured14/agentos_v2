@@ -1,4 +1,4 @@
-import { app } from "electron";
+import { app, dialog } from "electron";
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { startApp } from "../src/main/app";
@@ -11,6 +11,12 @@ if (
 )
   throw new Error("The shell fixture requires explicitly isolated test data");
 mkdirSync(directory, { recursive: true, mode: 0o700 });
+const workspace = join(directory, "workspace");
+mkdirSync(workspace, { recursive: true, mode: 0o700 });
+dialog.showOpenDialog = async () => ({
+  canceled: false,
+  filePaths: [workspace],
+});
 app.setPath("userData", directory);
 startApp(
   {
