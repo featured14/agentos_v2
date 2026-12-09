@@ -3,6 +3,7 @@
 ```text
 React status window → sandboxed preload → Electron kernel
                                            ├─ module registry and lifecycle
+                                           ├─ async bus → storage worker → SQLite
                                            └─ process supervisor
                                                 ├─ IPC → agent A (POSIX group A)
                                                 │         └─ demo run children
@@ -64,14 +65,51 @@ There is no resource sampling, telemetry, throttling or CPU/memory enforcement.
 If needed, resource limits can be added later as a module. The skeleton targets
 macOS and Linux, not Windows.
 
-## Storage and next modules
+## Storage
 
-No SQLite in the demo. A future storage module owns a single SQLite connection
-and serialized writes in a dedicated process, away from Electron and agent
-loops. It owns WAL, migrations, scope checks and transactional outbox writes.
-Agents receive narrowly scoped capabilities over IPC, never DB handles or paths.
+One worker thread owns the only live SQLite connection and services requests
+serially. A worker keeps synchronous `node:sqlite` off the kernel loop and
+reuses the same bundled Node entry and private typed bus without launching a
+second application process. It is an execution boundary for trusted code, not
+an OS sandbox. Electron takes a single-instance lock before starting modules.
 
-Next modules are owner-scoped chat and identity, durable storage and recovery,
+The worker opens `agentos.db` under Electron’s userData directory and runs
+`PRAGMA quick_check` before enabling writes. It uses WAL, foreign keys, a
+1.5-second busy timeout and `synchronous=FULL` for durability. A failed
+integrity check, migration or worker exit leaves storage degraded and write
+requests unavailable. The status window reports the failure and the echo demo
+does not depend on storage.
+
+Modules keep numbered, append-only SQL migrations in their own folders. The
+storage worker registers those manifests and runs them in dependency order.
+A `schema_migrations_<module>` ledger records each applied version and its
+SHA-256 checksum. Missing or edited applied versions are refused, including
+attempts to use an older schema catalog. Before any pending migrations, the
+worker takes a consistent `VACUUM INTO` snapshot under userData’s
+`storage-backups` directory. The whole pending batch and its ledger updates
+commit in one transaction. If the process dies before commit, SQLite rolls it
+back on reopen. Migrations must not contain transaction control statements.
+The trusted kernel can also request a snapshot without supplying a path. No
+automated restore or backup retention is included.
+
+Each module exposes typed operations backed by its own small repository of
+prepared SQL statements. Plain SQL keeps ownership and transaction boundaries
+visible without an ORM. There is no raw-SQL bus command, and agents and the
+renderer get no database handles or paths. Repositories are trusted worker code,
+so table ownership is a code boundary, not a SQLite permissions system.
+
+The first repository stores registry agents and immutable definition revisions.
+Creating a revision saves a draft without activating it. Activation selects a
+revision of the same agent and updates its enabled flag. The minimal v1
+definition schema accepts name, role and an optional opaque Keychain reference
+ID. It rejects extra fields and raw credential parameters. Trusted callers
+must keep secrets out of free-text fields and resolve references through the
+future credential broker. Registry editing, account provisioning, activation
+audit and reconciliation with live agent processes are not wired up yet.
+
+## Next modules
+
+Next modules are owner-scoped chat and identity,
 task board, delegated execution and runtime adapters, then the engineering
 publication gate. Give runtime adapters capability contracts and validate them
 against a second runtime before adding transports.

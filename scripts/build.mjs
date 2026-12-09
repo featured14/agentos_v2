@@ -6,6 +6,7 @@ import { copyFile, mkdir } from "node:fs/promises";
 await build({
   entryPoints: [
     "src/main/index.ts",
+    "src/storage/worker.ts",
     "src/preload/index.ts",
     "src/agent/host.ts",
     "src/agent/workload.ts",

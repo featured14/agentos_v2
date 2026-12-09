@@ -32,7 +32,7 @@ export class Bus<Request, Reply, Event> {
     private eventSchema: z.ZodType<Event>,
   ) {}
 
-  call(data: Request): Promise<Reply> {
+  call(data: Request, timeoutMs = 3000): Promise<Reply> {
     if (this.closed || this.pending.size >= 64)
       return Promise.reject(new Error("Bus unavailable"));
     const id = randomUUID();
@@ -47,7 +47,7 @@ export class Bus<Request, Reply, Event> {
       };
       const timer = setTimeout(
         () => fail(new Error("Request timed out")),
-        3000,
+        timeoutMs,
       );
       this.pending.set(id, {
         resolve: (value) => {
