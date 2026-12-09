@@ -2,6 +2,7 @@ import {
   _electron as electron,
   expect,
   test as base,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -31,6 +32,29 @@ const test = base.extend<{ sidebarPage: Page }>({
   },
 });
 
+async function expectArrowRotation(
+  arrow: Locator,
+  direction: "left" | "right",
+) {
+  await expect(arrow).toHaveAttribute("data-direction", direction);
+  const cosine = direction === "left" ? 1 : -1;
+  await expect
+    .poll(() =>
+      arrow.evaluate((element, expected) => {
+        const { a, b, c, d } = new DOMMatrixReadOnly(
+          getComputedStyle(element).transform,
+        );
+        return Math.max(
+          Math.abs(a - expected),
+          Math.abs(b),
+          Math.abs(c),
+          Math.abs(d - expected),
+        );
+      }, cosine),
+    )
+    .toBeLessThan(0.001);
+}
+
 const coverage = { tag: ["@renderer"] };
 
 test(
@@ -51,27 +75,27 @@ test(
     expect(pinnedToggle!.x + pinnedToggle!.width).toBeLessThanOrEqual(
       pinnedLogo!.x,
     );
-    await expect(arrow).toHaveAttribute("data-direction", "left");
-    await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    await expectArrowRotation(arrow, "left");
     await collapse.click();
     await expect(sidebar).toHaveCSS("width", "58px");
     const toggle = await expand.boundingBox();
     expect(toggle?.x).toBe(pinnedToggle?.x);
-    await expect(arrow).toHaveAttribute("data-direction", "right");
-    await expect(arrow).toHaveCSS("transform", "matrix(-1, 0, 0, -1, 0, 0)");
+    await expectArrowRotation(arrow, "right");
+    await expand.hover({ position: { x: 4, y: 4 } });
+    await expect(sidebar).toHaveAttribute("data-expanded", "false");
     const content = await main.boundingBox();
     await logo.hover();
     await expect(sidebar).toHaveCSS("width", "228px");
     await expect(dock).toHaveAttribute("data-pinned", "false");
     expect(await main.boundingBox()).toEqual(content);
     expect(await expand.boundingBox()).toEqual(toggle);
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
     await expect(arrow).toHaveAttribute("data-direction", "right");
     await expand.click();
     await expect(dock).toHaveAttribute("data-pinned", "true");
     await expect(dock).toHaveCSS("width", "228px");
     await expect(sidebar).toHaveCSS("width", "228px");
-    await expect(arrow).toHaveAttribute("data-direction", "left");
-    await expect(arrow).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    await expectArrowRotation(arrow, "left");
     expect((await collapse.boundingBox())?.x).toBe(pinnedToggle?.x);
 
     await page.getByRole("button", { name: "Collapse sidebar" }).click();

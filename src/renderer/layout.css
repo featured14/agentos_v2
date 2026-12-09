@@ -469,6 +469,11 @@ svg {
 .brand-rest > span {
   color: var(--accent);
 }
+.sidebar[data-expanded="false"] .app-wordmark {
+  margin-inline-start: 3px;
+  font-size: 15px;
+  letter-spacing: 0;
+}
 .sidebar[data-expanded="false"] .brand-rest {
   max-width: 0;
   opacity: 0;

@@ -40,6 +40,7 @@ export function Sidebar({
   );
   const [hover, setHover] = useState(false);
   const [focus, setFocus] = useState(false);
+  const hoverSuppressed = useRef(false);
   const leaveTimer = useRef<number | undefined>(undefined);
   const state = pinned ? "pinned" : hover || focus ? "overlay" : "collapsed";
   const expanded = state !== "collapsed";
@@ -48,6 +49,8 @@ export function Sidebar({
 
   function toggle() {
     window.clearTimeout(leaveTimer.current);
+    // Wait for real movement off the toggle after collapsing.
+    hoverSuppressed.current = pinned;
     setPinned(!pinned);
     localStorage.setItem(preference, String(!pinned));
     setFocus(false);
@@ -61,7 +64,28 @@ export function Sidebar({
         data-expanded={expanded}
         aria-label="AgentOS sidebar"
         onPointerEnter={(event) => {
-          if (pinned || event.pointerType !== "mouse") return;
+          if (
+            pinned ||
+            hoverSuppressed.current ||
+            event.pointerType !== "mouse"
+          )
+            return;
+          window.clearTimeout(leaveTimer.current);
+          setHover(true);
+        }}
+        onPointerMove={(event) => {
+          if (
+            pinned ||
+            !hoverSuppressed.current ||
+            event.pointerType !== "mouse"
+          )
+            return;
+          if (
+            event.target instanceof Element &&
+            event.target.closest(".sidebar-toggle")
+          )
+            return;
+          hoverSuppressed.current = false;
           window.clearTimeout(leaveTimer.current);
           setHover(true);
         }}
@@ -87,8 +111,9 @@ export function Sidebar({
       >
         <div className="brand">
           <IconButton
+            className="sidebar-toggle"
             aria-label={pinned ? "Collapse sidebar" : "Expand sidebar"}
-            aria-expanded={expanded}
+            aria-expanded={pinned}
             icon={
               <svg
                 viewBox="0 0 24 24"
