@@ -15,7 +15,26 @@ function launch(directory: string) {
   });
 }
 
-test("startup, setup and persisted agent and sidebar", async ({}, info) => {
+async function expectBackground(app: ElectronApplication) {
+  expect(
+    await app.evaluate(({ app, BrowserWindow }) => ({
+      windows: BrowserWindow.getAllWindows().map((window) => ({
+        visible: window.isVisible(),
+        focused: window.isFocused(),
+      })),
+      dockVisible: app.dock?.isVisible() ?? false,
+    })),
+  ).toEqual({
+    windows: [{ visible: false, focused: false }],
+    dockVisible: false,
+  });
+}
+
+const coverage = {
+  tag: ["@main", "@preload", "@renderer", "@storage", "@agent-registry"],
+};
+
+test("startup, setup and persistence", coverage, async ({}, info) => {
   const directory = await mkdtemp(join(tmpdir(), "agentos-shell-"));
   let app: ElectronApplication | undefined;
   async function capture(name: string, instance: ElectronApplication) {
@@ -23,7 +42,9 @@ test("startup, setup and persisted agent and sidebar", async ({}, info) => {
       await instance.evaluate(async ({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) throw new Error("Electron window missing");
-        return [...(await window.webContents.capturePage()).toPNG()];
+        const capture = await window.webContents.capturePage();
+        if (capture.isEmpty()) throw new Error("Background capture is empty");
+        return [...capture.toPNG()];
       }),
     );
     const path = info.outputPath(`${name}.png`);
@@ -39,6 +60,7 @@ test("startup, setup and persisted agent and sidebar", async ({}, info) => {
   try {
     app = await launch(directory);
     const page = await app.firstWindow();
+    await expectBackground(app);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(
       page.getByRole("list", { name: "Startup checks" }),
@@ -118,9 +140,11 @@ test("startup, setup and persisted agent and sidebar", async ({}, info) => {
       page.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();
     await capture("07-chat", app);
+    await expectBackground(app);
     await app.close();
     app = await launch(directory);
     const reopened = await app.firstWindow();
+    await expectBackground(app);
     await expect(
       reopened.getByRole("button", { name: "Expand sidebar" }),
     ).toBeVisible();

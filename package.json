@@ -13,7 +13,10 @@
     "lint": "eslint src tests scripts e2e",
     "format:check": "prettier --check .",
     "test": "npm run test:core",
-    "test:core": "npm run build && vitest run tests --maxWorkers=1",
+    "test:core": "npm run build && vitest run --dir tests --maxWorkers=1",
+    "test:related": "npm run build && vitest related --run --dir tests --maxWorkers=1 --passWithNoTests",
+    "test:affected": "node scripts/affected.mjs unit",
+    "test:e2e:affected": "node scripts/affected.mjs e2e",
     "test:e2e": "node scripts/build.mjs --e2e && playwright test"
   },
   "dependencies": {

@@ -16,6 +16,8 @@ import { channels } from "../shared/shell";
 export function startApp(
   confirmation: Confirmation,
   output = join(__dirname, ".."),
+  createWindow = (options: Electron.BrowserWindowConstructorOptions) =>
+    new BrowserWindow(options),
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -144,7 +146,7 @@ export function startApp(
       }
       if (stopping) return;
       beginChecks();
-      const window = new BrowserWindow({
+      const window = createWindow({
         title: "AgentOS v2",
         width: 1200,
         height: 820,

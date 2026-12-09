@@ -1,4 +1,4 @@
-import { app, dialog } from "electron";
+import { app, BrowserWindow, dialog } from "electron";
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { startApp } from "../src/main/app";
@@ -18,10 +18,21 @@ dialog.showOpenDialog = async () => ({
   filePaths: [workspace],
 });
 app.setPath("userData", directory);
+if (process.platform === "darwin") {
+  app.setActivationPolicy("accessory");
+  app.dock?.hide();
+}
 startApp(
   {
     available: () => true,
     confirm: () => Promise.resolve(),
   },
   join(__dirname, "../out"),
+  (options) =>
+    new BrowserWindow({
+      ...options,
+      show: false,
+      focusable: false,
+      paintWhenInitiallyHidden: true,
+    }),
 );
