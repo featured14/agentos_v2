@@ -50,14 +50,25 @@ function sidebarFor(page: Page) {
   return page.getByRole("complementary", { name: "AgentOS sidebar" });
 }
 
+function navIconPositions(sidebar: Locator) {
+  return sidebar
+    .getByRole("navigation", { name: "Primary navigation" })
+    .locator("button > svg")
+    .evaluateAll((icons) =>
+      icons.map((icon) => icon.getBoundingClientRect().x),
+    );
+}
+
 async function expectWideHeader(sidebar: Locator, trigger: Locator) {
   const panel = (await sidebar.boundingBox())!;
   const toggle = (await trigger.boundingBox())!;
-  const logo = (await sidebar
-    .getByRole("img", { name: "AgentOS" })
+  const logo = sidebar.getByRole("img", { name: "AgentOS" });
+  const mark = (await logo.boundingBox())!;
+  const label = (await logo
+    .getByText("GENTOS", { exact: true })
     .boundingBox())!;
-  expect(logo.x + logo.width).toBeLessThan(toggle.x);
-  expect(toggle.y).toBeCloseTo(logo.y);
+  expect(label.x + label.width).toBeLessThan(toggle.x);
+  expect(toggle.y).toBeCloseTo(mark.y);
   expect(panel.x + panel.width - toggle.x - toggle.width).toBeLessThanOrEqual(
     8,
   );
@@ -76,10 +87,15 @@ test(
 
     await expect(collapse).toHaveAttribute("aria-expanded", "true");
     await expect(wordmark).toBeVisible();
+    await expect(collapse).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expectWideHeader(sidebar, collapse);
+    const wideWidth = (await sidebar.boundingBox())!.width;
+    const expandedIconPositions = await navIconPositions(sidebar);
+    expect(expandedIconPositions).toHaveLength(5);
     await collapse.click();
     await expect(sidebar).toHaveCSS("width", "58px");
     await expect(wordmark).toBeHidden();
+    const collapsedIconPositions = await navIconPositions(sidebar);
     const logo = (await sidebar
       .getByRole("img", { name: "AgentOS" })
       .boundingBox())!;
@@ -90,7 +106,15 @@ test(
     ).toBeLessThan(1);
 
     await page.mouse.move(15, 20);
+    await expect(sidebar).toHaveCSS("width", `${wideWidth}px`);
     await expect(wordmark).toBeVisible();
+    const overlayIconPositions = await navIconPositions(sidebar);
+    for (const positions of [collapsedIconPositions, overlayIconPositions]) {
+      expect(positions).toHaveLength(expandedIconPositions.length);
+      for (const [i, x] of expandedIconPositions.entries()) {
+        expect(Math.abs(x - positions[i]!)).toBeLessThanOrEqual(1);
+      }
+    }
     await expectWideHeader(sidebar, expand);
     await expand.click();
     await page.mouse.move(400, 30);

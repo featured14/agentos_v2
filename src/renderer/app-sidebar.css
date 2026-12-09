@@ -3,41 +3,67 @@
   flex: none;
 }
 
-.app [data-slot="sidebar-gap"],
-.app-sidebar {
+.app [data-slot="sidebar-gap"] {
   width: var(--nav-panel-width);
+  transition: width 200ms ease;
 }
 
-.app > [data-collapsible="icon"] [data-slot="sidebar-gap"],
-.app > [data-collapsible="icon"] .app-sidebar {
+.app > [data-collapsible="icon"] [data-slot="sidebar-gap"] {
   width: var(--nav-rail-width);
 }
 
 .app-sidebar {
+  --panel-width: var(--nav-panel-width);
+  --panel-delay: 0ms;
+  --label-opacity: 1;
+  --label-visibility: visible;
+  --label-visibility-delay: 0ms;
+  --wordmark-x: 14px;
+  --wordmark-offset: 0%;
+  --trigger-x: calc(var(--nav-panel-width) - 39px);
+  --trigger-y: 14px;
+
   container-type: inline-size;
   position: fixed;
   inset: 0 auto 0 0;
+  width: var(--panel-width);
   z-index: 10;
   border-right: 1px solid var(--sidebar-border);
   background: var(--sidebar);
   color: var(--sidebar-foreground);
+  transition: width 200ms ease var(--panel-delay);
+}
+
+.app > [data-collapsible="icon"] .app-sidebar {
+  --panel-width: var(--nav-rail-width);
+  --label-opacity: 0;
+  --label-visibility: hidden;
+  --label-visibility-delay: 200ms;
+  --wordmark-x: calc((var(--nav-rail-width) - 1px) / 2);
+  --wordmark-offset: -50%;
+  --trigger-x: calc((var(--nav-rail-width) - 33px) / 2);
+  --trigger-y: 50px;
 }
 
 @media (hover: hover) {
-  .app > [data-collapsible="icon"] .app-sidebar {
-    transition: width 0s 120ms;
-  }
-
-  /* A click must release the panel even while the old toggle is under the pointer. */
-  .app > [data-collapsible="icon"] .app-sidebar[data-collapse-click] {
-    transition: none;
+  /* Delay hover exit, but start a click collapse immediately. */
+  .app > [data-collapsible="icon"] .app-sidebar:not([data-collapse-click]) {
+    --panel-delay: 120ms;
   }
 
   .app
     > [data-collapsible="icon"]
     .app-sidebar:not([data-collapse-click]):hover {
-    width: var(--nav-panel-width);
-    transition-delay: 0s;
+    --panel-width: var(--nav-panel-width);
+    --panel-delay: 0ms;
+    --label-opacity: 1;
+    --label-visibility: visible;
+    --label-visibility-delay: 0ms;
+    --wordmark-x: 14px;
+    --wordmark-offset: 0%;
+    --trigger-x: calc(var(--nav-panel-width) - 39px);
+    --trigger-y: 14px;
+
     box-shadow: 8px 0 24px #0006;
   }
 
@@ -53,21 +79,39 @@
 }
 
 .app-sidebar [data-slot="sidebar-header"] {
-  display: flex;
+  position: relative;
+  overflow: hidden;
   flex: none;
-  align-items: flex-start;
-  justify-content: space-between;
   height: 86px;
-  padding: 14px 6px 6px 14px;
+}
+
+.app-sidebar .sidebar-label {
+  opacity: var(--label-opacity);
+  visibility: var(--label-visibility);
+  transition:
+    opacity 200ms ease var(--panel-delay),
+    visibility 0ms calc(var(--panel-delay) + var(--label-visibility-delay));
 }
 
 .app-wordmark {
+  position: absolute;
+  top: 14px;
+  left: var(--wordmark-x);
   display: flex;
   align-items: center;
   height: 32px;
   font-size: 18px;
   font-weight: 750;
   letter-spacing: 2px;
+  transform: translateX(var(--wordmark-offset));
+  transition:
+    left 200ms ease var(--panel-delay),
+    transform 200ms ease var(--panel-delay);
+}
+
+.app-wordmark .sidebar-label {
+  position: absolute;
+  left: 100%;
 }
 
 .app-wordmark .sidebar-label > span {
@@ -75,9 +119,27 @@
 }
 
 .app-sidebar [data-slot="sidebar-trigger"] {
+  position: absolute;
+  top: var(--trigger-y);
+  left: var(--trigger-x);
+  display: grid;
+  place-items: center;
   width: 32px;
-  min-height: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: var(--radius-md);
   padding: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  transition:
+    left 200ms ease var(--panel-delay),
+    top 200ms ease var(--panel-delay),
+    background-color var(--duration-fast);
+}
+
+.app-sidebar [data-slot="sidebar-trigger"]:is(:hover, :focus-visible) {
+  background: var(--sidebar-accent);
 }
 
 .app-sidebar [data-slot="sidebar-trigger"] .sr-only {
@@ -113,11 +175,21 @@
   text-align: left;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  padding: 2px 8px;
+  padding: 2px 11px;
   font: inherit;
   color: inherit;
   background: transparent;
   cursor: pointer;
+}
+
+.app-sidebar [data-slot="sidebar-menu-button"] > svg {
+  flex: none;
+  width: 18px;
+  height: 18px;
+}
+
+.app-sidebar [data-slot="sidebar-menu-button"] > [data-slot="avatar"] {
+  margin-inline-start: -8px;
 }
 
 .app-sidebar
@@ -196,25 +268,12 @@
 }
 
 @container (max-width: 57px) {
-  .app-sidebar .sidebar-label {
-    display: none;
-  }
-
-  .app-sidebar [data-slot="sidebar-header"] {
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 4px;
-    padding-inline: 0;
-  }
-
-  .app-wordmark {
-    letter-spacing: 0;
-  }
-
-  .app-sidebar [data-slot="sidebar-menu-button"],
   .app-sidebar [data-slot="sidebar-footer"] {
     justify-content: center;
     padding-inline: 0;
+  }
+
+  .app-sidebar [data-slot="sidebar-footer"] .sidebar-label {
+    position: absolute;
   }
 }
