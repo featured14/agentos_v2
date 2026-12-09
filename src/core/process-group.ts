@@ -1,8 +1,5 @@
-import { execFile } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { promisify } from "node:util";
-
-const exec = promisify(execFile);
+import { groupMembers } from "./group-members";
 
 export function signalGroup(
   group: number,
@@ -25,23 +22,6 @@ export function signalProcess(
       return false;
     throw error;
   }
-}
-
-export async function groupMembers(group: number) {
-  // BSD and GNU ps both expose PGID, but their -g selection differs.
-  const { stdout } = await exec("/bin/ps", ["-axo", "pid=,ppid=,pgid=,stat="], {
-    timeout: 1000,
-    maxBuffer: 4 * 1024 * 1024,
-  });
-  return stdout.split("\n").flatMap((line) => {
-    const [pid, parent, pgid, state] = line.trim().split(/\s+/);
-    return Number(pgid) === group &&
-      Number(pid) > 1 &&
-      state &&
-      !state.startsWith("Z")
-      ? [{ pid: Number(pid), parent: Number(parent) }]
-      : [];
-  });
 }
 
 async function groupAlive(group: number): Promise<boolean> {

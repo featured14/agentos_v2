@@ -51,16 +51,22 @@ export class RunQueue {
     if (run.stopping) return true;
     clearTimeout(run.deadline);
     run.stopping = true;
-    void stopSubtree(run.child.pid, this.settings.termGraceMs)
+    void stopSubtree(
+      run.child.pid,
+      this.settings.termGraceMs,
+      () =>
+        run.child.exitCode === null &&
+        run.child.signalCode === null &&
+        !run.closed,
+    )
       .then(() => {
         run.stopping = false;
         if (run.closed) this.finish(id);
         else this.publish();
       })
-      .catch(() => {
-        // Do not admit replacement work if we lost track of the old subtree.
-        // Exiting triggers supervisor group cleanup.
-        process.exit(1);
+      .catch((error: unknown) => {
+        // Keep the slot occupied when cleanup cannot be confirmed.
+        console.warn("Could not confirm subagent cleanup", error);
       });
     this.publish();
     return true;

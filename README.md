@@ -8,7 +8,8 @@ real CLI adapters. See [the architecture](docs/architecture.md).
 ## Run locally
 
 Use macOS or Linux and Node 24 LTS (Node 22.12+ also builds the skeleton).
-Electron supplies its embedded Node runtime to the agent hosts.
+Electron supplies its embedded Node runtime to the agent hosts. On macOS, install
+the Xcode Command Line Tools to build the small process-listing helper.
 
 ```sh
 npm ci

@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
-import { groupMembers, reapGroup } from "../src/core/process-group";
+import { groupMembers } from "../src/core/group-members";
+import { reapGroup } from "../src/core/process-group";
 import { agentBus } from "../src/core/agent-bus";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";

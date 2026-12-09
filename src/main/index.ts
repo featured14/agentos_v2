@@ -25,13 +25,11 @@ const supervisor = new Supervisor(
   join(__dirname, "../agent/host.js"),
 );
 const demoWallMs = process.env.AGENTOS_DEMO_WALL_MS;
-const echo = loadEcho(
-  supervisor,
-  process.env.AGENTOS_DEMO,
-  demoWallMs === undefined
-    ? undefined
-    : wallTime.safeParse(Number(demoWallMs)).data,
-);
+const demoTimeout =
+  demoWallMs === undefined ? undefined : wallTime.safeParse(Number(demoWallMs));
+if (demoTimeout && !demoTimeout.success)
+  console.warn("Ignoring invalid AGENTOS_DEMO_WALL_MS");
+const echo = loadEcho(supervisor, process.env.AGENTOS_DEMO, demoTimeout?.data);
 const modules = new ModuleRegistry([
   {
     manifest: {

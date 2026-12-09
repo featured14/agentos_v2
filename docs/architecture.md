@@ -53,7 +53,10 @@ ID. On stop, it snapshots the target subtree within its own process group and
 rechecks membership before escalation, retaining known descendants even if the
 root exits early. A slot remains occupied until cleanup completes. This is
 best-effort POSIX process tracking, not atomic containment of a process that
-forks and reparents during a snapshot. Whole-agent stop is the backstop.
+forks and reparents during a snapshot. Enumeration uses a small macOS libproc
+helper (no setuid tools or sysmond) or Linux procfs. If enumeration fails, the
+host still stops the root and any known descendants, retaining the slot until
+their exit is confirmed. Whole-agent stop is the backstop for unknown descendants.
 An optional wall-time timer starts when a run is launched and uses the same
 subtree stop path.
 
@@ -72,3 +75,5 @@ Next modules are owner-scoped chat and identity, durable storage and recovery,
 task board, delegated execution and runtime adapters, then the engineering
 publication gate. Give runtime adapters capability contracts and validate them
 against a second runtime before adding transports.
+
+TODO: Route the demo run command through a module-owned handler when another module needs a command route.

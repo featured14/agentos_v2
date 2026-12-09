@@ -1,5 +1,7 @@
 import { build } from "esbuild";
-import { copyFile } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { copyFile, mkdir } from "node:fs/promises";
 
 await build({
   entryPoints: [
@@ -25,3 +27,17 @@ await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
+
+if (process.platform === "darwin") {
+  await mkdir("out/core", { recursive: true });
+  await promisify(execFile)("/usr/bin/xcrun", [
+    "clang",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "src/native/group-members.c",
+    "-o",
+    "out/core/group-members",
+  ]);
+}
