@@ -44,7 +44,8 @@ const test = base.extend<{ profile: string; sidebarPage: Page }>({
 });
 
 const coverage = { tag: ["@renderer"] };
-const railWidth = 58;
+const railWidth = 48;
+const hoverBackground = "rgb(41, 49, 57)";
 
 function sidebarFor(page: Page) {
   return page.getByRole("complementary", { name: "AgentOS sidebar" });
@@ -69,8 +70,9 @@ async function expectWideHeader(sidebar: Locator, trigger: Locator) {
     .boundingBox())!;
   expect(label.x + label.width).toBeLessThan(toggle.x);
   expect(toggle.y).toBeCloseTo(mark.y);
+  // 8 px inset plus the container's 1 px right border.
   expect(panel.x + panel.width - toggle.x - toggle.width).toBeLessThanOrEqual(
-    8,
+    9,
   );
 }
 
@@ -98,7 +100,7 @@ test(
         .getByRole("button", { name: "Agents", exact: true }),
     ).toHaveCount(0);
     await collapse.click();
-    await expect(sidebar).toHaveCSS("width", "58px");
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
     await expect(wordmark).toBeHidden();
     const collapsedIconPositions = await navIconPositions(sidebar);
     const logo = (await sidebar
@@ -108,7 +110,10 @@ test(
     expect(toggle.y).toBeGreaterThanOrEqual(logo.y + logo.height);
     expect(
       Math.abs(toggle.x + toggle.width / 2 - (logo.x + logo.width / 2)),
-    ).toBeLessThan(1);
+    ).toBeLessThanOrEqual(2);
+    expect(
+      Math.abs(toggle.x + toggle.width / 2 - railWidth / 2),
+    ).toBeLessThanOrEqual(1);
 
     await page.mouse.move(15, 20);
     await expect(sidebar).toHaveCSS("width", `${wideWidth}px`);
@@ -137,7 +142,7 @@ test(
     const width = (await sidebar.boundingBox())!.width;
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.mouse.move(400, 30);
-    await expect(sidebar).toHaveCSS("width", "58px");
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
     const expectOverlayClosed = () =>
       expect
         .poll(async () =>
@@ -247,7 +252,269 @@ test(
       await expect(
         sidebar.getByRole("button", { name: "Expand sidebar" }),
       ).toHaveAttribute("aria-expanded", "false");
-      await expect(sidebar).toHaveCSS("width", "58px");
+      await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
     });
+  },
+);
+
+test(
+  "hover opens the collapsed rail within 250 ms, without a click",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    // Time from the pointer entering to the overlay state, measured in the page,
+    // plus the CSS width transition that follows it. React handles pointerover,
+    // which fires before pointerenter, so time from the first pointerover.
+    await sidebar.evaluate((element) => {
+      const wrapper = element.closest('[data-slot="sidebar"]')!;
+      const probe = window as unknown as { peekLatency?: Promise<number> };
+      probe.peekLatency = new Promise<number>((resolve) => {
+        let entered: number | undefined;
+        window.addEventListener(
+          "pointerover",
+          (event) => {
+            if (entered === undefined && element.contains(event.target as Node))
+              entered = event.timeStamp;
+          },
+          { capture: true },
+        );
+        new MutationObserver((_, observer) => {
+          if (wrapper.getAttribute("data-peek") !== "true") return;
+          observer.disconnect();
+          resolve(performance.now() - (entered ?? Number.NaN));
+        }).observe(wrapper, { attributes: true });
+      });
+    });
+    await page.mouse.move(20, 300);
+    const latency = await page.evaluate(
+      () => (window as unknown as { peekLatency: Promise<number> }).peekLatency,
+    );
+    const { duration, delay } = await sidebar.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const index = style.transitionProperty.split(", ").indexOf("width");
+      // Shorter transition lists repeat, as in CSS.
+      const at = (list: string) => {
+        const values = list.split(", ");
+        return parseFloat(values[index % values.length]!);
+      };
+      return {
+        duration: at(style.transitionDuration),
+        delay: at(style.transitionDelay),
+      };
+    });
+    expect(delay).toBe(0);
+    expect(duration).toBeLessThanOrEqual(0.2);
+    expect(latency + (delay + duration) * 1000).toBeLessThan(250);
+    await expect(sidebar).toHaveCSS("width", "256px");
+    await expect(
+      page.getByRole("main").getByRole("heading", { name: "Agents" }),
+    ).toBeVisible();
+  },
+);
+
+test(
+  "item hover backgrounds stay stable across the item and the overlay",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const settings = sidebar.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    });
+    const agents = sidebar
+      .getByRole("region", { name: "Agents" })
+      .getByRole("button", { name: "Agents", exact: true });
+    const memory = sidebar.getByRole("button", {
+      name: "Memory · Coming later",
+    });
+    const background = (target: Locator) =>
+      target.evaluate((element) => getComputedStyle(element).backgroundColor);
+    // Samples the background for a while with a still pointer: a blink shows up
+    // as a second value.
+    const samples = (target: Locator) =>
+      target.evaluate(
+        (element) =>
+          new Promise<string[]>((resolve) => {
+            const seen: string[] = [];
+            const timer = setInterval(() => {
+              seen.push(getComputedStyle(element).backgroundColor);
+              if (seen.length === 12) {
+                clearInterval(timer);
+                resolve([...new Set(seen)]);
+              }
+            }, 25);
+          }),
+      );
+
+    for (const mode of ["pinned", "overlay"] as const) {
+      if (mode === "overlay") {
+        await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+        await page.mouse.move(400, 30);
+        await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+        // Enter on the icon of the collapsed item.
+        const icon = (await settings.locator("svg").boundingBox())!;
+        await page.mouse.move(
+          icon.x + icon.width / 2,
+          icon.y + icon.height / 2,
+        );
+        await expect(sidebar).toHaveCSS("width", "256px");
+      }
+      const box = (await settings.boundingBox())!;
+      const icon = (await settings.locator("svg").boundingBox())!;
+      const text = (await settings.getByText("Settings").boundingBox())!;
+      const points = {
+        icon: [icon.x + icon.width / 2, icon.y + icon.height / 2],
+        text: [text.x + text.width / 2, text.y + text.height / 2],
+        "left padding": [box.x + 2, box.y + box.height / 2],
+        "right end": [box.x + box.width - 3, box.y + box.height / 2],
+        "top edge": [box.x + box.width / 2, box.y + 1],
+      };
+      for (const [where, [x, y]] of Object.entries(points)) {
+        await page.mouse.move(x!, y!);
+        expect(await samples(settings), `${mode}: Settings ${where}`).toEqual([
+          hoverBackground,
+        ]);
+        await expect(sidebar).toHaveCSS("width", "256px");
+      }
+      // Between Memory and Settings: neither is hovered, the overlay stays open.
+      const above = (await memory.boundingBox())!;
+      await page.mouse.move(box.x + 40, (above.y + above.height + box.y) / 2);
+      expect(await samples(settings), `${mode}: between items`).toEqual([
+        "rgba(0, 0, 0, 0)",
+      ]);
+      expect(await background(memory)).toBe("rgba(0, 0, 0, 0)");
+      await expect(sidebar).toHaveCSS("width", "256px");
+      // Disabled items never show a hover background.
+      await memory.hover({ force: true });
+      expect(await samples(memory), `${mode}: disabled Memory`).toEqual([
+        "rgba(0, 0, 0, 0)",
+      ]);
+      await agents.hover();
+      expect(await samples(agents), `${mode}: Agents`).toEqual([
+        hoverBackground,
+      ]);
+    }
+  },
+);
+
+test(
+  "has no Add agent in the sidebar or the top bar, and icon tooltips",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    await expect(page.getByRole("button", { name: /Add agent/ })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.getByRole("main").locator("header").getByRole("button"),
+    ).toHaveCount(0);
+    await expect(
+      sidebar.getByRole("button", { name: /Add agent/ }),
+    ).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await sidebar
+      .getByRole("button", { name: "Settings", exact: true })
+      .focus();
+    await expect(page.getByRole("tooltip")).toHaveText("Settings");
+  },
+);
+
+test(
+  "keyboard focus keeps the hover overlay open after the pointer leaves",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const agents = sidebar
+      .getByRole("region", { name: "Agents" })
+      .getByRole("button", { name: "Agents", exact: true });
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await page.mouse.move(20, 300);
+    await expect(sidebar).toHaveCSS("width", "256px");
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press("Tab");
+      if (
+        await agents.evaluate((element) => element === document.activeElement)
+      )
+        break;
+    }
+    await expect(agents).toBeFocused();
+    await page.mouse.move(600, 400);
+    // A negative check: the close delay is 150 ms, so wait past it.
+    await page.waitForTimeout(500);
+    await expect(sidebar).toHaveCSS("width", "256px");
+    await expect(agents).toBeVisible();
+    await expect(agents).toBeFocused();
+    // Once focus leaves too, the overlay closes.
+    await page.getByRole("main").click({ position: { x: 300, y: 400 } });
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await expect(agents).toBeHidden();
+  },
+);
+
+test(
+  "phantom viewport exits leave hover styling and the sidebar peek intact",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
+    // The native pointer is still over the main area. A hit-tested move alone
+    // must apply the Tailwind hover style, independently of native :hover.
+    await collapse.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          clientX: x + width / 2,
+          clientY: y + height / 2,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    await expect(collapse).not.toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await page.evaluate(() => {
+      document.dispatchEvent(
+        new MouseEvent("mouseleave", { clientX: 0, clientY: 20 }),
+      );
+    });
+    await expect(collapse).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+    await collapse.click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await page.mouse.move(20, 20);
+    await expect(sidebar).toHaveCSS("width", "256px");
+
+    const settings = sidebar.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    });
+    await settings.hover();
+    await expect(settings).toHaveCSS("background-color", hoverBackground);
+    await settings.evaluate((element) => {
+      const phantom = { clientX: 418, clientY: -1100, relatedTarget: null };
+      element.dispatchEvent(
+        new PointerEvent("pointerout", { ...phantom, bubbles: true }),
+      );
+      element.dispatchEvent(new PointerEvent("pointerleave", phantom));
+      document.dispatchEvent(new MouseEvent("mouseleave", phantom));
+    });
+
+    // Wait past the sidebar's 150 ms close delay.
+    await page.waitForTimeout(300);
+    await expect(settings).toHaveCSS("background-color", hoverBackground);
+    await expect(sidebar).toHaveCSS("width", "256px");
+
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(settings).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
   },
 );

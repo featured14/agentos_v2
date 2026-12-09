@@ -35,7 +35,7 @@ export function Splash({
           <span className="mark">
             <Bot aria-hidden="true" />
           </span>
-          <p className="overline">AgentOS / Startup</p>
+          <p className="eyebrow">AgentOS / Startup</p>
           <h1 id="startup-heading">
             {attention
               ? "Startup needs attention"

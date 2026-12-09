@@ -63,6 +63,10 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await instance.evaluate(async ({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) throw new Error("Electron window missing");
+        // A hidden window can hand back its previous frame; let it paint first.
+        await window.webContents.executeJavaScript(
+          "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+        );
         const capture = await window.webContents.capturePage();
         if (capture.isEmpty()) throw new Error("Background capture is empty");
         return [...capture.toPNG()];
@@ -71,7 +75,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const path = info.outputPath(`${name}.png`);
     await writeFile(path, png);
     await info.attach(name, { path, contentType: "image/png" });
-    const output = process.env.AGENTOS_SCREENSHOT_DIR;
+    // The host test runner keeps AGENTOS_E2E_ARTIFACT_DIR after its checkout is removed.
+    const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
+    const output =
+      process.env.AGENTOS_SCREENSHOT_DIR ??
+      (artifacts && join(artifacts, "screenshots"));
     if (output) {
       await mkdir(output, { recursive: true });
       await writeFile(join(output, `${name}.png`), png);
@@ -113,31 +121,30 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await page.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect
       .poll(async () => Math.round((await gap.boundingBox())?.width ?? 0))
-      .toBe(58);
+      .toBe(48);
     await expect(gap).toHaveAttribute("data-width-duration", /^0\.2/);
+    await page.mouse.move(400, 180);
+    await capture("02b-rail", app);
     const before = await main.boundingBox();
     await page.mouse.move(400, 180);
     await sidebar.hover();
     await expect
       .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
-      .toBe(228);
+      .toBe(256);
     expect(await main.boundingBox()).toEqual(before);
     await capture("03-overlay", app);
     // The hover overlay closes when the pointer leaves it.
     await page.mouse.move(400, 180);
     await expect
       .poll(async () =>
-        Math.abs(((await sidebar.boundingBox())?.width ?? 0) - 58),
+        Math.abs(((await sidebar.boundingBox())?.width ?? 0) - 48),
       )
       .toBeLessThanOrEqual(1);
 
     const addAgent = page.getByRole("button", { name: "Add agent" });
     const agents = sidebar.getByRole("region", { name: "Agents" });
-    await expect(addAgent).toBeDisabled();
-    await addAgent.focus();
-    await expect(page.getByRole("tooltip")).toHaveText(
-      "Connect a runtime account first.",
-    );
+    // No Add agent anywhere until a runtime account is verified.
+    await expect(addAgent).toHaveCount(0);
     await page
       .getByRole("button", { name: "Connect a runtime", exact: true })
       .click();
@@ -155,8 +162,16 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       codex.getByRole("combobox", { name: "Default Model" }),
     ).toHaveText("Fixture live model");
+    await capture("03b-settings", app);
     await page.getByRole("button", { name: "Continue to Agents" }).click();
+    await expect(
+      page.getByRole("heading", { name: "No agents yet" }),
+    ).toBeVisible();
+    await expect(addAgent).toHaveCount(1);
+    await capture("03c-no-agents", app);
     await addAgent.click();
+    // The collapsed rail shows the Agents label once hovered open.
+    await sidebar.hover();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "No agents yet" }),
@@ -165,6 +180,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByRole("heading", { name: "Set the identity" }),
     ).toBeFocused();
+    await expect
+      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
+      .toBe(48);
     await capture("04-identity", app);
     await expect(page.getByText("Step 1 of 5")).toBeVisible();
     await expect(
@@ -248,6 +266,17 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
     ).toEqual(avatarClip);
     await capture("07-chat", app);
+    await sidebar.hover();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await expect(
+      page.getByRole("main").getByRole("button", { name: /Mira/ }),
+    ).toBeVisible();
+    await expect(addAgent).toHaveCount(1);
+    await page.mouse.move(600, 400);
+    await expect
+      .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
+      .toBe(48);
+    await capture("08-agents", app);
     await expectBackground(app);
     await app.close();
     app = await launch(directory);

@@ -27,6 +27,9 @@ type SidebarContextProps = {
   open: boolean;
   setOpen: (open: boolean) => void;
   toggleSidebar: () => void;
+  // AgentOS: a collapsed sidebar shows expanded as an overlay while hovered.
+  peeking: boolean;
+  setPeeking: (peeking: boolean) => void;
 };
 
 const SidebarContext = React.createContext<SidebarContextProps | null>(null);
@@ -61,6 +64,7 @@ function SidebarProvider({
       "true",
   );
   const open = openProp ?? _open;
+  const [peeking, setPeeking] = React.useState(false);
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value;
@@ -69,6 +73,8 @@ function SidebarProvider({
       } else {
         _setOpen(openState);
       }
+
+      setPeeking(false);
 
       // The Electron renderer uses file URLs, so persist in local storage.
       localStorage.setItem(SIDEBAR_STORAGE_KEY, String(openState));
@@ -99,7 +105,7 @@ function SidebarProvider({
 
   // We add a state so that we can do data-state="expanded" or "collapsed".
   // This makes it easier to style the sidebar with Tailwind classes.
-  const state = open ? "expanded" : "collapsed";
+  const state = open || peeking ? "expanded" : "collapsed";
 
   const contextValue = React.useMemo<SidebarContextProps>(
     () => ({
@@ -107,8 +113,10 @@ function SidebarProvider({
       open,
       setOpen,
       toggleSidebar,
+      peeking,
+      setPeeking,
     }),
-    [state, open, setOpen, toggleSidebar],
+    [state, open, setOpen, toggleSidebar, peeking],
   );
 
   return (
@@ -140,6 +148,7 @@ function Sidebar({
   side = "left",
   variant = "sidebar",
   collapsible = "offcanvas",
+  expandOnHover = false,
   className,
   children,
   ...props
@@ -147,8 +156,72 @@ function Sidebar({
   side?: "left" | "right";
   variant?: "sidebar" | "floating" | "inset";
   collapsible?: "offcanvas" | "icon" | "none";
+  expandOnHover?: boolean;
 }) {
-  const { state } = useSidebar();
+  const { state, open, peeking, setPeeking } = useSidebar();
+  // AgentOS: hover-to-expand. Opens at once on pointer enter. Closing does
+  // not trust pointerleave: on macOS Electron, Chromium can fire a phantom
+  // pointerout (relatedTarget null, coordinates far outside the window) after
+  // every real move, which made the overlay close while the cursor sat still
+  // on it. Instead, while peeking, real pointer moves inside the window are
+  // hit-tested against the sidebar box; only a move that lands outside it
+  // (or the window losing focus) closes the overlay, after a short delay.
+  // Keyboard focus inside keeps it open, so a focused item never vanishes.
+  const containerRef = React.useRef<HTMLDivElement>(null);
+  const closeTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
+  const pointerInside = React.useRef(false);
+  React.useEffect(() => () => clearTimeout(closeTimer.current), []);
+  const closeSoon = React.useCallback(() => {
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      if (!containerRef.current?.querySelector(":focus-visible"))
+        setPeeking(false);
+    }, 150);
+  }, [setPeeking]);
+  React.useEffect(() => {
+    if (!peeking || open) return;
+    const onMove = (event: PointerEvent) => {
+      const { clientX: x, clientY: y } = event;
+      // Phantom events report coordinates outside the viewport: ignore them.
+      if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight)
+        return;
+      const box = containerRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const inside =
+        x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+      pointerInside.current = inside;
+      if (inside) clearTimeout(closeTimer.current);
+      else closeSoon();
+    };
+    const onWindowBlur = () => {
+      pointerInside.current = false;
+      closeSoon();
+    };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      document.removeEventListener("pointermove", onMove);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [peeking, open, closeSoon]);
+  const hover =
+    expandOnHover && collapsible === "icon"
+      ? {
+          ref: containerRef,
+          onPointerEnter: () => {
+            pointerInside.current = true;
+            clearTimeout(closeTimer.current);
+            if (!open) setPeeking(true);
+          },
+          onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
+            if (
+              !pointerInside.current &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              closeSoon();
+          },
+        }
+      : {};
 
   if (collapsible === "none") {
     return (
@@ -167,9 +240,10 @@ function Sidebar({
 
   return (
     <div
-      className="group peer hidden text-sidebar-foreground md:block"
+      className="group peer block text-sidebar-foreground"
       data-state={state}
       data-collapsible={state === "collapsed" ? collapsible : ""}
+      data-peek={peeking || undefined}
       data-variant={variant}
       data-side={side}
       data-slot="sidebar"
@@ -181,6 +255,8 @@ function Sidebar({
           "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-linear",
           "group-data-[collapsible=offcanvas]:w-0",
           "group-data-[side=right]:rotate-180",
+          // A hover overlay keeps the gap at icon width: no layout shift.
+          "group-data-[peek=true]:w-(--sidebar-width-icon)",
           variant === "floating" || variant === "inset"
             ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)",
@@ -189,7 +265,7 @@ function Sidebar({
       <div
         data-slot="sidebar-container"
         className={cn(
-          "fixed inset-y-0 z-10 hidden h-svh w-(--sidebar-width) transition-[left,right,width] duration-200 ease-linear md:flex",
+          "fixed inset-y-0 z-10 flex h-svh w-(--sidebar-width) transition-[left,right,width,box-shadow] duration-200 ease-linear group-data-[peek=true]:shadow-xl",
           side === "left"
             ? "left-0 group-data-[collapsible=offcanvas]:left-[calc(var(--sidebar-width)*-1)]"
             : "right-0 group-data-[collapsible=offcanvas]:right-[calc(var(--sidebar-width)*-1)]",
@@ -199,6 +275,7 @@ function Sidebar({
             : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-r group-data-[side=right]:border-l",
           className,
         )}
+        {...hover}
         {...props}
       >
         <div
