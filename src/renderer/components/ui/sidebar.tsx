@@ -159,34 +159,66 @@ function Sidebar({
   expandOnHover?: boolean;
 }) {
   const { state, open, peeking, setPeeking } = useSidebar();
-  // AgentOS: hover-to-expand. Opens at once; closes after a short delay so
-  // brief exits (e.g. past the edge) do not flicker. Keyboard focus inside
-  // keeps it open, so a focused item never turns invisible.
+  // AgentOS: hover-to-expand. Opens at once on pointer enter. Closing does
+  // not trust pointerleave: on macOS Electron, Chromium can fire a phantom
+  // pointerout (relatedTarget null, coordinates far outside the window) after
+  // every real move, which made the overlay close while the cursor sat still
+  // on it. Instead, while peeking, real pointer moves inside the window are
+  // hit-tested against the sidebar box; only a move that lands outside it
+  // (or the window losing focus) closes the overlay, after a short delay.
+  // Keyboard focus inside keeps it open, so a focused item never vanishes.
+  const containerRef = React.useRef<HTMLDivElement>(null);
   const closeTimer = React.useRef<ReturnType<typeof setTimeout>>(undefined);
-  const hovered = React.useRef(false);
+  const pointerInside = React.useRef(false);
   React.useEffect(() => () => clearTimeout(closeTimer.current), []);
-  const closeSoon = (container: HTMLElement) => {
+  const closeSoon = React.useCallback(() => {
     clearTimeout(closeTimer.current);
     closeTimer.current = setTimeout(() => {
-      if (!hovered.current && !container.querySelector(":focus-visible"))
+      if (!containerRef.current?.querySelector(":focus-visible"))
         setPeeking(false);
     }, 150);
-  };
+  }, [setPeeking]);
+  React.useEffect(() => {
+    if (!peeking || open) return;
+    const onMove = (event: PointerEvent) => {
+      const { clientX: x, clientY: y } = event;
+      // Phantom events report coordinates outside the viewport: ignore them.
+      if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight)
+        return;
+      const box = containerRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const inside =
+        x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+      pointerInside.current = inside;
+      if (inside) clearTimeout(closeTimer.current);
+      else closeSoon();
+    };
+    const onWindowBlur = () => {
+      pointerInside.current = false;
+      closeSoon();
+    };
+    document.addEventListener("pointermove", onMove, { passive: true });
+    window.addEventListener("blur", onWindowBlur);
+    return () => {
+      document.removeEventListener("pointermove", onMove);
+      window.removeEventListener("blur", onWindowBlur);
+    };
+  }, [peeking, open, closeSoon]);
   const hover =
     expandOnHover && collapsible === "icon"
       ? {
+          ref: containerRef,
           onPointerEnter: () => {
-            hovered.current = true;
+            pointerInside.current = true;
             clearTimeout(closeTimer.current);
             if (!open) setPeeking(true);
           },
-          onPointerLeave: (event: React.PointerEvent<HTMLDivElement>) => {
-            hovered.current = false;
-            closeSoon(event.currentTarget);
-          },
           onBlur: (event: React.FocusEvent<HTMLDivElement>) => {
-            if (!event.currentTarget.contains(event.relatedTarget))
-              closeSoon(event.currentTarget);
+            if (
+              !pointerInside.current &&
+              !event.currentTarget.contains(event.relatedTarget)
+            )
+              closeSoon();
           },
         }
       : {};

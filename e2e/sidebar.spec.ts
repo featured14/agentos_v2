@@ -457,3 +457,64 @@ test(
     await expect(agents).toBeHidden();
   },
 );
+
+test(
+  "phantom viewport exits leave hover styling and the sidebar peek intact",
+  coverage,
+  async ({ sidebarPage: page }) => {
+    const sidebar = sidebarFor(page);
+    const collapse = sidebar.getByRole("button", { name: "Collapse sidebar" });
+    // The native pointer is still over the main area. A hit-tested move alone
+    // must apply the Tailwind hover style, independently of native :hover.
+    await collapse.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      document.dispatchEvent(
+        new PointerEvent("pointermove", {
+          clientX: x + width / 2,
+          clientY: y + height / 2,
+          pointerType: "mouse",
+        }),
+      );
+    });
+    await expect(collapse).not.toHaveCSS(
+      "background-color",
+      "rgba(0, 0, 0, 0)",
+    );
+    await page.evaluate(() => {
+      document.dispatchEvent(
+        new MouseEvent("mouseleave", { clientX: 0, clientY: 20 }),
+      );
+    });
+    await expect(collapse).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+    await collapse.click();
+    await page.mouse.move(400, 30);
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+    await page.mouse.move(20, 20);
+    await expect(sidebar).toHaveCSS("width", "256px");
+
+    const settings = sidebar.getByRole("button", {
+      name: "Settings",
+      exact: true,
+    });
+    await settings.hover();
+    await expect(settings).toHaveCSS("background-color", hoverBackground);
+    await settings.evaluate((element) => {
+      const phantom = { clientX: 418, clientY: -1100, relatedTarget: null };
+      element.dispatchEvent(
+        new PointerEvent("pointerout", { ...phantom, bubbles: true }),
+      );
+      element.dispatchEvent(new PointerEvent("pointerleave", phantom));
+      document.dispatchEvent(new MouseEvent("mouseleave", phantom));
+    });
+
+    // Wait past the sidebar's 150 ms close delay.
+    await page.waitForTimeout(300);
+    await expect(settings).toHaveCSS("background-color", hoverBackground);
+    await expect(sidebar).toHaveCSS("width", "256px");
+
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(settings).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
+  },
+);

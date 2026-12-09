@@ -14,6 +14,7 @@ import { Splash } from "./splash";
 import { Button, IconButton } from "./ui/controls";
 import { Avatar, Badge, EmptyState, Notice } from "./ui/feedback";
 import { Wizard } from "./wizard";
+import { trackHover } from "./lib/track-hover";
 
 declare global {
   interface Window {
@@ -22,6 +23,7 @@ declare global {
 }
 
 function App() {
+  useEffect(trackHover, []);
   const [boot, setBoot] = useState(true);
   const [status, setStatus] = useState<StartupStatus>();
   const [checkError, setCheckError] = useState(false);

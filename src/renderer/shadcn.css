@@ -5,6 +5,9 @@
 @import "./layout.css";
 
 @custom-variant dark (&:is(.dark *));
+/* Use the renderer hit test instead of Chromium's unreliable native :hover.
+   Tailwind also composes this variant into group-hover and peer-hover. */
+@custom-variant hover (&:where([data-hover]));
 
 /* AgentOS is dark only: index.html sets class="dark" on <html>, so these
    values are the dark theme and the components' dark: variants apply. */
