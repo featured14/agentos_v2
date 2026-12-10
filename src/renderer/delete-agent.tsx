@@ -7,17 +7,15 @@ import { Button } from "./ui/controls";
 
 /* Asks before deleting an agent. Not Radix AlertDialog: its modal mode
    injects a <style> element that the style-src 'self' CSP refuses. The caller
-   makes the rest of the app (and an open agent dialog) inert while it shows.
-   Escape and Cancel put focus back on `returnTo`. */
+   makes the rest of the app (and an open agent dialog) inert while it shows,
+   and puts focus back once it isn't any more. */
 export function DeleteAgent({
   agent,
-  returnTo,
   cancel,
   deleted,
 }: {
   agent: ChatAgent;
-  /** Where focus goes back on Cancel: the control that asked. */
-  returnTo: () => HTMLElement | null;
+  /** Escape, Cancel or a backdrop click. */
   cancel(): void;
   deleted(warning?: string): void;
 }) {
@@ -27,12 +25,10 @@ export function DeleteAgent({
   const cancelButton = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const state = useRef({ busy, cancel, returnTo });
-  state.current = { busy, cancel, returnTo };
+  const state = useRef({ busy, cancel });
+  state.current = { busy, cancel };
   const dismiss = () => {
-    if (state.current.busy) return;
-    state.current.cancel();
-    state.current.returnTo()?.focus({ preventScroll: true });
+    if (!state.current.busy) state.current.cancel();
   };
   useEffect(() => cancelButton.current?.focus(), []);
   // On capture, before the agent dialog's own Escape (which checks

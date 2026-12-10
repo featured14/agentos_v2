@@ -143,6 +143,14 @@ function App() {
     from: "card" | "dialog";
   }>();
   const removeAfterDialog = useRef<string>(undefined);
+  // Cancel returns focus to the control that asked, once the app behind the
+  // confirmation is no longer inert.
+  const removalFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (removal) return;
+    removalFocus.current?.focus({ preventScroll: true });
+    removalFocus.current = null;
+  }, [removal]);
   const [removalWarning, setRemovalWarning] = useState<string>();
   const agentList = useRef(agents);
   agentList.current = agents;
@@ -522,14 +530,14 @@ function App() {
           <DeleteAgent
             key={removal.agent.id}
             agent={removal.agent}
-            returnTo={() =>
-              document.querySelector<HTMLElement>(
+            cancel={() => {
+              removalFocus.current = document.querySelector<HTMLElement>(
                 removal.from === "dialog"
                   ? "[data-delete-agent]"
                   : `[data-agent-id="${removal.agent.id}"] [data-agent-menu]`,
-              )
-            }
-            cancel={() => setRemoval(undefined)}
+              );
+              setRemoval(undefined);
+            }}
             deleted={(warning) => {
               const { id } = removal.agent;
               setRemoval(undefined);
