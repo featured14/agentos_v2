@@ -31,6 +31,9 @@ export type SavedChatTurn = z.infer<typeof savedChatTurn>;
 
 export type ChatRequest = z.infer<typeof chatRequest>;
 
+export type ChatUnavailableCode =
+  "runtime-disconnected" | "sandbox-unavailable" | "turn-unavailable";
+
 export type TurnEvent =
   | { type: "start" }
   | { type: "delta"; text: string }
@@ -47,7 +50,7 @@ export type TurnEvent =
       cachedInputTokens: number;
     }
   | { type: "final"; text: string }
-  | { type: "error"; message: string; unavailable?: boolean }
-  | { type: "interrupted" };
+  | { type: "error"; message: string; code?: ChatUnavailableCode }
+  | { type: "interrupted"; beforeStart?: true };
 
 export type ChatEvent = TurnEvent & Pick<ChatRequest, "agentId" | "turnId">;

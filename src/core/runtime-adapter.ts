@@ -164,8 +164,15 @@ export function runtimeAdapter(
         } catch {
           emit({
             type: "error",
-            message: "The runtime executor is unavailable.",
-            unavailable: true,
+            ...(launch === unavailableRuntimeLaunch
+              ? {
+                  code: "sandbox-unavailable",
+                  message: "The sandbox launcher is not available.",
+                }
+              : {
+                  code: "turn-unavailable",
+                  message: "The runtime executor is unavailable.",
+                }),
           });
           return;
         }

@@ -247,6 +247,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(page.getByText("No custom persona")).toBeVisible();
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
+    const cspErrors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        /content.security.policy/i.test(message.text())
+      ) {
+        cspErrors.push(message.text());
+      }
+    });
     await page.getByRole("button", { name: "Activate", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
     await expect(
@@ -269,6 +278,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       ).toBeDisabled();
       expect((await chat.boundingBox())?.y).toBe(0);
       await expect(divider).toHaveAttribute("aria-valuenow", "512");
+      expect(cspErrors).toEqual([]);
     });
     await capture("07-chat", app);
     await test.step("preserves a multiline draft when chat execution is blocked", async () => {
@@ -278,7 +288,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await composer.press("a");
       await composer.press("Enter");
       await expect(chat.getByRole("alert")).toContainText(
-        "Runtime disconnected",
+        "Live chat isn't enabled yet",
       );
       await expect(composer).toHaveValue("Hello\na");
       await expect(

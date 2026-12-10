@@ -65,7 +65,7 @@ export function useChat(agentId?: string) {
           type: "error",
           agentId,
           turnId,
-          unavailable: true,
+          code: "turn-unavailable",
           message: "The agent cannot accept a message right now.",
         };
         dispatch({ type: "event", event, at: Date.now() });

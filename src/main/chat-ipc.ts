@@ -80,14 +80,32 @@ export function installChatIpc(
     const work = (async () => {
       try {
         const entry = await storage.registry.get(agentId);
+        abort.signal.throwIfAborted();
         const revision = entry?.revision;
         const config = revision?.definition.config;
         if (
           !entry?.agent.enabled ||
           revision?.definition.kind !== "main" ||
-          !config?.accountId
+          !config
         )
           throw new Error("Agent is not configured.");
+        const target = config.accountId
+          ? await runtimes.chatLaunch({
+              runtime: config.runtime,
+              accountId: config.accountId,
+              model: config.model,
+              effort: config.effort,
+            })
+          : undefined;
+        abort.signal.throwIfAborted();
+        if (!target) {
+          emit({
+            type: "error",
+            code: "runtime-disconnected",
+            message: "Connect a runtime account to start chatting.",
+          });
+          return;
+        }
         const revisionId = revision.id;
         const selected = config.folders[0]?.path;
         const workspace = selected ?? join(workspaceRoot, agentId);
@@ -95,14 +113,6 @@ export function installChatIpc(
         const cwd = await realpath(workspace);
         if ((selected && cwd !== selected) || !(await stat(cwd)).isDirectory())
           throw new Error("Agent workspace changed.");
-        const choice = {
-          runtime: config.runtime,
-          accountId: config.accountId,
-          model: config.model,
-          effort: config.effort,
-        };
-        const target = await runtimes.chatLaunch(choice);
-        if (!target) throw new Error("Runtime unavailable.");
         const binding = JSON.stringify([
           revisionId,
           config.runtime,
@@ -114,8 +124,8 @@ export function installChatIpc(
         const result = await runtimeAdapter(config.runtime, launch).run(
           {
             ...target,
-            model: choice.model,
-            effort: choice.effort,
+            model: config.model,
+            effort: config.effort,
             context: { agentId, revisionId, cwd },
             prompt:
               !sessionId && config.persona
@@ -144,7 +154,11 @@ export function installChatIpc(
           });
           emit({ type: "final", text: result.text });
         } else if (terminal) {
-          if (terminal.type === "interrupted" || !terminal.unavailable) {
+          if (terminal.type === "interrupted" && !started) {
+            emit({ type: "interrupted", beforeStart: true });
+            return;
+          }
+          if (terminal.type === "interrupted" || !terminal.code) {
             await storage.runtimes.write({
               type: "runtime.chat.record",
               agentId,
@@ -162,10 +176,10 @@ export function installChatIpc(
       } catch {
         emit(
           abort.signal.aborted
-            ? { type: "interrupted" }
+            ? { type: "interrupted", ...(!started && { beforeStart: true }) }
             : {
                 type: "error",
-                unavailable: !started,
+                ...(!started && { code: "turn-unavailable" }),
                 message:
                   "The agent turn could not complete. Check the workspace, runtime and storage.",
               },

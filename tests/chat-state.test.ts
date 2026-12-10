@@ -54,29 +54,47 @@ it("streams into one turn, tracks activity by ID and ignores stale or other-agen
   expect(chatReducer(final, { ...action, event: delta })).toBe(final);
 });
 
-it("restores a blocked draft without committing a message", () => {
+it.each(["runtime-disconnected", "sandbox-unavailable"] as const)(
+  "restores a draft blocked by %s without committing a message",
+  (code) => {
+    const agentId = "agent";
+    const turnId = "turn";
+    const pending = chatReducer(
+      chatReducer({}, { type: "draft", agentId, draft: "Hello\nworld" }),
+      { type: "send", agentId, turnId, prompt: "Hello\nworld", at: 1 },
+    );
+    const offline = chatReducer(pending, {
+      type: "event",
+      at: 2,
+      event: {
+        agentId,
+        turnId,
+        type: "error",
+        code,
+        message: "Unavailable",
+      },
+    });
+    expect(offline.agent).toMatchObject({
+      draft: "Hello\nworld",
+      turns: [],
+      unavailable: { code, message: "Unavailable" },
+    });
+  },
+);
+
+it("keeps a prompt only in the composer when stopped before start", () => {
   const agentId = "agent";
   const turnId = "turn";
   const pending = chatReducer(
-    chatReducer({}, { type: "draft", agentId, draft: "Hello\nworld" }),
-    { type: "send", agentId, turnId, prompt: "Hello\nworld", at: 1 },
+    chatReducer({}, { type: "draft", agentId, draft: "Hello" }),
+    { type: "send", agentId, turnId, prompt: "Hello", at: 1 },
   );
-  const offline = chatReducer(pending, {
+  const stopped = chatReducer(pending, {
     type: "event",
     at: 2,
-    event: {
-      agentId,
-      turnId,
-      type: "error",
-      unavailable: true,
-      message: "Unavailable",
-    },
+    event: { agentId, turnId, type: "interrupted", beforeStart: true },
   });
-  expect(offline.agent).toMatchObject({
-    draft: "Hello\nworld",
-    turns: [],
-    unavailable: "Unavailable",
-  });
+  expect(stopped.agent).toMatchObject({ draft: "Hello", turns: [] });
 });
 
 it("retries a failed turn in place and retains an interrupted partial reply", () => {
@@ -102,7 +120,12 @@ it("retries a failed turn in place and retains an interrupted partial reply", ()
     at: 3,
     retryId: "first",
   });
-  const partial = chatReducer(retried, {
+  const started = chatReducer(retried, {
+    type: "event",
+    at: 4,
+    event: { agentId, turnId: "retry", type: "start" },
+  });
+  const partial = chatReducer(started, {
     type: "event",
     at: 4,
     event: { agentId, turnId: "retry", type: "delta", text: "Par" },

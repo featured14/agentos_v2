@@ -1,4 +1,8 @@
-import type { ChatEvent, SavedChatTurn } from "../shared/chat";
+import type {
+  ChatEvent,
+  ChatUnavailableCode,
+  SavedChatTurn,
+} from "../shared/chat";
 
 export type DisplayTurn = Omit<SavedChatTurn, "state"> & {
   state?: SavedChatTurn["state"] | "streaming";
@@ -8,7 +12,7 @@ type Conversation = {
   draft: string;
   history: "loading" | "ready" | "error";
   turns: DisplayTurn[];
-  unavailable?: string;
+  unavailable?: { code: ChatUnavailableCode; message: string };
   retried?: DisplayTurn;
 };
 export const initialConversation: Conversation = {
@@ -90,6 +94,15 @@ export function chatReducer(
             item === turn ? { ...turn, ...value } : item,
           ),
         });
+      const restore = (unavailable?: Conversation["unavailable"]) =>
+        update({
+          unavailable,
+          draft: chat.retried ? chat.draft : chat.draft || turn.prompt,
+          retried: undefined,
+          turns: chat.turns.flatMap((item) =>
+            item !== turn ? [item] : chat.retried ? [chat.retried] : [],
+          ),
+        });
       switch (event.type) {
         case "start":
           return patch(
@@ -115,17 +128,12 @@ export function chatReducer(
         case "final":
           return patch({ text: event.text, state: undefined, repliedAt: at });
         case "interrupted":
-          return patch({ state: "interrupted", repliedAt: at });
+          return event.beforeStart
+            ? restore()
+            : patch({ state: "interrupted", repliedAt: at });
         case "error":
-          return event.unavailable
-            ? update({
-                unavailable: event.message,
-                draft: chat.retried ? chat.draft : chat.draft || turn.prompt,
-                retried: undefined,
-                turns: chat.turns.flatMap((item) =>
-                  item !== turn ? [item] : chat.retried ? [chat.retried] : [],
-                ),
-              })
+          return event.code
+            ? restore({ code: event.code, message: event.message })
             : patch({ state: "failed", error: event.message, repliedAt: at });
         default:
           return state;

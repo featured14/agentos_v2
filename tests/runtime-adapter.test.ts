@@ -132,8 +132,8 @@ describe.each(["claude", "codex"] as const)(
       expect(emit.mock.lastCall).toEqual([
         {
           type: "error",
-          message: "The runtime executor is unavailable.",
-          unavailable: true,
+          message: "The sandbox launcher is not available.",
+          code: "sandbox-unavailable",
         },
       ]);
     });

@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronRight,
@@ -18,7 +18,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "./components/ui/collapsible";
-import { ScrollArea } from "./components/ui/scroll-area";
+import type { DisplayTurn } from "./chat-state";
 import { Textarea } from "./components/ui/textarea";
 import {
   Tooltip,
@@ -51,7 +51,8 @@ function Stamp({ name, at }: { name: string; at: number }) {
         <TooltipTrigger asChild>
           <time
             dateTime={instant.toISOString()}
-            tabIndex={0}
+            tabIndex={-1}
+            aria-label={instant.toLocaleString()}
             className="shrink-0"
           >
             {clock.format(at)}
@@ -62,6 +63,150 @@ function Stamp({ name, at }: { name: string; at: number }) {
     </div>
   );
 }
+
+const ChatTurn = memo(function ChatTurn({
+  turn,
+  newDay,
+  name,
+  color,
+  retryDisabled,
+  retry,
+}: {
+  turn: DisplayTurn;
+  newDay: boolean;
+  name: string;
+  color: ChatAgent["color"];
+  retryDisabled: boolean;
+  retry: (turn: DisplayTurn) => void;
+}) {
+  return (
+    <>
+      {newDay && (
+        <div className="mb-1.5 flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+          {date.format(turn.sentAt)}
+        </div>
+      )}
+      <article
+        aria-label="Message from you"
+        className="flex min-w-0 flex-col items-end pl-[60px]"
+      >
+        <Stamp name="You" at={turn.sentAt} />
+        <div
+          className={`${bubble} whitespace-pre-wrap bg-[color-mix(in_srgb,var(--secondary)_92%,var(--primary))]`}
+        >
+          {turn.prompt}
+        </div>
+      </article>
+      <article
+        aria-label={`Reply from ${name}`}
+        className="flex min-w-0 gap-2.5 pr-4"
+      >
+        <div className="mt-[23px]">
+          <Avatar color={color} mini />
+        </div>
+        <div className="flex min-w-0 max-w-full flex-col items-start">
+          <Stamp name={name} at={turn.repliedAt} />
+          {turn.text && (
+            <div
+              className={`${bubble} space-y-2 [&_code]:rounded [&_code]:bg-secondary [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-2 [&_ul]:list-disc [&_ul]:pl-5`}
+            >
+              <Markdown
+                skipHtml
+                components={{
+                  img: ({ alt }) => alt ?? "",
+                  a: ({ children, href }) => (
+                    <span className="underline" title={href}>
+                      {children}
+                    </span>
+                  ),
+                }}
+              >
+                {turn.text}
+              </Markdown>
+            </div>
+          )}
+          {!!turn.activities.length && (
+            <Collapsible className="mt-1.5 max-w-full self-stretch">
+              <CollapsibleTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-1.5 text-xs text-muted-foreground [&[data-state=open]>svg]:rotate-90"
+                >
+                  <ChevronRight /> {turn.activities.length}{" "}
+                  {turn.activities.length === 1 ? "action" : "actions"}
+                </Button>
+              </CollapsibleTrigger>
+              <CollapsibleContent className="mt-1 rounded-xl border bg-card p-1">
+                <ul>
+                  {turn.activities.map(({ id, kind, phase }) => (
+                    <li
+                      key={id}
+                      className="flex min-h-[34px] items-center gap-2 rounded-md px-[7px] py-1 text-xs"
+                    >
+                      {phase === "completed" ? (
+                        <Check
+                          className="size-4 shrink-0 text-success"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <span
+                          className="size-2 shrink-0 rounded-full bg-primary"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+                        {kind}
+                      </span>
+                      <span className="shrink-0 text-muted-foreground">
+                        {phase === "completed"
+                          ? "Done"
+                          : turn.state === "streaming"
+                            ? "Running"
+                            : "Not completed"}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </CollapsibleContent>
+            </Collapsible>
+          )}
+          {turn.state === "streaming" && (
+            <p
+              role="status"
+              className="mt-1 flex items-center gap-2 text-xs text-muted-foreground"
+            >
+              <LoaderCircle className="size-3 motion-safe:animate-spin" />{" "}
+              Writing…
+            </p>
+          )}
+          {turn.state === "interrupted" && (
+            <p role="status" className="mt-1 text-xs text-muted-foreground">
+              Reply stopped.
+            </p>
+          )}
+          {turn.state === "failed" && (
+            <div className="mt-1.5">
+              <Notice icon={<TriangleAlert />} tone="fail" alert>
+                <p className="font-semibold">Reply failed</p>
+                <p>{turn.error}</p>
+                <Button
+                  className="mt-2"
+                  size="sm"
+                  variant="outline"
+                  disabled={retryDisabled}
+                  onClick={() => retry(turn)}
+                >
+                  Retry
+                </Button>
+              </Notice>
+            </div>
+          )}
+        </div>
+      </article>
+    </>
+  );
+});
 
 export function ChatPanel({
   agent,
@@ -87,6 +232,16 @@ export function ChatPanel({
     if (node && stick.current) node.scrollTop = node.scrollHeight;
   }, [turns, unavailable, draft, files]);
 
+  const send = useRef(chat.send);
+  useLayoutEffect(() => {
+    send.current = chat.send;
+  }, [chat.send]);
+  const retry = useCallback((turn: DisplayTurn) => {
+    stick.current = true;
+    void send.current(turn);
+    composer.current?.focus();
+  }, []);
+
   async function stop() {
     if (!active || stopping) return;
     setStopError(false);
@@ -106,19 +261,15 @@ export function ChatPanel({
       aria-label={`Conversation with ${agent.name}`}
       className="flex min-h-0 flex-1 flex-col"
     >
-      <ScrollArea
-        className="flex-1"
-        viewport={{
-          ref: viewport,
-          className: "chat-viewport size-full",
-          tabIndex: 0,
-          role: "region",
-          "aria-label": "Conversation transcript",
-          onScroll: (event) => {
-            const { scrollHeight, scrollTop, clientHeight } =
-              event.currentTarget;
-            stick.current = scrollHeight - scrollTop - clientHeight < 36;
-          },
+      <div
+        ref={viewport}
+        className="min-h-0 flex-1 overflow-auto [scrollbar-width:thin]"
+        tabIndex={0}
+        role="region"
+        aria-label="Conversation transcript"
+        onScroll={(event) => {
+          const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
+          stick.current = scrollHeight - scrollTop - clientHeight < 36;
         }}
       >
         <div className="mx-auto flex min-h-full max-w-[680px] flex-col px-5 pt-6 pb-3">
@@ -145,144 +296,23 @@ export function ChatPanel({
                   new Date(previous.sentAt).toDateString() !==
                     new Date(turn.sentAt).toDateString();
                 return (
-                  <Fragment key={turn.turnId}>
-                    {newDay && (
-                      <div className="mb-1.5 flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
-                        {date.format(turn.sentAt)}
-                      </div>
-                    )}
-                    <article
-                      aria-label="Message from you"
-                      className="flex min-w-0 flex-col items-end pl-[60px]"
-                    >
-                      <Stamp name="You" at={turn.sentAt} />
-                      <div
-                        className={`${bubble} whitespace-pre-wrap bg-[color-mix(in_srgb,var(--secondary)_92%,var(--primary))]`}
-                      >
-                        {turn.prompt}
-                      </div>
-                    </article>
-                    <article
-                      aria-label={`Reply from ${agent.name}`}
-                      className="flex min-w-0 gap-2.5 pr-4"
-                    >
-                      <div className="mt-[23px]">
-                        <Avatar color={agent.color} mini />
-                      </div>
-                      <div className="flex min-w-0 max-w-full flex-col items-start">
-                        <Stamp name={agent.name} at={turn.repliedAt} />
-                        {turn.text && (
-                          <div
-                            className={`${bubble} space-y-2 [&_code]:rounded [&_code]:bg-secondary [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-2 [&_ul]:list-disc [&_ul]:pl-5`}
-                          >
-                            <Markdown
-                              skipHtml
-                              components={{
-                                img: ({ alt }) => alt ?? "",
-                                a: ({ children }) => (
-                                  <span className="underline">{children}</span>
-                                ),
-                              }}
-                            >
-                              {turn.text}
-                            </Markdown>
-                          </div>
-                        )}
-                        {!!turn.activities.length && (
-                          <Collapsible className="mt-1.5 max-w-full self-stretch">
-                            <CollapsibleTrigger asChild>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                className="h-7 px-1.5 text-xs text-muted-foreground [&[data-state=open]>svg]:rotate-90"
-                              >
-                                <ChevronRight /> {turn.activities.length}{" "}
-                                {turn.activities.length === 1
-                                  ? "action"
-                                  : "actions"}
-                              </Button>
-                            </CollapsibleTrigger>
-                            <CollapsibleContent className="mt-1 rounded-xl border bg-card p-1">
-                              <ul>
-                                {turn.activities.map(({ id, kind, phase }) => (
-                                  <li
-                                    key={id}
-                                    className="flex min-h-[34px] items-center gap-2 rounded-md px-[7px] py-1 text-xs"
-                                  >
-                                    {phase === "completed" ? (
-                                      <Check
-                                        className="size-4 shrink-0 text-success"
-                                        aria-hidden="true"
-                                      />
-                                    ) : (
-                                      <span
-                                        className="size-2 shrink-0 rounded-full bg-primary"
-                                        aria-hidden="true"
-                                      />
-                                    )}
-                                    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                                      {kind}
-                                    </span>
-                                    <span className="shrink-0 text-muted-foreground">
-                                      {phase === "completed"
-                                        ? "Done"
-                                        : turn.state === "streaming"
-                                          ? "Running"
-                                          : "Not completed"}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                            </CollapsibleContent>
-                          </Collapsible>
-                        )}
-                        {turn.state === "streaming" && (
-                          <p
-                            role="status"
-                            className="mt-1 flex items-center gap-2 text-xs text-muted-foreground"
-                          >
-                            <LoaderCircle className="size-3 motion-safe:animate-spin" />{" "}
-                            Writing…
-                          </p>
-                        )}
-                        {turn.state === "interrupted" && (
-                          <p
-                            role="status"
-                            className="mt-1 text-xs text-muted-foreground"
-                          >
-                            Reply stopped.
-                          </p>
-                        )}
-                        {turn.state === "failed" && (
-                          <div className="mt-1.5">
-                            <Notice icon={<TriangleAlert />} tone="fail" alert>
-                              <p className="font-semibold">Reply failed</p>
-                              <p>{turn.error}</p>
-                              <Button
-                                className="mt-2"
-                                size="sm"
-                                variant="outline"
-                                disabled={!!active || !!unavailable}
-                                onClick={() => {
-                                  stick.current = true;
-                                  void chat.send(turn);
-                                  composer.current?.focus();
-                                }}
-                              >
-                                Retry
-                              </Button>
-                            </Notice>
-                          </div>
-                        )}
-                      </div>
-                    </article>
-                  </Fragment>
+                  <ChatTurn
+                    key={turn.turnId}
+                    turn={turn}
+                    newDay={newDay}
+                    name={agent.name}
+                    color={agent.color}
+                    retryDisabled={
+                      turn.state === "failed" && (!!active || !!unavailable)
+                    }
+                    retry={retry}
+                  />
                 );
               })}
             </div>
           )}
         </div>
-      </ScrollArea>
+      </div>
       <form
         className="mx-auto w-full max-w-[680px] shrink-0 px-5 pb-5"
         onSubmit={(event) => {
@@ -298,19 +328,27 @@ export function ChatPanel({
         {unavailable && (
           <div className="mb-2.5">
             <Notice icon={<PlugZap />} tone="warning" alert>
-              <p className="font-semibold">Runtime disconnected</p>
-              <p className="text-xs text-muted-foreground">
-                {unavailable} Your draft is safe.
+              <p className="font-semibold">
+                {unavailable.code === "runtime-disconnected"
+                  ? "Runtime disconnected"
+                  : unavailable.code === "sandbox-unavailable"
+                    ? "Live chat isn't enabled yet"
+                    : "Chat unavailable"}
               </p>
-              <Button
-                className="mt-2"
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={openSettings}
-              >
-                Open runtime settings
-              </Button>
+              <p className="text-xs text-muted-foreground">
+                {unavailable.message} Your draft is safe.
+              </p>
+              {unavailable.code === "runtime-disconnected" && (
+                <Button
+                  className="mt-2"
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={openSettings}
+                >
+                  Open runtime settings
+                </Button>
+              )}
             </Notice>
           </div>
         )}
