@@ -20,11 +20,15 @@ const identity = ({ dev, ino }: { dev: number; ino: number }) =>
   `${dev}:${ino}`;
 
 /** Resolves the runtime canary's Codex credential and refuses live logins:
- *  anything inside ~/.codex, ~/Library/Application Support (AgentOS data) or
- *  a runtime-accounts folder, and hard-linked files. Folders are compared by
+ *  anything inside ~/.codex, the configured CODEX_HOME, ~/Library/Application
+ *  Support (AgentOS data) or a runtime-accounts folder, and hard-linked files. Folders are compared by
  *  device and inode, because one folder can have several resolved spellings
  *  (for example under /System/Volumes/Data). */
-export async function canaryCredential(path: string, home: string) {
+export async function canaryCredential(
+  path: string,
+  home: string,
+  codexHome = process.env.CODEX_HOME,
+) {
   const refuse = () => {
     throw new Error(
       "AGENTOS_CANARY_CODEX_AUTH must be a dedicated canary sign-in, not a live login.",
@@ -36,9 +40,11 @@ export async function canaryCredential(path: string, home: string) {
   const live = new Set(
     (
       await Promise.all(
-        [".codex", "Library/Application Support"].map((dir) =>
-          stat(join(home, dir)).then(identity, () => undefined),
-        ),
+        [
+          join(home, ".codex"),
+          join(home, "Library/Application Support"),
+          ...(codexHome ? [codexHome] : []),
+        ].map((dir) => stat(dir).then(identity, () => undefined)),
       )
     ).filter(Boolean),
   );

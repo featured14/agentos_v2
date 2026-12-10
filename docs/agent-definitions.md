@@ -422,7 +422,8 @@ leave the script. A real turn ("canary-ok") runs only for runtimes given a
 dedicated canary credential: `AGENTOS_CANARY_CODEX_AUTH` (path to the
 `auth.json` of a separate sign-in, for example
 `CODEX_HOME=<dir> codex login`), copied into the throwaway data folder for
-the run. A file inside `~/.codex`, `~/Library/Application Support` or any
+the run. A file inside `~/.codex`, the configured `CODEX_HOME`,
+`~/Library/Application Support` or any
 `runtime-accounts` folder is refused, compared by folder identity so
 symlinks and `/System/Volumes/Data` spellings cannot hide it, and so is a
 hard-linked file. If Codex refreshes

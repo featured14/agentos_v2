@@ -11,7 +11,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { canaryCredential, canaryRoot } from "../canary/fixtures";
 
@@ -26,6 +26,7 @@ async function fixture() {
     app: join(home, "Library", "Application Support", "agentos-v2", "a.json"),
     account: join(root, "data", "runtime-accounts", "codex", "x", "auth.json"),
     canary: join(root, "canary", "auth.json"),
+    custom: join(root, "custom-codex", "auth.json"),
   };
   for (const file of Object.values(files)) {
     await mkdir(join(file, ".."), { recursive: true });
@@ -64,6 +65,21 @@ it.runIf(process.platform === "darwin")(
     await f.refused(alias);
   },
 );
+
+it("refuses a live login in a custom CODEX_HOME", async () => {
+  const f = await fixture();
+  const codexHome = join(f.custom, "..");
+  await expect(canaryCredential(f.custom, f.home, codexHome)).rejects.toThrow(
+    /dedicated canary/,
+  );
+  // A relative spelling of the same folder is refused too.
+  await expect(
+    canaryCredential(f.custom, f.home, relative(process.cwd(), codexHome)),
+  ).rejects.toThrow(/dedicated canary/);
+  await expect(canaryCredential(f.canary, f.home, codexHome)).resolves.toBe(
+    f.canary,
+  );
+});
 
 it("refuses a hard-linked credential", async (context) => {
   const f = await fixture();
