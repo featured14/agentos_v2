@@ -47,7 +47,8 @@ export const memoryViewRequest = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("recalls"),
     agentId: z.uuid().optional(),
-    turnId: z.uuid().optional(),
+    /** Exactly these turns (for chat traces), however old. */
+    turnIds: z.array(z.uuid()).min(1).max(2000).optional(),
   }),
   z.strictObject({ kind: z.literal("health") }),
   z.strictObject({

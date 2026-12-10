@@ -80,18 +80,22 @@ function EditForm({
   memory: MemoryRecord;
   done(outcome?: WriteOutcome): void;
 }) {
-  const [title, setTitle] = useState(memory.title);
-  const [content, setContent] = useState(memory.content);
-  const [why, setWhy] = useState(memory.why ?? "");
+  // The revision being edited: changes are diffed against it and written
+  // with its number, so a newer revision that arrives meanwhile is refused
+  // as stale instead of being overwritten.
+  const [base] = useState(memory);
+  const [title, setTitle] = useState(base.title);
+  const [content, setContent] = useState(base.content);
+  const [why, setWhy] = useState(base.why ?? "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const first = useRef<HTMLInputElement>(null);
   useEffect(() => first.current?.focus(), []);
   const changed =
-    title.trim() !== memory.title ||
-    content.trim() !== memory.content ||
-    why.trim() !== (memory.why ?? "");
+    title.trim() !== base.title ||
+    content.trim() !== base.content ||
+    why.trim() !== (base.why ?? "");
   return (
     <form
       className="flex flex-col gap-3"
@@ -102,13 +106,13 @@ function EditForm({
         setBusy(true);
         setError(undefined);
         const outcome = await updateMemory(
-          memory,
+          base,
           {
-            ...(title.trim() !== memory.title && { title: title.trim() }),
-            ...(content.trim() !== memory.content && {
+            ...(title.trim() !== base.title && { title: title.trim() }),
+            ...(content.trim() !== base.content && {
               content: content.trim(),
             }),
-            ...(why.trim() !== (memory.why ?? "") &&
+            ...(why.trim() !== (base.why ?? "") &&
               why.trim() && { why: why.trim() }),
           },
           note.trim() || "Edited in Memory",

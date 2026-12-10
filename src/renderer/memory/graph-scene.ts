@@ -404,6 +404,8 @@ async function mount(
   return {
     setData(next) {
       const selectedId = selected >= 0 ? data.nodes[selected]?.id : undefined;
+      const draggedId =
+        pointer && pointer.node >= 0 ? data.nodes[pointer.node]?.id : undefined;
       const regrouped =
         next.groups.length !== data.groups.length ||
         next.groups.some((group, g) => group.label !== data.groups[g]?.label);
@@ -457,6 +459,11 @@ async function mount(
         groupLabels.push(element);
       });
       selected = selectedId ? (index.get(selectedId) ?? -1) : -1;
+      // A drag keeps holding the same memory, wherever it moved in the data.
+      if (pointer && pointer.node >= 0) {
+        pointer.node = draggedId ? (index.get(draggedId) ?? -1) : -1;
+        layout.held = pointer.node;
+      }
       hovered = -1;
       updateNeighbours();
       if (matches) matches = new Set();

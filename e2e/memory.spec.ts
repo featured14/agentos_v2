@@ -366,6 +366,41 @@ test(
         ).toHaveCount(3);
         await page.getByRole("searchbox", { name: "Search memories" }).fill("");
         await capture(app!, info, "02-detail");
+        // An agent's update while the form is open is not overwritten: the
+        // save goes out against the revision the edit started from.
+        await detail.getByRole("button", { name: "Edit", exact: true }).click();
+        await detail
+          .getByRole("textbox", { name: "Title" })
+          .fill("A stale title from an old draft");
+        const api = await shell(page);
+        await api.evaluate(
+          (shell, id) =>
+            shell.memory({
+              kind: "tool",
+              agentId: id.mira,
+              name: "memory_update",
+              args: {
+                id: id.preview,
+                expected_rev: 3,
+                patch: { content: "Updated by an agent meanwhile." },
+                change_note: "Concurrent update",
+              },
+            }),
+          ids,
+        );
+        await detail.getByRole("button", { name: "Save changes" }).click();
+        await expect(detail.getByRole("alert")).toHaveText(
+          "This memory changed in the meantime. Reload it and try again.",
+        );
+        await detail.getByRole("button", { name: "Cancel" }).click();
+        await expect(
+          detail.getByText("Updated by an agent meanwhile."),
+        ).toBeVisible();
+        await expect(
+          detail.getByRole("heading", {
+            name: "Preview interface changes first",
+          }),
+        ).toBeVisible();
       });
 
       await test.step("animates the activity strip only while an operation runs", async () => {
@@ -517,6 +552,9 @@ test(
           .fill("Bogdan prefers short, direct answers.");
         await page.getByRole("button", { name: "Save profile" }).click();
         await expect(page.getByText("Profile saved.")).toBeVisible();
+        await expect(
+          page.getByRole("article", { name: "Mira’s profile" }),
+        ).toContainText("Bogdan prefers short, direct answers.");
         await page.getByRole("tab", { name: "Memories" }).click();
         await capture(app!, info, "07-agent-memory");
       });

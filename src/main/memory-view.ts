@@ -55,7 +55,7 @@ export function recallReason(
     return lexical || "Matched the query";
   }
   if (relevant(candidate, termCount))
-    return "Relevant, but already recalled in this session or over the token budget";
+    return "Relevant, but not injected: already recalled in this session, past the five-item limit or over the token budget";
   return lexical
     ? `${lexical}, below the evidence threshold`
     : `Weak semantic match (${cosine || "none"}), below the threshold`;

@@ -22,10 +22,12 @@ function Profile({
   agentId,
   name,
   value,
+  reload,
 }: {
   agentId: string;
   name: string;
   value: string;
+  reload(): void;
 }) {
   const [draft, setDraft] = useState(value);
   const [editing, setEditing] = useState(false);
@@ -58,7 +60,10 @@ function Profile({
               ok: result.ok,
               text: result.ok ? "Profile saved." : result.message,
             });
-            if (result.ok) setEditing(false);
+            if (result.ok) {
+              setEditing(false);
+              reload();
+            }
           }}
         >
           <Label htmlFor="memory-profile">Profile</Label>
@@ -208,6 +213,7 @@ export function AgentMemory({
               agentId={agent.id}
               name={agent.name}
               value={data.profile ?? ""}
+              reload={library.reload}
             />
           )}
         </TabsContent>

@@ -114,7 +114,7 @@ export function installMemoryIpc(
     }
   });
 
-  async function gather(agents: MemoryAgentSummary[]) {
+  async function gather(agents: MemoryAgentSummary[], turns?: string[]) {
     const stores: { agentId: string; memories: Memory[] }[] = [];
     const rows: LogRow[] = [];
     const times = new Map<string, number>();
@@ -127,7 +127,8 @@ export function installMemoryIpc(
       const logs = await memory.call<LogRow[]>({
         kind: "logs",
         who,
-        limit: logLimit,
+        limit: turns ? turns.length : logLimit,
+        ...(turns && { turns }),
       });
       rows.push(...logs.map((row) => ({ ...row, agentId: agent.id })));
       for (const turn of await chatHistory(agent.id).catch(() => []))
@@ -161,14 +162,13 @@ export function installMemoryIpc(
         }
         case "recalls": {
           const agents = await memoryAgents(registry, input.agentId);
-          const { stores, rows, times } = await gather(agents);
+          const { stores, rows, times } = await gather(agents, input.turnIds);
           const titles = new Map(
             stores.flatMap(({ memories }) =>
               memories.map((entry) => [entry.id, entry] as const),
             ),
           );
           return rows
-            .filter((row) => !input.turnId || row.turn === input.turnId)
             .map((row) => shapeRecall(row, titles, times))
             .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
         }

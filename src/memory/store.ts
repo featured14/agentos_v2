@@ -798,18 +798,29 @@ export class Store {
     );
   }
 
-  /** The agent's newest recall log entries. Read-only; feeds the Memory UI. */
-  logs(who: Identity, limit: number) {
+  /** The agent's newest recall log entries, or exactly those of `turns`.
+   *  Read-only; feeds the Memory UI. */
+  logs(who: Identity, limit: number, turns?: string[]) {
     if (!who.operator) throw new Error("Not an operator");
     const key = z.uuid().parse(who.agentId);
     if (!existsSync(this.path(key))) return [];
-    return this.open(key)
-      .prepare("SELECT turn,data FROM recall_log ORDER BY rowid DESC LIMIT ?")
-      .all(limit)
-      .map((row) => ({
-        turn: String(row.turn),
-        recall: JSON.parse(String(row.data)) as Recall,
-      }));
+    const db = this.open(key);
+    return (
+      turns
+        ? db
+            .prepare(
+              "SELECT turn,data FROM recall_log WHERE turn IN (SELECT value FROM json_each(?)) ORDER BY rowid DESC LIMIT ?",
+            )
+            .all(JSON.stringify(turns), limit)
+        : db
+            .prepare(
+              "SELECT turn,data FROM recall_log ORDER BY rowid DESC LIMIT ?",
+            )
+            .all(limit)
+    ).map((row) => ({
+      turn: String(row.turn),
+      recall: JSON.parse(String(row.data)) as Recall,
+    }));
   }
 
   /** The configured embedder and the helper's last reported RSS. */

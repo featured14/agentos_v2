@@ -117,7 +117,7 @@ describe("recall shaping", () => {
     expect(
       recallReason({ id: "a", score: 1, keyword: 1, terms: 3 }, false, 3),
     ).toBe(
-      "Relevant, but already recalled in this session or over the token budget",
+      "Relevant, but not injected: already recalled in this session, past the five-item limit or over the token budget",
     );
     expect(recallReason({ id: "a", score: 1, semantic: 0.4 }, false, 3)).toBe(
       "Weak semantic match (0.40), below the threshold",
@@ -367,11 +367,16 @@ describe("memory engine views", () => {
     const agentId = randomUUID();
     const who = operator(agentId);
     expect(store.logs(who, 5)).toEqual([]);
-    for (const turn of ["a", "b", "c"].map(() => randomUUID()))
+    const turns = ["a", "b", "c"].map(() => randomUUID());
+    for (const turn of turns)
       store.log({ ...who, turnId: turn }, recall({ query: turn }));
     const rows = store.logs(who, 2);
-    expect(rows).toHaveLength(2);
+    expect(rows.map((row) => row.turn)).toEqual([turns[2], turns[1]]);
     expect(rows[0]!.recall.query).toBe(rows[0]!.turn);
+    // An exact lookup reaches turns behind the browsing cap.
+    expect(store.logs(who, 1, [turns[0]!]).map((row) => row.turn)).toEqual([
+      turns[0],
+    ]);
     expect(() => store.logs({ ...who, operator: false }, 1)).toThrow(
       "Not an operator",
     );
@@ -576,7 +581,7 @@ describe("memory IPC", () => {
     const recalls = (await view(event, {
       kind: "recalls",
       agentId: mira,
-      turnId,
+      turnIds: [turnId],
     })) as RecallEntry[];
     expect(recalls).toHaveLength(1);
     expect(recalls[0]).toMatchObject({ agentId: mira, turnId, at: 1000 });

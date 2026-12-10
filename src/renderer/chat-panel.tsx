@@ -234,7 +234,13 @@ export function ChatPanel({
   const { turns, history, draft, unavailable } = chat;
   // Recall entries per turn, for the traces. Reloaded when a turn starts or
   // ends: the host logs a turn's recall once the runtime starts it.
-  const recalls = useMemoryView({ kind: "recalls", agentId: agent.id });
+  // Exact turns, so old replies keep their trace past the browsing cap.
+  const turnIds = turns.slice(-2000).map((turn) => turn.turnId);
+  const recalls = useMemoryView(
+    turnIds.length
+      ? { kind: "recalls", agentId: agent.id, turnIds }
+      : undefined,
+  );
   const reloadRecalls = recalls.reload;
   const phases = turns
     .map((turn) => `${turn.turnId}:${turn.state ?? "done"}:${turn.repliedAt}`)
