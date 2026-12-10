@@ -151,17 +151,23 @@ test(
         const oldest = chat.getByText(`Question ${total - 50}`, {
           exact: true,
         });
-        await oldest.scrollIntoViewIfNeeded();
-        await transcript.evaluate((node) => {
-          node.scrollTop = 0;
-          node.dispatchEvent(new Event("scroll"));
+        // Scroll to the top and note where the oldest loaded turn sits,
+        // in the same task, before the earlier page can arrive.
+        const before = await oldest.evaluate((element) => {
+          const viewport = element.closest(
+            '[aria-label="Conversation transcript"]',
+          )!;
+          viewport.scrollTop = 0;
+          viewport.dispatchEvent(new Event("scroll"));
+          return element.getBoundingClientRect().top;
         });
         await expect(asked).toHaveCount(100);
-        // The turn that was at the top is still where the reader left it,
-        // not pushed down by the page added above.
-        await expect(
-          chat.getByText(`Question ${total - 51}`, { exact: true }),
-        ).not.toBeInViewport();
+        // The page added above does not push the reader's turn down.
+        await expect
+          .poll(() =>
+            oldest.evaluate((element) => element.getBoundingClientRect().top),
+          )
+          .toBeCloseTo(before, -1);
         await expect(oldest).toBeInViewport();
         // Keep scrolling back to the first message.
         await expect(async () => {
