@@ -72,7 +72,9 @@ export function ModelFields({
 }) {
   const efforts = models.find(({ id }) => id === choice.model)?.efforts ?? [];
   return (
-    <div className={inline ? "grid grid-cols-2 gap-3" : "fields"}>
+    <div
+      className={inline ? "grid grid-cols-2 gap-3" : "flex items-start gap-4"}
+    >
       <Choice
         label={prefix + "Model"}
         value={choice.model}

@@ -315,39 +315,6 @@
     overflow-wrap: anywhere;
   }
 
-  .runtime-settings {
-    display: grid;
-    align-items: start;
-    grid-template-columns: minmax(9rem, 11rem) minmax(0, 1fr);
-    gap: 1.5rem;
-    padding: 1.5rem clamp(1rem, 3vw, 2.5rem);
-  }
-  .settings-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .settings-content {
-    gap: 1rem;
-    width: 100%;
-    max-width: 760px;
-    justify-self: center;
-  }
-  .runtime-defaults {
-    gap: 0.6rem;
-    padding: 0.8rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-  .runtime-account {
-    padding-block: 0.4rem;
-    border-block-start: 1px solid var(--border);
-  }
-  .runtime-actions {
-    flex-wrap: wrap;
-    margin-top: 0.25rem;
-  }
-
   @media (max-width: 900px) {
     .wizard-area {
       padding: 16px;
@@ -355,15 +322,6 @@
     .steps {
       flex-basis: 144px;
       padding: 14px 8px;
-    }
-    .runtime-settings {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1rem;
-    }
-    .settings-nav {
-      width: 100%;
-      flex-direction: row;
-      flex-wrap: wrap;
     }
   }
   @media (max-width: 840px) {

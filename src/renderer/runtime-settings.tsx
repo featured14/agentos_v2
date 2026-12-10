@@ -8,6 +8,8 @@ import {
   type RuntimeId,
   type RuntimeState,
 } from "../shared/runtimes";
+import { Alert, AlertDescription } from "./components/ui/alert";
+import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
 import {
   DropdownMenu,
@@ -16,14 +18,15 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui/dropdown-menu";
+import { Input } from "./components/ui/input";
 import { Skeleton } from "./components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "./components/ui/tooltip";
-import { Badge, Notice } from "./ui/feedback";
-import { Button, Field, IconButton, Input } from "./ui/controls";
+import { Badge } from "./ui/feedback";
+import { Field } from "./ui/controls";
 import { ModelFields } from "./model-fields";
 
 const sections = ["Accounts", "General", "Appearance", "Storage", "About"];
@@ -92,10 +95,14 @@ export function RuntimeSettings({
   }
 
   return (
-    <div className="work-body runtime-settings">
-      <nav aria-label="Settings sections" className="settings-nav">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(9rem,11rem)_minmax(0,1fr)] items-start gap-6 overflow-auto px-[clamp(1rem,3vw,2.5rem)] py-6 [@media(max-width:900px)]:grid-cols-1 [@media(max-width:900px)]:gap-4">
+      <nav
+        aria-label="Settings sections"
+        className="flex flex-col gap-[0.35rem] [@media(max-width:900px)]:w-full [@media(max-width:900px)]:flex-row [@media(max-width:900px)]:flex-wrap"
+      >
         {sections.map((entry, i) => (
           <Button
+            type="button"
             variant={i ? "ghost" : "outline"}
             key={entry}
             disabled={i > 0}
@@ -106,30 +113,36 @@ export function RuntimeSettings({
           </Button>
         ))}
       </nav>
-      <div className="settings-content stack">
-        <header className="stack">
+      <div className="flex w-full min-w-0 max-w-[760px] flex-col gap-4 justify-self-center">
+        <header className="flex min-w-0 flex-col gap-3">
           <h2>Accounts</h2>
-          <p className="muted">Connect the accounts your local agents use.</p>
+          <p className="text-muted-foreground">
+            Connect the accounts your local agents use.
+          </p>
         </header>
         {error && (
-          <p className="fail" role="alert">
+          <p className="text-destructive" role="alert">
             {error}
           </p>
         )}
         {scan === "loading" && (
-          <div className="row small muted" role="status">
+          <div
+            className="flex min-w-0 items-center gap-3 text-[13px] text-muted-foreground"
+            role="status"
+          >
             <Skeleton aria-hidden="true" className="size-4 rounded-full" />
             Detecting available runtimes…
           </div>
         )}
         {scan !== "loading" && (scan === "error" || !state) && (
-          <div className="row small">
-            <p className="fail" role="alert">
+          <div className="flex min-w-0 items-center gap-3 text-[13px]">
+            <p className="text-destructive" role="alert">
               {scan === "error"
                 ? "Could not detect available runtimes."
                 : "Runtime settings are unavailable."}
             </p>
             <Button
+              type="button"
               variant="outline"
               size="sm"
               disabled={locked}
@@ -177,11 +190,12 @@ export function RuntimeSettings({
                     void action({ type: "selection", runtime, selection })
                   }
                 />
-                <div className="row spread">
+                <div className="flex min-w-0 items-center justify-between gap-3">
                   <h4 className="font-normal text-muted-foreground">
                     Accounts
                   </h4>
                   <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
                     className="text-muted-foreground"
@@ -196,7 +210,7 @@ export function RuntimeSettings({
                 </div>
                 {adding === runtime && (
                   <form
-                    className="runtime-defaults stack"
+                    className="flex min-w-0 flex-col gap-[0.6rem] rounded-lg border border-border p-[0.8rem]"
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (label.trim() && !locked)
@@ -221,8 +235,9 @@ export function RuntimeSettings({
                         />
                       )}
                     </Field>
-                    <div className="row">
+                    <div className="flex min-w-0 items-center gap-3">
                       <Button
+                        type="button"
                         variant="outline"
                         onClick={() => setAdding(undefined)}
                       >
@@ -235,49 +250,66 @@ export function RuntimeSettings({
                   </form>
                 )}
                 {login?.runtime === runtime && (
-                  <Notice
-                    icon={<KeyRound />}
-                    tone={login.phase === "error" ? "fail" : ""}
-                    alert={login.phase === "error"}
+                  <Alert
+                    variant={
+                      login.phase === "error" ? "destructive" : "default"
+                    }
+                    role={login.phase === "error" ? "alert" : undefined}
                   >
-                    <p role={login.phase === "error" ? undefined : "status"}>
-                      {login.error ??
-                        (login.phase === "verifying"
-                          ? "Verifying the account…"
-                          : login.phase === "canceling"
-                            ? "Canceling sign-in…"
-                            : "Finish sign-in in your browser. Select the account you want to connect.")}
-                    </p>
-                    <div className="row runtime-actions">
-                      {login.needsCode && (
-                        <Button
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void action({ type: "code" })}
+                    <KeyRound />
+                    <AlertDescription>
+                      <div>
+                        <p
+                          role={login.phase === "error" ? undefined : "status"}
                         >
-                          Enter browser code
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        disabled={login.phase === "canceling"}
-                        onClick={() => void action({ type: "cancel" })}
-                      >
-                        {login.phase === "error" ? "Dismiss" : "Cancel sign-in"}
-                      </Button>
-                    </div>
-                  </Notice>
+                          {login.error ??
+                            (login.phase === "verifying"
+                              ? "Verifying the account…"
+                              : login.phase === "canceling"
+                                ? "Canceling sign-in…"
+                                : "Finish sign-in in your browser. Select the account you want to connect.")}
+                        </p>
+                        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-3">
+                          {login.needsCode && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => void action({ type: "code" })}
+                            >
+                              Enter browser code
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={login.phase === "canceling"}
+                            onClick={() => void action({ type: "cancel" })}
+                          >
+                            {login.phase === "error"
+                              ? "Dismiss"
+                              : "Cancel sign-in"}
+                          </Button>
+                        </div>
+                      </div>
+                    </AlertDescription>
+                  </Alert>
                 )}
                 {!entries.length && (
-                  <p className="small muted">No accounts connected.</p>
+                  <p className="text-[13px] text-muted-foreground">
+                    No accounts connected.
+                  </p>
                 )}
                 {entries.map((entry) => (
-                  <div key={entry.id} className="runtime-account">
-                    <div className="row">
+                  <div
+                    key={entry.id}
+                    className="border-t border-border py-[0.4rem]"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
                       <div className="min-w-0 flex-1 truncate">
                         <span>{entry.label}</span>
                         {(entry.identity || entry.plan) && (
-                          <span className="ml-2 caption muted">
+                          <span className="ml-2 text-[12px] text-muted-foreground">
                             {[entry.identity, entry.plan]
                               .filter(Boolean)
                               .join(" · ")}
@@ -316,10 +348,14 @@ export function RuntimeSettings({
                       )}
                       <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild disabled={locked}>
-                          <IconButton
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             aria-label={`Actions for ${entry.label}`}
-                            icon={<EllipsisVertical />}
-                          />
+                          >
+                            <EllipsisVertical />
+                          </Button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem
@@ -392,14 +428,15 @@ export function RuntimeSettings({
                       </DropdownMenu>
                     </div>
                     {pendingRemove?.id === entry.id && (
-                      <div className="stack mt-2">
-                        <p className="small">
+                      <div className="mt-2 flex min-w-0 flex-col gap-3">
+                        <p className="text-[13px]">
                           This removes the local credentials. Any agent assigned
                           to this account will need it reconnected and will not
                           switch accounts automatically.
                         </p>
-                        <div className="row">
+                        <div className="flex min-w-0 items-center gap-3">
                           <Button
+                            type="button"
                             variant="outline"
                             disabled={locked}
                             onClick={() => setPendingRemove(undefined)}
@@ -407,6 +444,7 @@ export function RuntimeSettings({
                             Keep account
                           </Button>
                           <Button
+                            type="button"
                             variant="destructive"
                             disabled={locked}
                             onClick={() =>

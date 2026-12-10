@@ -55,7 +55,10 @@ export function Field({
       </Label>
       {children(id, help ? `${id}-help` : undefined)}
       {help && (
-        <p id={`${id}-help`} className="caption muted col-span-full">
+        <p
+          id={`${id}-help`}
+          className="col-span-full text-[12px] text-muted-foreground"
+        >
           {help}
         </p>
       )}
