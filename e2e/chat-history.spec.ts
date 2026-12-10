@@ -217,3 +217,71 @@ test(
     }
   },
 );
+
+test(
+  "a short chat shows no loading row and a blocked send leaves the transcript alone",
+  coverage,
+  async () => {
+    test.setTimeout(90_000);
+    const directory = await mkdtemp(join(tmpdir(), "agentos-history-short-"));
+    let app = await launch(directory);
+    try {
+      const first = await app.firstWindow();
+      await expect(
+        first.getByRole("heading", { name: "Connect a runtime first" }),
+      ).toBeVisible();
+      const agentId = await seed(first);
+      await app.close();
+      const registry = new DatabaseSync(join(directory, "agentos.db"));
+      try {
+        const insert = registry.prepare(
+          "INSERT INTO runtime_chat_turns VALUES (?, ?, ?)",
+        );
+        for (let i = 0; i < 12; i++) {
+          const sentAt = Date.UTC(2026, 10, 1, 9) + i * 3_600_000;
+          insert.run(
+            randomUUID(),
+            agentId,
+            JSON.stringify({
+              turnId: randomUUID(),
+              prompt: `Short question ${i}`,
+              text: `Short answer ${i}`,
+              sentAt,
+              repliedAt: sentAt + 2000,
+              activities: [],
+            }),
+          );
+        }
+      } finally {
+        registry.close();
+      }
+      app = await launch(directory);
+      const page = await app.firstWindow();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page
+        .getByRole("complementary", { name: "AgentOS sidebar" })
+        .getByRole("button", { name: "Open Mira" })
+        .click();
+      const chat = page.getByRole("region", { name: "Conversation with Mira" });
+      const asked = chat.getByRole("article", { name: "Message from you" });
+      await expect(asked).toHaveCount(12);
+      await expect(chat.getByText("Short answer 11")).toBeInViewport();
+      await expect(chat.getByText("Loading earlier messages…")).toHaveCount(0);
+      await expect(
+        chat.getByText("Earlier messages could not be loaded"),
+      ).toHaveCount(0);
+      await chat
+        .getByRole("textbox", { name: "Message Mira" })
+        .fill("hello after scrolling");
+      await chat.getByRole("button", { name: "Send message" }).click();
+      await expect(chat.getByRole("alert")).toContainText(
+        "Live chat isn't enabled yet",
+      );
+      await expect(asked).toHaveCount(12);
+      await expect(chat.getByText("Loading earlier messages…")).toHaveCount(0);
+    } finally {
+      await app.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
