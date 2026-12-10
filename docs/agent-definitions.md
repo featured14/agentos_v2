@@ -376,6 +376,26 @@ selected) is a read-only dependency so `/usr/bin/git` works. An inherited
 standard stream that points at a file outside the allowed paths makes node
 abort at startup. Launch runtimes with pipes or `/dev/null`.
 
+TLS needs the system trust store. Codex verifies certificates with rustls
+fed from Security.framework, which loads the system anchors through securityd
+(`com.apple.SecurityServer`); without it Codex fails every request with
+`invalid peer certificate: UnknownIssuer`. The profile allows that Mach
+service for every runtime. Keychain files (`~/Library/Keychains`,
+`/Library/Keychains`) stay denied and the data protection keychain (`secd`)
+is not reachable, so a sandboxed `security dump-keychain` lists no items.
+`~/Library/Preferences/com.apple.security.plist` (keychain search list and
+default keychain) is write-protected in both modes, so an agent cannot plant
+a default keychain that host programs would later save secrets into.
+Accepted residual risk: through securityd an agent can still lock the user's
+keychains (a nuisance: the user is asked to unlock again), create keychains
+of its own and make the system show unlock or access dialogs for them (the
+typed password goes to securityd, not the agent), and post keychain change
+notifications. Authorization Services (`com.apple.authd`) stay closed, so no
+admin rights or authorization dialogs.
+Claude Code ignores `TMPDIR` for its own temp folder and otherwise uses the
+shared `/tmp/claude-<uid>`, which the sandbox cannot write, so the launcher
+also sets `CLAUDE_CODE_TMPDIR` to the agent's private temp folder.
+
 This slice allows direct outbound IP connections, including local and private
 addresses. It does not implement the broker-only egress release requirement
 above. Do not expose privileged services on reachable network endpoints. The
@@ -385,6 +405,30 @@ cases in `tests/seatbelt.test.ts` require an unconfined macOS host. They skip
 when Seatbelt is absent or the enclosing sandbox prevents nesting.
 Set `AGENTOS_REQUIRE_SEATBELT=1` on the host to make a skipped enforcement
 check a test failure instead.
+
+**Runtime canary.** `tests/runtime-canary.test.ts` runs the installed Codex
+and Claude CLIs under the real profile (workspace mode, throwaway data folder
+under the login's home, removed afterwards). It is opt-in: set
+`AGENTOS_RUNTIME_CANARY=1` on an unconfined macOS host with network access,
+otherwise it skips. Without credentials it checks that each CLI resolves,
+connects and passes TLS by expecting the provider's own rejection of a
+dummy key (Codex `401 Unauthorized` from both `api.openai.com` and the
+ChatGPT backend on `chatgpt.com`, Claude `Invalid API key`). It also counts
+login and System keychain items with `security dump-keychain`, first outside
+the sandbox (must be non-zero) and then inside (must be zero); only counts
+leave the script. A real turn ("canary-ok") runs only for runtimes given a
+dedicated canary credential: `AGENTOS_CANARY_CODEX_AUTH` (path to the
+`auth.json` of a separate sign-in, for example
+`CODEX_HOME=<dir> codex login`), copied into the throwaway data folder for
+the run; a path that resolves into `~/.codex`, `~/Library/Application
+Support` or any `runtime-accounts` folder is refused. If Codex refreshes
+the token during the run, the refreshed copy is deleted with the folder; when
+the provider rotates refresh tokens, sign the canary in again. For Claude,
+`AGENTOS_CANARY_CLAUDE_TOKEN` takes a `claude setup-token` token, passed only
+in the environment. Leftover canary folders (`~/.agentos-runtime-canary-*`)
+from a killed run are deleted when the suite starts. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
+`AGENTOS_CANARY_CODEX_MODEL` and `AGENTOS_CANARY_CLAUDE_MODEL` override the
+defaults (`~/.local/bin/<cli>`, `gpt-5.6-luna`, `claude-haiku-5-5`).
 
 ## Data trust and coordination
 
