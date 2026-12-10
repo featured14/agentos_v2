@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { stopSubtree } from "../agent/subtree";
 import { signalGroup } from "../core/process-group";
 
 export type ProcessOptions = {
@@ -7,11 +8,18 @@ export type ProcessOptions = {
   signal?: AbortSignal;
   timeout?: number;
   stream?: { idleTimeout: number };
+  /** "own" (default): the child leads a new process group, stopped as a
+   *  whole. "inherit": it stays in the caller's group, so the caller's group
+   *  cleanup covers it, and is stopped as a process subtree. Descendants
+   *  that left the subtree are the caller's to sweep from its group. */
+  group?: "own" | "inherit";
 };
 
 export class RuntimeProcessLimit extends Error {}
 
 const outputLimit = 2 * 1024 * 1024;
+/** How long an exited "inherit" child's pipes may stay open (see below). */
+const pipeGraceMs = 1000;
 
 export function session<T>(
   bin: string,
@@ -31,7 +39,7 @@ export function session<T>(
     const child = spawn(bin, args, {
       cwd: options.cwd,
       env: options.env,
-      detached: true,
+      detached: options.group !== "inherit",
       stdio: ["pipe", "pipe", "pipe"],
     });
     let outcome: { value: T } | null | undefined;
@@ -43,7 +51,14 @@ export function session<T>(
     const stop = () => {
       if (ended) return;
       ended = true;
-      if (child.pid !== undefined) signalGroup(child.pid, "SIGKILL");
+      if (child.pid === undefined) return;
+      if (options.group !== "inherit") signalGroup(child.pid, "SIGKILL");
+      else
+        void stopSubtree(
+          child.pid,
+          0,
+          () => child.exitCode === null && child.signalCode === null,
+        ).catch(() => undefined);
     };
     const fail = () => {
       outcome = null;
@@ -99,6 +114,17 @@ export function session<T>(
       }
     });
     child.once("error", fail);
+    if (options.group === "inherit")
+      child.once("exit", () => {
+        // A helper the runtime detached from its tree can keep the pipes
+        // open after the runtime exited, so "close" would never come. The
+        // caller sweeps such helpers from its group; release the pipes.
+        setTimeout(() => {
+          child.stdin.destroy();
+          child.stdout.destroy();
+          child.stderr.destroy();
+        }, pipeGraceMs);
+      });
     child.once("close", (code) => {
       clearTimeout(timer);
       clearTimeout(idle);

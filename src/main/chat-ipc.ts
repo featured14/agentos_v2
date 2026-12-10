@@ -1,313 +1,254 @@
-import { ipcMain } from "electron";
-import { mkdir, realpath, stat } from "node:fs/promises";
-import { join } from "node:path";
-import {
-  runtimeAdapter,
-  unavailableRuntimeLaunch,
-} from "../core/runtime-adapter";
-import type { seatbeltLauncher } from "../core/seatbelt";
-import type { Runtimes } from "../runtimes/module";
+import { ipcMain, type WebContents } from "electron";
+import type { AgentProcess } from "../core/agent-process";
+import type { Supervisor } from "../core/supervisor";
 import {
   chatRequest,
   type ChatEvent,
+  type ChatRequest,
   type SavedChatTurn,
   type TurnEvent,
 } from "../shared/chat";
-import { channels } from "../shared/shell";
+import { channels, type AgentProcessState } from "../shared/shell";
+import type { AgentStatus } from "../shared/status";
 import type { loadStorage } from "../storage/module";
-import { bridge } from "../memory/bridge";
-import {
-  isFollowUp,
-  privateSpans,
-  safeText,
-  type Identity,
-} from "../memory/protocol";
-import type { MemoryService } from "../memory/service";
-import type { Recall } from "../memory/store";
-import { findExecutable } from "./runtime-checks";
 import type { shellAuthorization } from "./agent-ipc";
 
+/** Host settings for a main agent: it runs chat turns, not subagent work. */
+export const chatAgentSettings = {
+  concurrent: 1,
+  queued: 0,
+  termGraceMs: 3000,
+} as const;
+/** How long a send waits for a starting or restarting agent host. */
+const startWaitMs = 15_000;
+const busy = "The agent cannot accept another turn right now.";
+
+type Storage = Pick<
+  ReturnType<typeof loadStorage>,
+  "registry" | "runtimes" | "chatHistory"
+>;
+
+const processState = ({
+  id,
+  state,
+  lastFailure,
+  restarting,
+}: Readonly<AgentStatus>): AgentProcessState => ({
+  agentId: id,
+  state,
+  lastFailure,
+  restarting,
+});
+
+/** Enabled main agents: each runs its chat in its own agent host. */
+async function chatAgents(registry: Storage["registry"]) {
+  const ids = new Set<string>();
+  let after: string | undefined;
+  while (true) {
+    const page = await registry.list(after);
+    for (const { id } of page) {
+      const entry = await registry.get(id);
+      if (entry?.agent.enabled && entry.revision?.definition.kind === "main")
+        ids.add(id);
+    }
+    if (page.length < 100) return ids;
+    after = page.at(-1)?.id;
+  }
+}
+
+/**
+ * Routes chat between the renderer and the agent hosts. Turns run in each
+ * main agent's own process (see src/agent/serve.ts); the kernel only checks
+ * readiness, relays turn events to the window and, if a host dies mid-turn,
+ * records the turn as interrupted.
+ */
 export function installChatIpc(
   authorize: ReturnType<typeof shellAuthorization>,
-  storage: Pick<
-    ReturnType<typeof loadStorage>,
-    "registry" | "runtimes" | "chatSession" | "chatHistory"
-  >,
-  runtimes: Pick<Runtimes, "chatLaunch">,
+  supervisor: Pick<Supervisor, "add" | "get" | "remove" | "ids" | "hooks">,
+  storage: Storage,
   ready: () => boolean,
-  workspaceRoot: string,
-  // The Seatbelt launcher, or undefined while Seatbelt is unavailable. Then
-  // the turn fails closed through unavailableRuntimeLaunch, which the chat
-  // panel shows as "sandbox-unavailable" (not enabled yet).
-  sandbox: () => ReturnType<typeof seatbeltLauncher> | undefined = () =>
-    undefined,
-  memory?: { service: MemoryService; script: string },
+  /** Whether the Seatbelt check passed. Otherwise turns fail closed. */
+  sandbox: () => boolean = () => false,
+  sender?: WebContents,
 ) {
-  const active = new Map<
-    string,
-    { turnId: string; abort: AbortController; work: Promise<void> }
-  >();
+  type Active = ChatRequest & {
+    sentAt: number;
+    text: string;
+    activities: Map<string, SavedChatTurn["activities"][number]>;
+    started: boolean;
+    finished: boolean;
+    canceled: boolean;
+    agent?: AgentProcess;
+    emit(event: TurnEvent): void;
+    work?: Promise<void>;
+  };
+  const active = new Map<string, Active>();
   // Agents being deleted: they accept no new turns.
   const held = new Set<string>();
+
+  supervisor.hooks.onTurn = (agentId, { turnId, event }) => {
+    const turn = active.get(agentId);
+    if (turn?.turnId !== turnId || turn.finished) return;
+    if (event.type === "start") turn.started = true;
+    if (event.type === "delta") turn.text += event.text;
+    if (event.type === "activity") {
+      const { id, kind, phase } = event;
+      turn.activities.set(id, { id, kind, phase });
+    }
+    if (["final", "error", "interrupted"].includes(event.type))
+      turn.finished = true;
+    turn.emit(event);
+  };
+  supervisor.hooks.onStatus = (status) => {
+    if (sender && !sender.isDestroyed())
+      sender.send(channels.agentProcessEvent, processState(status));
+  };
+
+  /** The agent's running host, started on demand for an enabled main agent. */
+  async function open(agentId: string) {
+    let agent = supervisor.get(agentId);
+    if (!agent) {
+      const entry = await storage.registry.get(agentId);
+      if (
+        !entry?.agent.enabled ||
+        entry.revision?.definition.kind !== "main" ||
+        held.has(agentId)
+      )
+        return undefined;
+      agent =
+        supervisor.get(agentId) ?? supervisor.add(agentId, chatAgentSettings);
+    }
+    return (await agent.whenRunning(startWaitMs)) ? agent : undefined;
+  }
+
+  function cancel(turn: Active) {
+    turn.canceled = true;
+    void turn.agent
+      ?.request({ type: "turn.cancel", turnId: turn.turnId })
+      .catch(() => undefined);
+  }
+
+  let syncing: Promise<void> = Promise.resolve();
+  /** Starts a host for every enabled main agent and stops the others. */
+  function sync() {
+    syncing = syncing.then(async () => {
+      if (!ready()) return;
+      const ids = await chatAgents(storage.registry).catch(() => undefined);
+      if (!ids) return;
+      for (const id of ids)
+        if (!supervisor.get(id) && !held.has(id))
+          supervisor.add(id, chatAgentSettings);
+      await Promise.all(
+        supervisor.ids
+          .filter((id) => !ids.has(id) && !active.has(id))
+          .map((id) => supervisor.remove(id).catch(() => undefined)),
+      );
+    });
+    return syncing;
+  }
+
   ipcMain.handle(channels.chatHistory, (event, ...args: unknown[]) => {
     authorize(event, args, 1);
     return storage.chatHistory(chatRequest.shape.agentId.parse(args[0]));
   });
   ipcMain.handle(channels.chatSend, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
-    const { agentId, turnId, prompt, retryId, noMemory } = chatRequest.parse(
-      args[0],
-    );
+    const request = chatRequest.parse(args[0]);
+    const { agentId, turnId } = request;
     const frame = event.senderFrame;
     const frameUrl = frame?.url;
-    const emit = (value: TurnEvent) => {
-      if (
-        frame &&
-        !event.sender.isDestroyed() &&
-        frame === event.sender.mainFrame &&
-        frame.url === frameUrl
-      ) {
-        const payload: ChatEvent = { agentId, turnId, ...value };
-        frame.send(channels.chatEvent, payload);
-      }
-    };
-    if (!ready() || active.has(agentId) || held.has(agentId)) {
-      throw new Error("The agent cannot accept another turn right now.");
-    }
-    const abort = new AbortController();
-    const sentAt = Date.now();
-    const activities = new Map<
-      string,
-      Extract<TurnEvent, { type: "activity" }>
-    >();
-    let started = false;
-    let text = "";
-    let terminal:
-      Extract<TurnEvent, { type: "error" | "interrupted" }> | undefined;
-    const transcript = (reply: string): SavedChatTurn => ({
-      turnId,
-      prompt,
-      ...(noMemory && { noMemory: true as const }),
-      text: reply,
-      sentAt,
-      repliedAt: Date.now(),
-      activities: [...activities.values()].map(({ id, kind, phase }) => ({
-        id,
-        kind,
-        phase,
-      })),
-    });
-    const work = (async () => {
-      let stage = "setup";
-      let broker: Awaited<ReturnType<typeof bridge>> | undefined;
-      try {
-        const entry = await storage.registry.get(agentId);
-        abort.signal.throwIfAborted();
-        const revision = entry?.revision;
-        const config = revision?.definition.config;
+    if (!ready() || active.has(agentId) || held.has(agentId))
+      throw new Error(busy);
+    const turn: Active = {
+      ...request,
+      sentAt: Date.now(),
+      text: "",
+      activities: new Map(),
+      started: false,
+      finished: false,
+      canceled: false,
+      emit(value) {
         if (
-          !entry?.agent.enabled ||
-          revision?.definition.kind !== "main" ||
-          !config
-        )
-          throw new Error("Agent is not configured.");
-        const accountId = config.accountId;
-        const target = accountId
-          ? await runtimes.chatLaunch({
-              runtime: config.runtime,
-              accountId,
-              model: config.model,
-              effort: config.effort,
-            })
-          : undefined;
-        abort.signal.throwIfAborted();
-        if (!target || !accountId) {
-          emit({
-            type: "error",
-            code: "runtime-disconnected",
-            message: "Connect a runtime account to start chatting.",
-          });
+          frame &&
+          !event.sender.isDestroyed() &&
+          frame === event.sender.mainFrame &&
+          frame.url === frameUrl
+        ) {
+          const payload: ChatEvent = { agentId, turnId, ...value };
+          frame.send(channels.chatEvent, payload);
+        }
+      },
+    };
+    active.set(agentId, turn);
+    const work = (async () => {
+      const agent = await open(agentId).catch(() => undefined);
+      if (turn.canceled) {
+        turn.emit({ type: "interrupted", beforeStart: true });
+        return;
+      }
+      if (!agent) throw new Error(busy);
+      turn.agent = agent;
+      try {
+        await agent.request(
+          { type: "turn.start", request, sandbox: sandbox() },
+          null,
+        );
+      } catch {
+        if (turn.finished) return;
+        // The host died or dropped the turn. If it saved the turn before
+        // dying, report what was saved so the chat matches its history.
+        turn.finished = true;
+        const saved = (await storage.chatHistory(agentId).catch(() => [])).find(
+          (entry) => entry.turnId === turnId,
+        );
+        if (saved) {
+          turn.emit(
+            !saved.state
+              ? { type: "final", text: saved.text }
+              : saved.state === "interrupted"
+                ? { type: "interrupted" }
+                : {
+                    type: "error",
+                    message:
+                      saved.error ?? "The runtime did not complete the turn.",
+                  },
+          );
           return;
         }
-        const revisionId = revision.id;
-        const selected = config.folders[0]?.path;
-        const workspace = selected ?? join(workspaceRoot, agentId);
-        if (!selected) await mkdir(workspace, { recursive: true, mode: 0o700 });
-        const cwd = await realpath(workspace);
-        if ((selected && cwd !== selected) || !(await stat(cwd)).isDirectory())
-          throw new Error("Agent workspace changed.");
-        const binding = JSON.stringify([
-          revisionId,
-          config.runtime,
-          config.accountId,
-          cwd,
-          ...(noMemory ? ["memory-off"] : []),
-        ]);
-        const sessionId = await storage.chatSession(agentId, binding);
-        stage = "sandbox launcher";
-        const prepare = sandbox();
-        const node =
-          prepare && memory && !noMemory
-            ? await findExecutable("node")
-            : undefined;
-        const memoryBridge =
-          node && memory
-            ? {
-                command: await realpath(node),
-                script: await realpath(memory.script),
-              }
-            : undefined;
-        const prepared = prepare
-          ? await prepare({
-              ...target,
-              agentId,
-              accountId,
-              cwd,
-              folders: config.folders,
-              fullAccess: config.fullAccess,
-              bridgeFiles: memoryBridge
-                ? [memoryBridge.command, memoryBridge.script]
-                : undefined,
-            })
-          : { launch: unavailableRuntimeLaunch, env: {} };
-        if (!ready()) throw new Error("Chat execution is no longer ready.");
-        const who: Identity = {
-          agentId,
-          turnId,
-          session: sessionId ?? turnId,
-          origin: "user",
-          runtime: config.runtime,
-          model: config.model,
-          grants: config.memoryGrants ?? [],
-        };
-        let recalled: Recall | undefined;
-        if (prepare && memory && !noMemory) {
-          stage = "memory";
-          const history = async () =>
-            (await storage.chatHistory(agentId)).filter(
-              (turn) => !turn.noMemory,
-            );
-          const clean = safeText(prompt);
-          const preceding = isFollowUp(clean)
-            ? (await history()).at(-1)
-            : undefined;
-          const prior = preceding
-            ? safeText(
-                preceding.text,
-                privateSpans(preceding.prompt).map((span) => span.value),
-              )
-            : "";
-          recalled = await memory.service
-            .recall(who, clean, prior)
-            .catch(() => undefined);
-          if (memoryBridge)
-            broker = await bridge(
-              memory.service,
-              who,
-              history,
-              privateSpans(prompt).map((span) => span.value),
-            );
-          // M2 hook: enqueue explicit-save detection from the trusted user turn here.
+        // Otherwise keep what was streamed.
+        if (!turn.started) {
+          turn.emit({ type: "interrupted", beforeStart: true });
+          return;
         }
-        stage = "runtime";
-        const result = await runtimeAdapter(
-          config.runtime,
-          prepared.launch,
-        ).run(
-          {
-            ...target,
-            env: { ...prepared.env, ...broker?.env },
-            memoryBridge: broker ? memoryBridge : undefined,
-            model: config.model,
-            effort: config.effort,
-            context: { agentId, revisionId, cwd },
-            prompt:
-              (!sessionId && config.persona ? config.persona + "\n\n" : "") +
-              (recalled?.prompt ?? "") +
-              prompt,
-            sessionId: sessionId ?? undefined,
-            signal: abort.signal,
-          },
-          (value) => {
-            if (value.type === "start") {
-              started = true;
-              if (memory && recalled)
-                void memory.service
-                  .call({ kind: "log", who, value: recalled })
-                  .catch(() => undefined);
-            }
-            if (value.type === "delta") text += value.text;
-            if (value.type === "activity") activities.set(value.id, value);
-            if (value.type === "error" || value.type === "interrupted")
-              terminal = value;
-            else if (value.type !== "final") emit(value);
-          },
-        );
-        broker?.close();
-        if (result) {
-          if (memory && recalled && !sessionId)
-            void memory.service
-              .call({
-                kind: "log",
-                who: { ...who, session: result.sessionId },
-                value: recalled,
-              })
-              .catch(() => undefined);
-          await storage.runtimes.write({
-            type: "runtime.chat.save",
+        await storage.runtimes
+          .write({
+            type: "runtime.chat.record",
             agentId,
-            binding,
-            sessionId: result.sessionId,
-            turn: transcript(result.text),
-            ...(retryId && { retryId }),
-          });
-          emit({ type: "final", text: result.text });
-        } else if (terminal) {
-          if (terminal.type === "interrupted" && !started) {
-            emit({ type: "interrupted", beforeStart: true });
-            return;
-          }
-          if (terminal.type === "interrupted" || !terminal.code) {
-            await storage.runtimes.write({
-              type: "runtime.chat.record",
-              agentId,
-              ...(retryId && { retryId }),
-              turn: {
-                ...transcript(text),
-                state:
-                  terminal.type === "interrupted" ? "interrupted" : "failed",
-                ...(terminal.type === "error" && { error: terminal.message }),
-              },
-            });
-          }
-          emit(terminal);
-        }
-      } catch (error) {
-        // Main-process diagnostics only: the error message, never the turn
-        // environment, prompt or runtime output. The renderer keeps the
-        // generic message below.
-        if (!abort.signal.aborted)
-          console.error(
-            `Agent turn failed during ${stage}:`,
-            error instanceof Error ? error.message : "Unknown error",
-          );
-        emit(
-          abort.signal.aborted
-            ? { type: "interrupted", ...(!started && { beforeStart: true }) }
-            : {
-                type: "error",
-                ...(!started && { code: "turn-unavailable" }),
-                message:
-                  "The agent turn could not complete. Check the workspace, runtime and storage.",
-              },
-        );
-      } finally {
-        broker?.close();
-        active.delete(agentId);
+            ...(turn.retryId && { retryId: turn.retryId }),
+            turn: {
+              turnId,
+              prompt: turn.prompt,
+              ...(turn.noMemory && { noMemory: true as const }),
+              text: turn.text,
+              sentAt: turn.sentAt,
+              repliedAt: Date.now(),
+              activities: [...turn.activities.values()],
+              state: "interrupted",
+            },
+          })
+          .catch(() => undefined);
+        turn.emit({ type: "interrupted" });
       }
     })();
-    active.set(agentId, { turnId, abort, work });
-    await work;
+    turn.work = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    try {
+      await work;
+    } finally {
+      active.delete(agentId);
+    }
   });
   ipcMain.handle(channels.chatInterrupt, (event, ...args: unknown[]) => {
     authorize(event, args, 2);
@@ -315,20 +256,48 @@ export function installChatIpc(
       .pick({ agentId: true, turnId: true })
       .parse({ agentId: args[0], turnId: args[1] });
     const turn = active.get(agentId);
-    if (turn?.turnId === turnId) turn.abort.abort();
+    if (turn?.turnId === turnId) cancel(turn);
+  });
+  ipcMain.handle(channels.agentProcess, (event, ...args: unknown[]) => {
+    authorize(event, args, 1);
+    const agent = supervisor.get(chatRequest.shape.agentId.parse(args[0]));
+    return agent ? processState(agent.status) : null;
+  });
+  ipcMain.handle(channels.agentRestart, (event, ...args: unknown[]) => {
+    authorize(event, args, 1);
+    const agentId = chatRequest.shape.agentId.parse(args[0]);
+    if (!ready() || held.has(agentId)) return false;
+    return supervisor.get(agentId)?.restart() ?? false;
   });
   return {
+    sync,
     async stop() {
-      for (const turn of active.values()) turn.abort.abort();
+      for (const turn of active.values()) cancel(turn);
       await Promise.all([...active.values()].map(({ work }) => work));
     },
-    /** Stops the agent's running turn and refuses new ones until `release`. */
+    /** Stops the agent's running turn and its host, and refuses new turns
+     *  until `release`. Rejects, and holds nothing, if the host could not
+     *  be stopped. */
     async hold(agentId: string) {
       held.add(agentId);
-      const turn = active.get(agentId);
-      turn?.abort.abort();
-      await turn?.work;
-      return () => held.delete(agentId);
+      const release = () => {
+        held.delete(agentId);
+        void sync();
+      };
+      try {
+        const turn = active.get(agentId);
+        if (turn) {
+          cancel(turn);
+          await turn.work;
+        }
+        // Fails if the host's group could not be confirmed stopped; then
+        // the agent must not be deleted.
+        await supervisor.remove(agentId);
+      } catch (error) {
+        release();
+        throw error;
+      }
+      return release;
     },
   };
 }

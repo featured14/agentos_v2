@@ -4,6 +4,7 @@ import { registryReplies, registryRequest } from "../agent-registry/protocol";
 
 import {
   chatSession,
+  chatTimes,
   runtimeRequest,
   runtimeList,
   runtimeWrite,
@@ -24,6 +25,7 @@ export const storageReply = z.union([
   runtimeWrite,
   chatSession,
   chatHistory,
+  chatTimes,
   z.null(),
 ]);
 export const storageEvent = z.enum([

@@ -19,18 +19,35 @@ type Pending<T> = {
   reject: (error: Error) => void;
 };
 
-export class Bus<Request, Reply, Event> {
+/**
+ * One side of a private duplex connection. `Request`, `Reply` and `Event` are
+ * what this side calls, receives in reply and emits. By default the peer uses
+ * the same request and reply types; pass `inboundSchema` when the peer's
+ * requests differ (for example an agent host calling back into the kernel).
+ */
+export class Bus<
+  Request,
+  Reply,
+  Event,
+  Inbound = Request,
+  InboundReply = Reply,
+> {
   private pending = new Map<string, Pending<Reply>>();
   private closed = false;
-  onRequest?: (request: Request) => Reply | Promise<Reply>;
+  onRequest?: (request: Inbound) => InboundReply | Promise<InboundReply>;
   onEvent?: (event: Event) => void;
+  private inboundSchema: z.ZodType<Inbound>;
 
   constructor(
     private send: (frame: Frame) => void,
-    private requestSchema: z.ZodType<Request>,
+    requestSchema: z.ZodType<Request>,
     private replySchema: z.ZodType<Reply>,
     private eventSchema: z.ZodType<Event>,
-  ) {}
+    inboundSchema?: z.ZodType<Inbound>,
+  ) {
+    this.inboundSchema =
+      inboundSchema ?? (requestSchema as unknown as z.ZodType<Inbound>);
+  }
 
   call(data: Request, timeoutMs: number | null = 3000): Promise<Reply> {
     if (this.closed || this.pending.size >= 64)
@@ -77,7 +94,7 @@ export class Bus<Request, Reply, Event> {
       const event = this.eventSchema.safeParse(frame.data);
       if (event.success) this.onEvent?.(event.data);
     } else if (frame.kind === "request") {
-      const request = this.requestSchema.safeParse(frame.data);
+      const request = this.inboundSchema.safeParse(frame.data);
       try {
         if (!request.success || !this.onRequest)
           throw new Error("Invalid request");

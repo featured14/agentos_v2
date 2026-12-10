@@ -3,7 +3,7 @@ import {
   controlCommand,
   type AgentSettingsInput,
 } from "../shared/agent-protocol";
-import { AgentProcess } from "./agent-process";
+import { AgentProcess, type AgentHooks } from "./agent-process";
 
 export class Supervisor {
   private agents = new Map<string, AgentProcess>();
@@ -12,19 +12,38 @@ export class Supervisor {
   constructor(
     private executable: string,
     private entry: string,
+    readonly hooks: AgentHooks = {},
   ) {}
 
+  /** Registers an agent host. Once the supervisor runs, it starts at once. */
   add(id: string, settings: AgentSettingsInput): AgentProcess {
-    if (this.agents.has(id) || this.running)
-      throw new Error("Cannot register agent");
+    if (this.agents.has(id)) throw new Error("Cannot register agent");
     const agent = new AgentProcess(
       id,
       agentSettings.parse(settings),
       this.executable,
       this.entry,
+      this.hooks,
     );
     this.agents.set(id, agent);
+    if (this.running) agent.restart();
     return agent;
+  }
+
+  get(id: string): AgentProcess | undefined {
+    return this.agents.get(id);
+  }
+
+  get ids() {
+    return [...this.agents.keys()];
+  }
+
+  /** Stops an agent host and forgets it. */
+  async remove(id: string): Promise<void> {
+    const agent = this.agents.get(id);
+    if (!agent) return;
+    await agent.stop();
+    if (this.agents.get(id) === agent) this.agents.delete(id);
   }
 
   get status() {

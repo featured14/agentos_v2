@@ -1,24 +1,70 @@
 # AgentOS v2 core
 
 ```text
-React setup shell → sandboxed preload → Electron kernel
-                                           ├─ module registry and lifecycle
-                                           ├─ async bus → storage worker → SQLite
-                                           └─ process supervisor
-                                                ├─ IPC → agent A (POSIX group A)
-                                                │         └─ run children
-                                                └─ IPC → agent B (POSIX group B)
-                                                          └─ run children
+React shell → sandboxed preload → Electron kernel (main process)
+                                     ├─ window, preload IPC routing, startup checks
+                                     ├─ credentials (safeStorage), runtime accounts
+                                     ├─ storage worker thread → SQLite (only writer)
+                                     ├─ memory worker thread → memory store, Memory page views
+                                     │     └─ embedder child (nice 10)
+                                     └─ process supervisor
+                                          ├─ IPC → agent host A (POSIX group A)
+                                          │         ├─ chat turns, recall, memory MCP bridge
+                                          │         ├─ runtime CLI (own group, reported to kernel)
+                                          │         └─ subagent run children
+                                          └─ IPC → agent host B (POSIX group B) …
 ```
 
-The kernel owns composition, lifecycle and the status and stop endpoints. The
-shell uses the agent registry to save and activate definitions. Activation does
-not start a process. When launched by the supervisor, agent hosts execute in separate Node-mode
-children, not Electron utility processes, because Node spawn supports detached
-POSIX process groups. Subagents inherit the agent's group.
+The kernel owns the window, the preload IPC handlers, composition, lifecycle,
+the single storage writer, credentials and the memory engine. It does not run
+chat turns. The supervisor starts one agent host per enabled main agent: when
+startup checks pass, when an agent is activated, and on demand at its first
+message. Deleting an agent stops its host. Agent hosts execute in separate
+Node-mode children (`ELECTRON_RUN_AS_NODE`), not Electron utility processes,
+because Node spawn supports detached POSIX process groups, which the process
+controls below depend on. Subagents inherit the agent's group.
 There is no shared application state between agent hosts. This is crash isolation for trusted code, not an OS security sandbox. Processes that
 change groups or sessions can escape group cleanup. Do not onboard
 untrusted executables on this basis.
+
+## Chat in the agent host
+
+The renderer still sends `shell:chat-send` to the kernel. The kernel checks
+readiness and that the agent is an enabled main agent, starts its host if
+needed, and forwards the turn (`turn.start`, with whether the Seatbelt check
+passed). The host (`src/agent/serve.ts`, `src/agent/chat-turn.ts`) resolves
+the agent's definition, session and workspace, injects recall, serves the
+memory MCP listener, spawns the runtime CLI through the Seatbelt launcher,
+parses its output and saves the turn. Stream deltas are coalesced in the host
+(30 ms or 4 KiB) before they cross to the kernel, which relays every event to
+the window unchanged. `shell:chat-interrupt` becomes `turn.cancel`.
+
+The host reaches kernel-owned state only through typed host requests
+(`src/agent/protocol.ts`), served by `src/main/agent-services.ts`: its own
+agent's registry entry, chat session, history and chat writes; the launch
+target of the account bound to its active definition (including the account
+credential, which the turn needs in the CLI's environment); and memory
+`recall`, `tool` and `log` calls under its own agent's non-operator identity.
+The kernel adds the agent ID to every storage call and rejects identities for
+any other agent, so no database is opened by a second writer.
+
+The runtime CLI runs inside the agent host's process group, so the host's
+group cleanup always covers it and its tools; an interrupt stops the CLI's
+process subtree. After every turn, and before the turn settles, the host
+stops anything else left in its group (helpers a runtime detached from its
+tree); if that cannot be confirmed, it ends its whole group and the supervisor
+restarts it. A chat host therefore runs no subagent work. If a host dies, the supervisor reaps its group, other agents
+keep running, and the host restarts within its budget. The kernel reports the
+in-flight turn as saved if the host had already saved it, and otherwise saves
+it as interrupted with what had streamed. Agent deletion fails, and leaves the
+agent in place, if the host's group cannot be confirmed stopped. Memory calls
+use the grants of the agent's active definition, not the host's claim. The chat panel shows
+"Agent restarting" or, once the budget is spent, "Agent stopped" with a
+Restart button (`shell:agent-process`, `shell:agent-restart` and the
+`shell:agent-process-event` push).
+
+The startup Seatbelt probe runs asynchronously, so it never blocks the
+kernel's event loop.
 
 ## Module and bus contracts
 
@@ -46,7 +92,7 @@ restart. An agent's validated `termGraceMs` setting defaults to 3000 ms and
 applies to agents and subagents. Crash recovery checks that no live group
 members remain before restarting, including when a signal probe fails for a
 group that contains only zombies. An agent host that loses IPC kills its own
-group. The agent's `maxRestarts` budget defaults to two and resets after 30
+group, which includes its runtime CLIs. The agent's `maxRestarts` budget defaults to two and resets after 30
 seconds of readiness. A manually stopped or exhausted agent can be restarted
 from the UI or bus once cleanup is confirmed.
 

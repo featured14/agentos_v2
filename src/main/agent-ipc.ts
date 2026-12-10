@@ -51,6 +51,8 @@ export function installAgentIpc(
     /** Stops the agent's running turn and refuses new ones until released. */
     hold(agentId: string): Promise<() => void>;
     removeMemory?(agentId: string): Promise<unknown>;
+    /** Called after an agent was activated, to start its agent process. */
+    activated?(agentId: string): void;
     /** Moves a folder to the macOS Trash. */
     trash(path: string): Promise<void>;
   },
@@ -317,6 +319,7 @@ export function installAgentIpc(
               }
               completed = parsed.data;
               await media.discardStaged();
+              removal.activated?.(id);
               return { agent };
             },
           )) ?? {

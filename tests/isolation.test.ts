@@ -285,8 +285,8 @@ it("cleans up its subagent when the host loses its parent connection without sup
       type: "ready",
     });
     let subagent: number | undefined;
-    bus.onEvent = ({ subagents }) => {
-      subagent = subagents[0]?.pid;
+    bus.onEvent = (event) => {
+      if ("subagents" in event) subagent = event.subagents[0]?.pid;
     };
     await bus.call({ ...idle, count: 1 });
     const host = child.pid;

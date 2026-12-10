@@ -44,7 +44,7 @@ import {
 } from "./components/ui/tooltip";
 import { AgentAvatar, Notice } from "./ui/feedback";
 import { useAgentAvatar } from "./avatar-asset";
-import type { useChat } from "./use-chat";
+import { useAgentProcess, type useChat } from "./use-chat";
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
@@ -241,6 +241,10 @@ export function ChatPanel({
 }) {
   const { turns, history, draft, unavailable } = chat;
   const avatar = useAgentAvatar(agent);
+  const agentProcess = useAgentProcess(agent.id);
+  const stopped = agentProcess.stopped;
+  // Offline with no automatic restart left: only a manual restart helps.
+  const halted = stopped?.state === "offline" && !stopped.restarting;
   // Recall entries per turn, for the traces, looked up by exact turn in
   // batches the IPC accepts. Reloaded after engine activity and when a turn
   // starts or ends: the host logs a turn's recall once the runtime starts it.
@@ -458,6 +462,32 @@ export function ChatPanel({
         }}
       >
         <AnimatePresence initial={false}>
+          {stopped && (
+            <Fold key="process" className="pb-2.5">
+              <Notice icon={<TriangleAlert />} tone="warning" alert>
+                <p className="font-semibold">
+                  {halted ? "Agent stopped" : "Agent restarting"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {halted
+                    ? "The agent's process stopped unexpectedly. Restart it to keep chatting."
+                    : "The agent's process stopped unexpectedly and is restarting."}{" "}
+                  Your draft is safe.
+                </p>
+                {halted && (
+                  <Button
+                    className="mt-2"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={agentProcess.restart}
+                  >
+                    Restart agent
+                  </Button>
+                )}
+              </Notice>
+            </Fold>
+          )}
           {unavailable && (
             <Fold key="unavailable" className="pb-2.5">
               <Notice icon={<PlugZap />} tone="warning" alert>

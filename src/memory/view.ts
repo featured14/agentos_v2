@@ -1,14 +1,17 @@
+import { randomUUID } from "node:crypto";
 import type {
   MemoryAgentSummary,
   MemoryHealth,
   MemoryKind,
   MemoryRecord,
   MemoryRevision,
+  MemoryViewRequest,
+  MemoryViewResponse,
   RecallEntry,
   RecallItem,
 } from "../shared/memory";
-import { queryTerms } from "../memory/protocol";
-import type { Memory, Recall } from "../memory/store";
+import { queryTerms, type Identity } from "./protocol";
+import type { Memory, Recall, Store } from "./store";
 
 /** A recall log row with the agent it belongs to. */
 export type LogRow = { agentId: string; turn: string; recall: Recall };
@@ -273,4 +276,98 @@ export function shapeRevisions(
         ? "user"
         : (names.get(row.provenance.author ?? "") ?? "Another agent"),
   }));
+}
+
+/** The Memory UI's identity for an agent: an operator, never a chat turn. */
+export function operator(
+  agentId: string,
+  grants: Identity["grants"],
+  turnId: string = randomUUID(),
+): Identity {
+  return {
+    agentId,
+    turnId,
+    session: randomUUID(),
+    origin: "user",
+    operator: true,
+    runtime: "app",
+    model: "none",
+    grants,
+  };
+}
+
+/** Recall log entries read per agent for the views. */
+const logLimit = 500;
+
+/** A Memory page view, gathered and shaped next to the store (in the memory
+ *  worker) so the kernel only forwards the result. */
+export type ViewInput = {
+  request: MemoryViewRequest;
+  /** The enabled main agents in view, from the registry. */
+  agents: MemoryAgentSummary[];
+  /** When each relevant turn was sent: [turn ID, sentAt]. */
+  times: [string, number][];
+};
+
+export function memoryView(
+  store: Pick<Store, "list" | "logs" | "profile" | "engine" | "revisions">,
+  { request, agents, times: pairs }: ViewInput,
+): MemoryViewResponse[keyof MemoryViewResponse] {
+  const times = new Map(pairs);
+  const gather = (turns?: string[]) => {
+    const stores: { agentId: string; memories: Memory[] }[] = [];
+    const rows: LogRow[] = [];
+    for (const agent of agents) {
+      const who = operator(agent.id, agent.grants);
+      stores.push({ agentId: agent.id, memories: store.list(who) });
+      rows.push(
+        ...store
+          .logs(who, turns ? turns.length : logLimit, turns)
+          .map((row) => ({ ...row, agentId: agent.id })),
+      );
+    }
+    return { stores, rows };
+  };
+  switch (request.kind) {
+    case "library": {
+      const { stores, rows } = gather();
+      return {
+        agents,
+        memories: shapeLibrary(agents, stores, recallUsage(rows, times)),
+        ...(request.agentId && {
+          profile: store.profile(operator(request.agentId, agents[0]!.grants)),
+        }),
+      };
+    }
+    case "recalls": {
+      const { stores, rows } = gather(request.turnIds);
+      const titles = new Map(
+        stores.flatMap(({ memories }) =>
+          memories.map((entry) => [entry.id, entry] as const),
+        ),
+      );
+      return rows
+        .map((row) => shapeRecall(row, titles, times))
+        .sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
+    }
+    case "health": {
+      const { stores, rows } = gather();
+      return shapeHealth(
+        agents,
+        shapeLibrary(agents, stores, recallUsage(rows, times)),
+        rows,
+        store.engine(),
+      );
+    }
+    case "revisions": {
+      const [agent] = agents;
+      return shapeRevisions(
+        store.revisions(
+          operator(agent!.id, agent!.grants),
+          request.id,
+        ) as Parameters<typeof shapeRevisions>[0],
+        new Map([[agent!.id, agent!.name]]),
+      );
+    }
+  }
 }
