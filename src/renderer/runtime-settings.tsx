@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Bot, KeyRound, Plus } from "lucide-react";
+import { Bot, EllipsisVertical, KeyRound, Plus } from "lucide-react";
 import {
   connectedAccounts,
   initialSelection,
@@ -9,17 +9,18 @@ import {
   type RuntimeState,
 } from "../shared/runtimes";
 import { Card } from "./components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./components/ui/dropdown-menu";
 import { Badge, Notice } from "./ui/feedback";
-import { Button, Field, Input } from "./ui/controls";
+import { Button, Field, IconButton, Input } from "./ui/controls";
 import { ModelFields } from "./model-fields";
 
-const sections = [
-  "Runtimes & Accounts",
-  "General",
-  "Appearance",
-  "Storage",
-  "About",
-];
+const sections = ["Accounts", "General", "Appearance", "Storage", "About"];
 const statusText = {
   connected: "Connected",
   "needs-sign-in": "Needs sign-in",
@@ -84,7 +85,7 @@ export function RuntimeSettings({
       </nav>
       <div className="settings-content stack">
         <header className="stack">
-          <h2>Runtimes &amp; Accounts</h2>
+          <h2>Accounts</h2>
           <p className="muted">Connect the accounts your local agents use.</p>
         </header>
         {error && (
@@ -126,27 +127,6 @@ export function RuntimeSettings({
                     {detected?.version ? `v${detected.version}` : "Unavailable"}
                   </Badge>
                 </div>
-                {preferred && (
-                  <div className="runtime-defaults stack">
-                    <h4>Defaults for new agents</h4>
-                    <ModelFields
-                      prefix="Default "
-                      models={preferred.models}
-                      choice={initialSelection(
-                        preferred,
-                        state.defaults[runtime],
-                      )}
-                      disabled={locked}
-                      change={(selection) =>
-                        void action({ type: "selection", runtime, selection })
-                      }
-                    />
-                    <p className="caption muted">
-                      Applies to new selections only. Existing agents keep their
-                      assigned account and model.
-                    </p>
-                  </div>
-                )}
                 <div className="row spread">
                   <h4>Accounts</h4>
                   <Button
@@ -238,58 +218,113 @@ export function RuntimeSettings({
                   <p className="small muted">No accounts connected.</p>
                 )}
                 {entries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="runtime-account stack"
-                    aria-label={entry.label}
-                  >
-                    <div className="row spread runtime-card-head">
-                      <div>
+                  <div key={entry.id} className="runtime-account">
+                    <div className="row">
+                      <div className="min-w-0 flex-1 truncate">
                         <strong>{entry.label}</strong>
                         {(entry.identity || entry.plan) && (
-                          <p className="caption muted">
+                          <span className="ml-2 caption muted">
                             {[entry.identity, entry.plan]
                               .filter(Boolean)
                               .join(" · ")}
-                          </p>
+                          </span>
                         )}
                       </div>
-                      <div className="row">
-                        {entry.isDefault && <Badge>Default</Badge>}
-                        <Badge
-                          tone={
-                            entry.status === "connected" && detected?.version
-                              ? state.checking.includes(entry.id)
-                                ? "pass"
-                                : "success"
-                              : "warning"
-                          }
-                        >
-                          {state.checking.includes(entry.id)
-                            ? "Checking"
-                            : !detected?.version
-                              ? "CLI unavailable"
-                              : statusText[entry.status]}
-                        </Badge>
-                      </div>
+                      {entry.isDefault && <Badge>Default</Badge>}
+                      <Badge
+                        tone={
+                          entry.status === "connected" && detected?.version
+                            ? state.checking.includes(entry.id)
+                              ? "pass"
+                              : "success"
+                            : "warning"
+                        }
+                      >
+                        {state.checking.includes(entry.id)
+                          ? "Checking"
+                          : !detected?.version
+                            ? "CLI unavailable"
+                            : statusText[entry.status]}
+                      </Badge>
+                      <DropdownMenu modal={false}>
+                        <DropdownMenuTrigger asChild disabled={locked}>
+                          <IconButton
+                            aria-label={`Actions for ${entry.label}`}
+                            icon={<EllipsisVertical />}
+                          />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              void action({ type: "recheck", id: entry.id })
+                            }
+                          >
+                            Re-check
+                          </DropdownMenuItem>
+                          {entry.status === "connected" ? (
+                            <>
+                              <DropdownMenuItem
+                                disabled={!detected?.version}
+                                onSelect={() =>
+                                  void action({ type: "refresh", id: entry.id })
+                                }
+                              >
+                                Refresh models
+                              </DropdownMenuItem>
+                              {!entry.isDefault && (
+                                <DropdownMenuItem
+                                  disabled={!detected?.version}
+                                  onSelect={() =>
+                                    void action({
+                                      type: "default",
+                                      id: entry.id,
+                                    })
+                                  }
+                                >
+                                  Set as default
+                                </DropdownMenuItem>
+                              )}
+                            </>
+                          ) : (
+                            <DropdownMenuItem
+                              disabled={!detected?.version}
+                              onSelect={() =>
+                                void action({ type: "reconnect", id: entry.id })
+                              }
+                            >
+                              Reconnect
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          {entry.status === "connected" && (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() =>
+                                setPendingRemove({
+                                  id: entry.id,
+                                  action: "sign-out",
+                                })
+                              }
+                            >
+                              Sign out
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() =>
+                              setPendingRemove({
+                                id: entry.id,
+                                action: "remove",
+                              })
+                            }
+                          >
+                            Remove
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
-                    <p className="caption muted">
-                      Last checked{" "}
-                      <time dateTime={entry.checkedAt}>
-                        {new Date(entry.checkedAt).toLocaleString()}
-                      </time>
-                    </p>
-                    {entry.status === "connected" && (
-                      <p className="caption muted">
-                        {entry.modelError
-                          ? entry.models.length
-                            ? "Refresh failed · showing cached models"
-                            : "Model catalog unavailable"
-                          : `${entry.models.length} models from runtime`}
-                      </p>
-                    )}
-                    {pendingRemove?.id === entry.id ? (
-                      <div className="stack">
+                    {pendingRemove?.id === entry.id && (
+                      <div className="stack mt-2">
                         <p className="small">
                           This removes the local credentials. Any agent assigned
                           to this account will need it reconnected and will not
@@ -304,6 +339,7 @@ export function RuntimeSettings({
                             Keep account
                           </Button>
                           <Button
+                            variant="destructive"
                             disabled={locked}
                             onClick={() =>
                               void action({
@@ -319,87 +355,25 @@ export function RuntimeSettings({
                           </Button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="row runtime-actions">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={locked}
-                          onClick={() =>
-                            void action({ type: "recheck", id: entry.id })
-                          }
-                        >
-                          Re-check
-                        </Button>
-                        {entry.status === "connected" ? (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={locked || !detected?.version}
-                              onClick={() =>
-                                void action({ type: "refresh", id: entry.id })
-                              }
-                            >
-                              Refresh models
-                            </Button>
-                            {!entry.isDefault && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={locked || !detected?.version}
-                                onClick={() =>
-                                  void action({ type: "default", id: entry.id })
-                                }
-                              >
-                                Set as default
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={locked}
-                              onClick={() =>
-                                setPendingRemove({
-                                  id: entry.id,
-                                  action: "sign-out",
-                                })
-                              }
-                            >
-                              Sign out
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={locked || !detected?.version}
-                            onClick={() =>
-                              void action({ type: "reconnect", id: entry.id })
-                            }
-                          >
-                            Reconnect
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={locked}
-                          onClick={() =>
-                            setPendingRemove({ id: entry.id, action: "remove" })
-                          }
-                        >
-                          Remove
-                        </Button>
-                      </div>
                     )}
                   </div>
                 ))}
-                <p className="caption muted">
-                  {runtime === "claude"
-                    ? "Tokens are encrypted using a key stored in macOS Keychain."
-                    : "Each account uses its own local Codex sign-in directory."}
-                </p>
+                {preferred && (
+                  <div className="runtime-model-defaults">
+                    <ModelFields
+                      prefix="Default "
+                      models={preferred.models}
+                      choice={initialSelection(
+                        preferred,
+                        state.defaults[runtime],
+                      )}
+                      disabled={locked}
+                      change={(selection) =>
+                        void action({ type: "selection", runtime, selection })
+                      }
+                    />
+                  </div>
+                )}
               </Card>
             );
           })}

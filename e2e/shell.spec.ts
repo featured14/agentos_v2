@@ -133,7 +133,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .getByRole("button", { name: "Connect a runtime", exact: true })
       .click();
     await expect(
-      page.getByRole("heading", { name: "Runtimes & Accounts" }),
+      page.getByRole("heading", { name: "Accounts", level: 2 }),
     ).toBeVisible();
     const codex = page.getByRole("region", { name: "Codex" });
     const claude = page.getByRole("region", { name: "Claude Code" });
@@ -155,6 +155,36 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       codex.getByRole("combobox", { name: "Default Model" }),
     ).toHaveText("Fixture live model");
+    await expect(
+      page
+        .getByRole("navigation", { name: "Settings sections" })
+        .getByRole("button", { name: "Accounts", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    const accountActions = codex.getByRole("button", {
+      name: "Actions for Work",
+    });
+    const menu = page.getByRole("menu");
+    await expect(page.getByRole("menuitem", { name: "Re-check" })).toHaveCount(
+      0,
+    );
+    await accountActions.press("Enter");
+    await expect(
+      menu.getByRole("menuitem", { name: "Re-check" }),
+    ).toBeVisible();
+    const removeAccount = menu.getByRole("menuitem", {
+      name: "Remove",
+      exact: true,
+    });
+    await expect(removeAccount).toHaveAttribute("data-variant", "destructive");
+    await removeAccount.click();
+    await expect(menu).toBeHidden();
+    const confirmRemoval = codex.getByRole("button", {
+      name: "Confirm removal",
+    });
+    await expect(confirmRemoval).toBeVisible();
+    await codex.getByRole("button", { name: "Keep account" }).click();
+    await expect(confirmRemoval).toBeHidden();
+    await expect(connected).toBeVisible();
     await capture("03b-settings", app);
     await page.getByRole("button", { name: "Continue to Agents" }).click();
     await expect(

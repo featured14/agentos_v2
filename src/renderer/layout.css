@@ -318,7 +318,8 @@
   .runtime-settings {
     display: grid;
     align-items: start;
-    grid-template-columns: minmax(9rem, 11rem) minmax(0, 1fr);
+    grid-template-columns: minmax(9rem, 11rem) minmax(0, 760px);
+    justify-content: center;
     gap: 1.5rem;
     padding: 1.5rem clamp(1rem, 3vw, 2.5rem);
   }
@@ -329,7 +330,9 @@
   }
   .settings-content {
     gap: 1rem;
+    width: 100%;
     max-width: 760px;
+    justify-self: center;
   }
   .runtime-card-head,
   .runtime-actions {
@@ -338,15 +341,32 @@
   .runtime-path {
     overflow-wrap: anywhere;
   }
-  .runtime-defaults,
-  .runtime-account {
+  .runtime-defaults {
     gap: 0.6rem;
     padding: 0.8rem;
     border: 1px solid var(--border);
     border-radius: var(--radius);
   }
-  .runtime-account .row {
-    flex-wrap: wrap;
+  .runtime-account {
+    padding-block: 0.4rem;
+    border-block-start: 1px solid var(--border);
+  }
+  .runtime-model-defaults {
+    border-block-start: 1px solid var(--border);
+    padding-block-start: 0.75rem;
+  }
+  .runtime-model-defaults .fields {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+  .runtime-model-defaults .fields > div {
+    display: grid;
+    grid-template-columns: 7rem minmax(0, 1fr);
+    align-items: center;
+  }
+  .runtime-model-defaults [data-slot="select-trigger"] {
+    width: 100%;
   }
   .runtime-actions {
     margin-top: 0.25rem;
@@ -365,6 +385,9 @@
       gap: 1rem;
     }
     .settings-nav {
+      justify-self: center;
+      width: 100%;
+      max-width: 760px;
       flex-direction: row;
       flex-wrap: wrap;
     }
