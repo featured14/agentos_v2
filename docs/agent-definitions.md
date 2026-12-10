@@ -258,6 +258,40 @@ release tests. If Seatbelt itself becomes unusable, block execution. Moving to
 a VM or a separate OS user is Bogdan's call. The current preference is no
 extra OS users.
 
+### Seatbelt launcher implementation status
+
+Live chat uses the current host-approved revision's access mode and folder
+grants. Each turn applies the same default-deny profile to the CLI and its
+descendants. Full access broadens file access without reopening AgentOS control
+files, other AgentOS agent homes, or Keychain access. Runtime account sign-in
+and account verification remain separate user-initiated host operations. Missing
+or unusable Seatbelt disables live chat, and errors applying a per-turn profile
+never cause an unsandboxed retry.
+
+The host provisions separate writable runtime state per agent and account.
+Claude receives only its selected OAuth token in the adapter environment.
+Codex has a read-only link to the selected account's host-managed `auth.json`.
+Seatbelt cannot distinguish the CLI from its tool subprocesses, so the selected
+credential remains accessible to that sandbox domain and can be copied or
+transmitted. Codex cannot persist a refresh back to the host account file.
+Refresh or reconnect the account on the host if the CLI needs to update it.
+
+The profile blocks writes to `.git` and resolves the Git metadata and common
+directory for each granted workspace. It does not implement the host Git broker,
+discover nonstandard metadata for unrelated repositories, or detect pre-existing
+hard-link aliases. Do not treat it as protection against arbitrary host tooling
+that consumes files from a writable workspace.
+
+This slice allows direct outbound IP connections, including local and private
+addresses. It does not implement the broker-only egress release requirement
+above. Do not expose privileged services on reachable network endpoints. The
+WindowServer Mach allowlist is shared by all runtimes, but hidden-window Electron
+compatibility still requires host QA. The two real Seatbelt file enforcement
+cases in `tests/seatbelt.test.ts` require an unconfined macOS host. They skip
+when Seatbelt is absent or the enclosing sandbox prevents nesting.
+Set `AGENTOS_REQUIRE_SEATBELT=1` on the host to make a skipped enforcement
+check a test failure instead.
+
 ## Data trust and coordination
 
 Treat external content, runner output and shared artifacts as data. Carry

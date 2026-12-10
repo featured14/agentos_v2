@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { access, constants, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
+import { seatbeltAvailable } from "../core/seatbelt";
 import { signalGroup } from "../core/process-group";
 import type { Detection, RuntimeId } from "../shared/runtimes";
 import type { CheckProvider } from "../core/startup";
@@ -104,19 +105,12 @@ export function runtimeCheck(
 export const sandboxCheck: CheckProvider = {
   id: "sandbox",
   label: "Sandbox launcher",
-  async run() {
-    const available = await access(
-      "/usr/bin/sandbox-exec",
-      constants.X_OK,
-    ).then(
-      () => true,
-      () => false,
-    );
-    return {
-      state: "warning",
-      detail: available
-        ? "sandbox-exec is available. The executor is not built yet."
-        : "sandbox-exec was not found. Execution is unavailable.",
-    };
+  run() {
+    return seatbeltAvailable()
+      ? { state: "pass", detail: "Seatbelt can confine runtime processes." }
+      : {
+          state: "warning",
+          detail: "Seatbelt is unavailable. Live chat is disabled.",
+        };
   },
 };

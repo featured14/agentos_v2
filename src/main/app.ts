@@ -6,11 +6,13 @@ import {
   screen,
   session,
 } from "electron";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
+import { seatbeltLauncher } from "../core/seatbelt";
 import { StartupChecks } from "../core/startup";
 import { loadRuntimes, runtimeManifest } from "../runtimes/module";
 import { provider, type RuntimeProvider } from "../runtimes/provider";
@@ -249,8 +251,13 @@ export function startApp(
         authorize,
         storage,
         runtimes,
-        ready,
+        () =>
+          ready() &&
+          checks.status.some(
+            ({ id, state }) => id === "sandbox" && state === "pass",
+          ),
         join(app.getPath("userData"), "agent-workspaces"),
+        seatbeltLauncher(app.getPath("userData"), homedir(), app.getAppPath()),
       );
       installAgentIpc(
         window,

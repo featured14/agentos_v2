@@ -1,0 +1,23 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`snapshots the workspace profile and validates profile input 1`] = `
+"(version 1)
+(deny default)
+(allow process-exec process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+(allow sysctl-read (sysctl-name "hw.machine") (sysctl-name "hw.ncpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.memsize") (sysctl-name-prefix "hw.optional.arm.") (sysctl-name "kern.osrelease") (sysctl-name "kern.osproductversion") (sysctl-name "kern.argmax"))
+(allow network-outbound (remote ip "*:*"))
+(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))
+(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.networkd") (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.windowserver.active") (global-name "com.apple.windowserver.session") (global-name "com.apple.fonts"))
+(allow file-read* (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/work/quoted \\"path\\"") (subpath "/work/reference") (literal "/runtime/bin"))
+(allow file-write* (subpath "/work/quoted \\"path\\""))
+(deny file-write* (subpath "/work/reference"))
+(deny file-read* file-write* (subpath "/app/data") (subpath "/Users/test/Library/Keychains") (subpath "/dev"))
+(allow file-read* file-write* (subpath "/app/data/workspaces/selected"))
+(allow file-read* (literal "/app/data/accounts/selected/auth.json") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
+(allow file-write-data (literal "/dev/null"))
+(deny file-write* (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/repo/metadata") (literal "/app/data/workspaces/selected") (literal "/runtime/bin") (literal "/app/data/accounts/selected/auth.json") (regex #"(?i)(^|/)[.]git(/|$)"))
+(deny file-write-unlink (literal "/app") (literal "/Users/test/Library") (literal "/Users/test") (literal "/Users") (literal "/repo") (literal "/runtime"))
+"
+`;

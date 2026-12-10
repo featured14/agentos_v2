@@ -1,11 +1,8 @@
 import { ipcMain } from "electron";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import {
-  runtimeAdapter,
-  unavailableRuntimeLaunch,
-  type RuntimeLaunch,
-} from "../core/runtime-adapter";
+import { runtimeAdapter } from "../core/runtime-adapter";
+import type { seatbeltLauncher } from "../core/seatbelt";
 import type { Runtimes } from "../runtimes/module";
 import { chatRequest, type ChatEvent, type TurnEvent } from "../shared/chat";
 import { channels } from "../shared/shell";
@@ -21,7 +18,7 @@ export function installChatIpc(
   runtimes: Pick<Runtimes, "chatLaunch">,
   ready: () => boolean,
   workspaceRoot: string,
-  launch: RuntimeLaunch = unavailableRuntimeLaunch,
+  prepare: ReturnType<typeof seatbeltLauncher>,
 ) {
   const active = new Map<
     string,
@@ -80,10 +77,19 @@ export function installChatIpc(
           cwd,
         ]);
         const sessionId = await storage.chatSession(agentId, binding);
+        const sandbox = await prepare({
+          ...target,
+          agentId,
+          accountId: config.accountId,
+          cwd,
+          folders: config.folders,
+          fullAccess: config.fullAccess,
+        });
         if (!ready()) throw new Error("Chat execution is no longer ready.");
-        const result = await runtimeAdapter(config.runtime, launch).run(
+        const result = await runtimeAdapter(config.runtime, sandbox.launch).run(
           {
             ...target,
+            env: sandbox.env,
             model: choice.model,
             effort: choice.effort,
             context: { agentId, revisionId, cwd },

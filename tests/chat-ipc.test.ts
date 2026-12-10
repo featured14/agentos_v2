@@ -67,7 +67,13 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     },
     () => true,
     cwd,
-    ({ bin, args }) => ({ bin: process.execPath, args: [bin, ...args] }),
+    async ({ env }) => ({
+      env: { ...env, HOME: cwd, TMPDIR: cwd },
+      launch: ({ bin, args }) => ({
+        bin: process.execPath,
+        args: [bin, ...args],
+      }),
+    }),
   );
 
   const send = handlers.get(channels.chatSend);
