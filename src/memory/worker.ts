@@ -17,6 +17,9 @@ export type Operation =
   | { kind: "profile"; who: Identity; value?: string }
   | { kind: "revisions"; who: Identity; id: string }
   | { kind: "shareable"; who: Identity; id: string; value: boolean }
+  | { kind: "list"; who: Identity }
+  | { kind: "logs"; who: Identity; limit: number }
+  | { kind: "engine" }
   | { kind: "remove"; agentId: string }
   | { kind: "close" };
 
@@ -50,6 +53,12 @@ async function execute(op: Operation) {
       return store.revisions(op.who, op.id);
     case "shareable":
       return store.shareable(op.who, op.id, op.value);
+    case "list":
+      return store.list(op.who);
+    case "logs":
+      return store.logs(op.who, op.limit);
+    case "engine":
+      return store.engine();
     case "remove":
       return store.remove(op.agentId);
     case "close":

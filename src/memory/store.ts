@@ -55,7 +55,7 @@ const schema = {
 };
 
 type Provenance = ReturnType<typeof provenance>;
-type Memory = Omit<
+export type Memory = Omit<
   Input<"memory_save">,
   "allow_duplicate" | "supersedes" | "scope" | "links"
 > & {
@@ -782,6 +782,39 @@ export class Store {
       ),
     );
     return true;
+  }
+
+  /** Every entry the operator can browse through this identity, except
+   *  soft-deleted ones. Read-only; feeds the Memory UI. */
+  list(who: Identity) {
+    if (!who.operator) throw new Error("Not an operator");
+    return this.scopes(who).flatMap(({ key }) =>
+      existsSync(this.path(key))
+        ? this.open(key)
+            .prepare("SELECT data FROM memories WHERE status<>'forgotten'")
+            .all()
+            .map((row) => JSON.parse(String(row.data)) as Memory)
+        : [],
+    );
+  }
+
+  /** The agent's newest recall log entries. Read-only; feeds the Memory UI. */
+  logs(who: Identity, limit: number) {
+    if (!who.operator) throw new Error("Not an operator");
+    const key = z.uuid().parse(who.agentId);
+    if (!existsSync(this.path(key))) return [];
+    return this.open(key)
+      .prepare("SELECT turn,data FROM recall_log ORDER BY rowid DESC LIMIT ?")
+      .all(limit)
+      .map((row) => ({
+        turn: String(row.turn),
+        recall: JSON.parse(String(row.data)) as Recall,
+      }));
+  }
+
+  /** The configured embedder and the helper's last reported RSS. */
+  engine() {
+    return { embedder: this.embed?.id, rss: this.rss };
   }
 
   profile(who: Identity, input?: string) {
