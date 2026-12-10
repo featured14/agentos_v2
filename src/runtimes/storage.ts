@@ -62,7 +62,11 @@ export function runtimeRepository(db: DatabaseSync) {
         .get(agentId, retryId);
       if (previous) {
         const failed = savedChatTurn.parse(JSON.parse(String(previous.data)));
-        if (failed.state !== "failed" || failed.prompt !== turn.prompt)
+        if (
+          failed.state !== "failed" ||
+          failed.prompt !== turn.prompt ||
+          failed.noMemory !== turn.noMemory
+        )
           throw new Error("Chat turn cannot be retried");
         db.prepare(
           "UPDATE runtime_chat_turns SET turn_id = ?, data = ? WHERE agent_id = ? AND turn_id = ?",

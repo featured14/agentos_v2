@@ -9,6 +9,9 @@ await build({
   entryPoints: [
     "src/main/index.ts",
     "src/storage/worker.ts",
+    "src/memory/worker.ts",
+    "src/memory/inference.ts",
+    "src/memory/stdio.ts",
     "src/preload/index.ts",
     "src/agent/host.ts",
     "src/agent/workload.ts",
@@ -20,6 +23,14 @@ await build({
   platform: "node",
   format: "cjs",
   external: ["electron"],
+  target: "node22",
+});
+await build({
+  entryPoints: ["scripts/memory-eval.ts"],
+  outfile: "out/memory/eval.js",
+  bundle: true,
+  platform: "node",
+  format: "cjs",
   target: "node22",
 });
 if (process.argv.includes("--e2e")) {

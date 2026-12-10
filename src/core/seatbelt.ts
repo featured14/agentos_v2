@@ -29,6 +29,7 @@ type Policy = {
   grants: Grant[];
   fullAccess: boolean;
   protectedRoots: string[];
+  bridgeFiles?: string[];
   writeProtectedRoots: string[];
   privateRoots: string[];
   runtimeBin: string;
@@ -98,6 +99,7 @@ export function seatbeltProfile(policy: Policy) {
     ...policy.grants.map(({ path }) => path),
     ...policy.privateRoots,
     ...runtime,
+    ...(policy.bridgeFiles ?? []),
   ];
   const readOnly = policy.grants
     .filter(({ mode }) => mode === "read")
@@ -110,6 +112,7 @@ export function seatbeltProfile(policy: Policy) {
     ...policy.privateRoots,
     ...readOnly,
     ...runtime,
+    ...(policy.bridgeFiles ?? []),
   ]).filter((dir) => dir !== "/");
 
   // The last matching rule wins: broad allows first, then the protective
@@ -159,6 +162,7 @@ export function seatbeltProfile(policy: Policy) {
     ...rule("allow", "file-read*", [
       ...systemReads.map(sub),
       ...runtime.map(sub),
+      ...(policy.bridgeFiles ?? []).map(lit),
       ...devices.map(lit),
     ]),
     ...rule("allow", "file-read* file-write*", policy.privateRoots.map(sub)),
@@ -168,6 +172,7 @@ export function seatbeltProfile(policy: Policy) {
       ...policy.writeProtectedRoots.map(sub),
       ...policy.privateRoots.map(lit),
       ...runtime.map(sub),
+      ...(policy.bridgeFiles ?? []).map(lit),
       // Any path component ending in ".git": the .git directory or pointer of
       // a checkout and bare repositories such as repo.git. Seatbelt regexes
       // ignore inline flags such as (?i), so each case is spelled out.
@@ -372,6 +377,7 @@ export function seatbeltLauncher(
     env: NodeJS.ProcessEnv;
     folders: Grant[];
     fullAccess: boolean;
+    bridgeFiles?: string[];
   }) => {
     const data = await realpath(dataPath);
     const hostTemp = dirname(await realpath(host.tempDir));
@@ -476,6 +482,9 @@ export function seatbeltLauncher(
         })),
       ],
       protectedRoots,
+      bridgeFiles: await Promise.all(
+        (turn.bridgeFiles ?? []).map((path) => realpath(path)),
+      ),
       writeProtectedRoots: [
         app,
         ...dependencies,

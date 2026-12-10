@@ -15,6 +15,16 @@ import {
 } from "../shared/chat";
 import { channels } from "../shared/shell";
 import type { loadStorage } from "../storage/module";
+import { bridge } from "../memory/bridge";
+import {
+  isFollowUp,
+  privateSpans,
+  safeText,
+  type Identity,
+} from "../memory/protocol";
+import type { MemoryService } from "../memory/service";
+import type { Recall } from "../memory/store";
+import { findExecutable } from "./runtime-checks";
 import type { shellAuthorization } from "./agent-ipc";
 
 export function installChatIpc(
@@ -31,6 +41,7 @@ export function installChatIpc(
   // panel shows as "sandbox-unavailable" (not enabled yet).
   sandbox: () => ReturnType<typeof seatbeltLauncher> | undefined = () =>
     undefined,
+  memory?: { service: MemoryService; script: string },
 ) {
   const active = new Map<
     string,
@@ -44,7 +55,9 @@ export function installChatIpc(
   });
   ipcMain.handle(channels.chatSend, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
-    const { agentId, turnId, prompt, retryId } = chatRequest.parse(args[0]);
+    const { agentId, turnId, prompt, retryId, noMemory } = chatRequest.parse(
+      args[0],
+    );
     const frame = event.senderFrame;
     const frameUrl = frame?.url;
     const emit = (value: TurnEvent) => {
@@ -74,6 +87,7 @@ export function installChatIpc(
     const transcript = (reply: string): SavedChatTurn => ({
       turnId,
       prompt,
+      ...(noMemory && { noMemory: true as const }),
       text: reply,
       sentAt,
       repliedAt: Date.now(),
@@ -85,6 +99,7 @@ export function installChatIpc(
     });
     const work = (async () => {
       let stage = "setup";
+      let broker: Awaited<ReturnType<typeof bridge>> | undefined;
       try {
         const entry = await storage.registry.get(agentId);
         abort.signal.throwIfAborted();
@@ -126,10 +141,22 @@ export function installChatIpc(
           config.runtime,
           config.accountId,
           cwd,
+          ...(noMemory ? ["memory-off"] : []),
         ]);
         const sessionId = await storage.chatSession(agentId, binding);
         stage = "sandbox launcher";
         const prepare = sandbox();
+        const node =
+          prepare && memory && !noMemory
+            ? await findExecutable("node")
+            : undefined;
+        const memoryBridge =
+          node && memory
+            ? {
+                command: await realpath(node),
+                script: await realpath(memory.script),
+              }
+            : undefined;
         const prepared = prepare
           ? await prepare({
               ...target,
@@ -138,9 +165,50 @@ export function installChatIpc(
               cwd,
               folders: config.folders,
               fullAccess: config.fullAccess,
+              bridgeFiles: memoryBridge
+                ? [memoryBridge.command, memoryBridge.script]
+                : undefined,
             })
           : { launch: unavailableRuntimeLaunch, env: {} };
         if (!ready()) throw new Error("Chat execution is no longer ready.");
+        const who: Identity = {
+          agentId,
+          turnId,
+          session: sessionId ?? turnId,
+          origin: "user",
+          runtime: config.runtime,
+          model: config.model,
+          grants: config.memoryGrants ?? [],
+        };
+        let recalled: Recall | undefined;
+        if (prepare && memory && !noMemory) {
+          stage = "memory";
+          const history = async () =>
+            (await storage.chatHistory(agentId)).filter(
+              (turn) => !turn.noMemory,
+            );
+          const clean = safeText(prompt);
+          const preceding = isFollowUp(clean)
+            ? (await history()).at(-1)
+            : undefined;
+          const prior = preceding
+            ? safeText(
+                preceding.text,
+                privateSpans(preceding.prompt).map((span) => span.value),
+              )
+            : "";
+          recalled = await memory.service
+            .recall(who, clean, prior)
+            .catch(() => undefined);
+          if (memoryBridge)
+            broker = await bridge(
+              memory.service,
+              who,
+              history,
+              privateSpans(prompt).map((span) => span.value),
+            );
+          // M2 hook: enqueue explicit-save detection from the trusted user turn here.
+        }
         stage = "runtime";
         const result = await runtimeAdapter(
           config.runtime,
@@ -148,19 +216,26 @@ export function installChatIpc(
         ).run(
           {
             ...target,
-            env: prepared.env,
+            env: { ...prepared.env, ...broker?.env },
+            memoryBridge: broker ? memoryBridge : undefined,
             model: config.model,
             effort: config.effort,
             context: { agentId, revisionId, cwd },
             prompt:
-              !sessionId && config.persona
-                ? config.persona + "\n\n" + prompt
-                : prompt,
+              (!sessionId && config.persona ? config.persona + "\n\n" : "") +
+              (recalled?.prompt ?? "") +
+              prompt,
             sessionId: sessionId ?? undefined,
             signal: abort.signal,
           },
           (value) => {
-            if (value.type === "start") started = true;
+            if (value.type === "start") {
+              started = true;
+              if (memory && recalled)
+                void memory.service
+                  .call({ kind: "log", who, value: recalled })
+                  .catch(() => undefined);
+            }
             if (value.type === "delta") text += value.text;
             if (value.type === "activity") activities.set(value.id, value);
             if (value.type === "error" || value.type === "interrupted")
@@ -168,7 +243,16 @@ export function installChatIpc(
             else if (value.type !== "final") emit(value);
           },
         );
+        broker?.close();
         if (result) {
+          if (memory && recalled && !sessionId)
+            void memory.service
+              .call({
+                kind: "log",
+                who: { ...who, session: result.sessionId },
+                value: recalled,
+              })
+              .catch(() => undefined);
           await storage.runtimes.write({
             type: "runtime.chat.save",
             agentId,
@@ -218,6 +302,7 @@ export function installChatIpc(
               },
         );
       } finally {
+        broker?.close();
         active.delete(agentId);
       }
     })();

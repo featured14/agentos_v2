@@ -20,7 +20,7 @@ export const searchPaths = () => [
   ),
 ];
 
-async function findExecutable(name: string) {
+export async function findExecutable(name: string) {
   for (const dir of searchPaths()) {
     const path = join(dir, name);
     try {

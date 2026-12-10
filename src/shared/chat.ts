@@ -4,6 +4,7 @@ export const chatRequest = z.strictObject({
   agentId: z.uuid(),
   turnId: z.uuid(),
   retryId: z.uuid().optional(),
+  noMemory: z.boolean().optional(),
   prompt: z
     .string()
     .max(65536)
@@ -24,6 +25,7 @@ export const savedChatTurn = z.strictObject({
   repliedAt: z.number().int().nonnegative(),
   activities: z.array(chatActivity),
   state: z.enum(["failed", "interrupted"]).optional(),
+  noMemory: z.literal(true).optional(),
   error: z.string().optional(),
 });
 export const chatHistory = z.array(savedChatTurn);

@@ -7,6 +7,8 @@ import { expect, it, vi } from "vitest";
 import { shellAuthorization } from "../src/main/agent-ipc";
 import { installChatIpc } from "../src/main/chat-ipc";
 import { channels } from "../src/shared/shell";
+import * as memoryBridge from "../src/memory/bridge";
+import type { MemoryService } from "../src/memory/service";
 
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<
@@ -451,5 +453,139 @@ it("runs overlapping turns of two active agents in their own workspaces, session
       );
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("prepends recall, rebinds the first turn log, closes the bridge and skips memory for opt-out", async () => {
+  const agentId = randomUUID();
+  const cwd = await realpath(process.cwd());
+  const frame = { send: vi.fn(), url: "file:///test/index.html" };
+  const sender = { mainFrame: frame, isDestroyed: () => false };
+  const event = { senderFrame: frame, sender } as unknown as IpcMainInvokeEvent;
+  const window = { webContents: sender } as unknown as BrowserWindow;
+  const bridge = vi.spyOn(memoryBridge, "bridge");
+  const prompt = "What did we decide about that one?";
+  const recalled = {
+    query: prompt,
+    prompt: "<agentos_memories>{}</agentos_memories>\n\n",
+    tokens: 12,
+    candidates: [],
+    injected: [],
+    latency: 1,
+  };
+  const memory = {
+    recall: vi.fn().mockResolvedValue(recalled),
+    call: vi.fn().mockResolvedValue(null),
+    stop: vi.fn(),
+  } satisfies MemoryService;
+  const chatSession = vi.fn().mockResolvedValue(null);
+  const chatHistory = vi
+    .fn()
+    .mockResolvedValue([
+      { text: "The prior answer.", prompt: "Earlier question" },
+    ]);
+  const write = vi.fn();
+  const prepare = vi.fn<
+    NonNullable<ReturnType<NonNullable<Parameters<typeof installChatIpc>[5]>>>
+  >(async ({ env, bridgeFiles }) => ({
+    env: {
+      ...env,
+      AGENTOS_EXPECT_PROMPT: bridgeFiles ? recalled.prompt + prompt : prompt,
+    },
+    launch: ({ bin, args }) => ({
+      bin: process.execPath,
+      args: [bin, ...args],
+    }),
+  }));
+  try {
+    installChatIpc(
+      shellAuthorization(window, frame.url),
+      {
+        registry: {
+          get: vi.fn().mockResolvedValue({
+            agent: { enabled: true },
+            revision: {
+              id: randomUUID(),
+              definition: {
+                kind: "main",
+                config: {
+                  runtime: "codex",
+                  accountId: randomUUID(),
+                  model: "test-model",
+                  effort: "high",
+                  folders: [{ path: cwd }],
+                },
+              },
+            },
+          }),
+          create: vi.fn(),
+          list: vi.fn(),
+          activate: vi.fn(),
+          delete: vi.fn(),
+        },
+        runtimes: { write, list: vi.fn() },
+        chatSession,
+        chatHistory,
+      },
+      {
+        chatLaunch: async () => ({
+          bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
+          env: {},
+        }),
+      },
+      () => true,
+      cwd,
+      () => prepare,
+      { service: memory, script: resolve("out/memory/stdio.js") },
+    );
+    const send = handlers.get(channels.chatSend)!;
+    const turnId = randomUUID();
+    await send(event, { agentId, turnId, prompt });
+    expect(memory.recall).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId, turnId, session: turnId }),
+      prompt,
+      "The prior answer.",
+    );
+    expect(bridge).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(2);
+    const broker = await bridge.mock.results[0]!.value;
+    await expect(
+      fetch(broker.env.AGENTOS_MEMORY_URL, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + broker.env.AGENTOS_MEMORY_TOKEN },
+      }),
+    ).rejects.toThrow();
+    expect(memory.call).toHaveBeenNthCalledWith(2, {
+      kind: "log",
+      who: expect.objectContaining({
+        agentId,
+        turnId,
+        session: "39d97b84-2c22-4df5-b6d1-1b4e655fbf51",
+      }),
+      value: recalled,
+    });
+
+    await send(event, {
+      agentId,
+      turnId: randomUUID(),
+      prompt,
+      noMemory: true,
+    });
+    expect(memory.recall).toHaveBeenCalledTimes(1);
+    expect(chatHistory).toHaveBeenCalledTimes(1);
+    expect(bridge).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls[1]![0].bridgeFiles).toBeUndefined();
+    expect(chatSession.mock.calls[1]![1]).not.toBe(
+      chatSession.mock.calls[0]![1],
+    );
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        type: "runtime.chat.save",
+        turn: expect.objectContaining({ noMemory: true, prompt }),
+      }),
+    );
+  } finally {
+    bridge.mockRestore();
   }
 });
