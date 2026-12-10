@@ -184,16 +184,24 @@ export async function runTurn({
       recalled = await memory.recall(who, clean, prior).catch(() => undefined);
       // M2 hook: enqueue explicit-save detection from the trusted user turn here.
     }
+    let toolPreamble = "";
     if (toolBridge) {
       stage = "tools";
       // Core tools serve every turn; memory only when it is on for this one.
       const catalogue = new ToolCatalogue().register(clockTools());
       if (memory) catalogue.register(memoryTools(memory, services.history));
+      const context = {
+        who,
+        families: new Set(memory && !noMemory ? ["memory"] : []),
+      };
       broker = await bridge(
         catalogue,
-        { who, families: new Set(memory && !noMemory ? ["memory"] : []) },
+        context,
         privateSpans(prompt).map((span) => span.value),
       );
+      // Generated for this turn's visible tools, on every turn: resumed
+      // sessions keep the persona but the tools may differ per turn.
+      toolPreamble = catalogue.preamble(context);
     }
     stage = "runtime";
     const result = await runtimeAdapter(config.runtime, prepared.launch).run(
@@ -206,6 +214,7 @@ export async function runTurn({
         context: { agentId, revisionId, cwd },
         prompt:
           (!sessionId && config.persona ? config.persona + "\n\n" : "") +
+          toolPreamble +
           (recalled?.prompt ?? "") +
           prompt,
         sessionId: sessionId ?? undefined,

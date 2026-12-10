@@ -146,6 +146,70 @@ describe("tool catalogue", () => {
   });
 });
 
+describe("tool-use preamble", () => {
+  const full = () =>
+    new ToolCatalogue()
+      .register(clockTools(() => new Date(0)))
+      .register(memoryTools({ call: vi.fn() }, async () => []));
+  const memoryOn = new Set(["memory"]);
+
+  it("tells the agent to use AgentOS tools first, with the prefer-over lines of its visible tools", () => {
+    expect(full().preamble({ who: who(), families: memoryOn })).toBe(
+      [
+        "<agentos_tools>",
+        "Use the tools of the `agentos` server first. Use the shell only when no AgentOS tool fits.",
+        "- Call `now` instead of running `date` or trusting a date already in your system prompt.",
+        "- Call `memory_search` instead of grepping files for past decisions or preferences.",
+        "- Call `history_search` instead of searching transcript or log files.",
+        "</agentos_tools>",
+        "",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("follows the turn's origin and grants, and is empty without tools", () => {
+    const lines = (origin: Origin, families: Set<string>) =>
+      full()
+        .preamble({ who: who(origin), families })
+        .split("\n")
+        .filter((line) => line.startsWith("- "));
+    // Memory off: only the core clock.
+    expect(lines("user", new Set())).toEqual([
+      "- Call `now` instead of running `date` or trusting a date already in your system prompt.",
+    ]);
+    // An untrusted turn sees only what it may call: never history_search.
+    expect(lines("untrusted", memoryOn)).toEqual([
+      "- Call `now` instead of running `date` or trusting a date already in your system prompt.",
+      "- Call `memory_search` instead of grepping files for past decisions or preferences.",
+    ]);
+    expect(lines("system", memoryOn)).toEqual(lines("user", memoryOn));
+    // A granted tool without preferOver gets no line of its own.
+    const plain = new ToolCatalogue().register([echo()]);
+    expect(
+      plain.preamble({ who: who(), families: new Set(["test"]) }),
+    ).toContain("Use the shell only when no AgentOS tool fits.");
+    expect(plain.preamble({ who: who(), families: new Set() })).toBe("");
+    expect(
+      new ToolCatalogue().preamble({ who: who(), families: memoryOn }),
+    ).toBe("");
+  });
+
+  it("stays within its token budget and every tool says when to use it", () => {
+    const catalogue = full();
+    const context = { who: who(), families: memoryOn };
+    // Sent on every turn: keep it under ~150 tokens (bytes / 3, as recall).
+    expect(
+      Buffer.byteLength(catalogue.preamble(context)) / 3,
+    ).toBeLessThanOrEqual(150);
+    for (const { name, description } of catalogue.list(context))
+      expect(description, name).toMatch(/^(Use this|Read )/);
+    expect(
+      catalogue.list(context).find((t) => t.name === "now")?.description,
+    ).toContain("don't run `date`");
+  });
+});
+
 describe("memory family", () => {
   const catalogue = (call = vi.fn()) =>
     new ToolCatalogue().register(memoryTools({ call }, async () => []));

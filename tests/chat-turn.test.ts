@@ -245,6 +245,21 @@ it("gives each agent its own workspace, binding and session", async () => {
   }
 });
 
+const preamble = (lines: string[]) =>
+  [
+    "<agentos_tools>",
+    "Use the tools of the `agentos` server first. Use the shell only when no AgentOS tool fits.",
+    "- Call `now` instead of running `date` or trusting a date already in your system prompt.",
+    ...lines,
+    "</agentos_tools>",
+    "",
+    "",
+  ].join("\n");
+const memoryLines = [
+  "- Call `memory_search` instead of grepping files for past decisions or preferences.",
+  "- Call `history_search` instead of searching transcript or log files.",
+];
+
 it("prepends recall, rebinds the first turn log, closes the bridge and keeps only core tools for opt-out", async () => {
   const cwd = await realpath(process.cwd());
   const bridge = vi.spyOn(toolBridge, "bridge");
@@ -270,7 +285,11 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
   const prepare = vi.fn<SandboxPrepare>(async ({ env }) => ({
     env: {
       ...env,
-      AGENTOS_EXPECT_PROMPT: recalls ? recalled.prompt + prompt : prompt,
+      // The generated tool preamble comes first on every bridged turn, and
+      // lists the memory tools only while memory is on.
+      AGENTOS_EXPECT_PROMPT: recalls
+        ? preamble(memoryLines) + recalled.prompt + prompt
+        : preamble([]) + prompt,
     },
     launch: ({ bin, args }) => ({
       bin: process.execPath,
@@ -338,10 +357,18 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
 
 it("serves the core now tool to an agent without memory and records the call in the turn's trace", async () => {
   const cwd = await realpath(process.cwd());
-  const services = servicesFor({ folders: [{ path: cwd }] });
+  const services = servicesFor({
+    folders: [{ path: cwd }],
+    persona: "You are Atlas.",
+  });
   services.launch.mockResolvedValue({
     bin: cli,
-    env: { AGENTOS_EXPECT_TOOLS: "now" },
+    env: {
+      AGENTOS_EXPECT_TOOLS: "now",
+      // The persona stays as written; the tool preamble follows it.
+      AGENTOS_EXPECT_PROMPT:
+        "You are Atlas.\n\n" + preamble([]) + "tools-contract",
+    },
   });
   const { events } = await turn(services, "tools-contract", {
     toolHelper: resolve("out/tools/agentos-mcp"),

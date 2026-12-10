@@ -4,7 +4,12 @@ export default [
   { ignores: ["out/**"] },
   ...tseslint.configs.recommended,
   {
-    files: ["src/**/*.{ts,tsx}", "tests/**/*.ts", "e2e/**/*.ts"],
+    files: [
+      "src/**/*.{ts,tsx}",
+      "tests/**/*.ts",
+      "e2e/**/*.ts",
+      "canary/**/*.ts",
+    ],
     languageOptions: {
       parserOptions: {
         project: [
