@@ -5,24 +5,42 @@ const claude = args.includes("--print");
 const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
 const prompt = fs.readFileSync(0, "utf8");
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
-const flags = (...values) =>
-  values.forEach((value) => assert(args.includes(value)));
-flags(
-  "--model",
-  "test-model",
-  claude ? "high" : 'model_reasoning_effort="high"',
-);
+const flag = (name, value) => {
+  const index = args.indexOf(name);
+  assert.notEqual(index, -1, name);
+  if (value !== undefined) assert.equal(args[index + 1], value, name);
+};
+flag("--model", "test-model");
 if (claude) {
-  flags(
-    "--output-format",
-    "stream-json",
-    "--include-partial-messages",
-    '{"sandbox":{"enabled":false}}',
-  );
+  flag("--effort", "high");
+  flag("--output-format", "stream-json");
+  flag("--include-partial-messages");
+  flag("--tools", "default");
+  flag("--permission-mode", "bypassPermissions");
+  flag("--permission-prompts", "none");
+  flag("--setting-sources", "");
+  flag("--strict-mcp-config");
+  flag("--settings", '{"sandbox":{"enabled":false}}');
   if (prompt === "resume") assert.deepEqual(args.slice(-2), ["--resume", id]);
   send({ type: "system", subtype: "init", session_id: id });
 } else {
-  flags("exec", "--json", 'sandbox_mode="danger-full-access"');
+  assert.equal(args[0], "exec");
+  flag("--json");
+  flag("--ignore-user-config");
+  flag("--ignore-rules");
+  const config = args.flatMap((arg, i) => (arg === "-c" ? [args[i + 1]] : []));
+  const projects = config.find((setting) => setting.startsWith("projects="));
+  assert(
+    projects?.includes(
+      `${JSON.stringify(process.cwd())} = { trust_level = "untrusted" }`,
+    ),
+  );
+  for (const setting of [
+    'sandbox_mode="danger-full-access"',
+    'approval_policy="never"',
+    'model_reasoning_effort="high"',
+  ])
+    assert(config.includes(setting), setting);
   assert.equal(args.at(-1), "-");
   if (prompt === "resume") {
     assert.equal(args[1], "resume");
@@ -32,12 +50,23 @@ if (claude) {
 }
 if (prompt === "fail") process.exit(2);
 
+if (prompt === "large-output") {
+  for (let i = 0; i < 3; i++) send({ padding: "x".repeat(1024 * 1024) });
+}
+if (prompt === "long-line") {
+  process.stdout.write("x".repeat(2 * 1024 * 1024 + 1));
+  setInterval(() => {}, 1000);
+}
+if (prompt === "active") {
+  setInterval(() => process.stderr.write("working\n"), 20);
+}
+
 if (claude) {
   for (const event of [
     {
       type: "content_block_start",
       index: 0,
-      content_block: { type: "tool_use", id: "tool", name: "Lookup" },
+      content_block: { type: "tool_use", id: "tool", name: "Bash" },
     },
     { type: "content_block_stop", index: 0 },
   ])
@@ -52,7 +81,8 @@ if (claude) {
   process.stdout.write(delta.slice(0, 20));
   setTimeout(() => {
     process.stdout.write(delta.slice(20) + "\n");
-    if (prompt === "interrupt") return setInterval(() => {}, 1000);
+    if (["interrupt", "active", "long-line"].includes(prompt))
+      return setInterval(() => {}, 1000);
     send({
       type: "stream_event",
       event: {
@@ -69,13 +99,25 @@ if (claude) {
     });
   }, 20);
 } else {
-  send({ type: "item.started", item: { type: "mcp_tool_call", id: "tool" } });
-  send({ type: "item.completed", item: { type: "mcp_tool_call", id: "tool" } });
+  const command = {
+    type: "command_execution",
+    id: "tool",
+    command: "pwd",
+    aggregated_output: "",
+    exit_code: null,
+    status: "in_progress",
+  };
+  send({ type: "item.started", item: command });
+  send({
+    type: "item.completed",
+    item: { ...command, exit_code: 0, status: "completed" },
+  });
   send({
     type: "item.completed",
     item: { type: "agent_message", id: "message", text: "Hello world" },
   });
-  if (prompt === "interrupt") setInterval(() => {}, 1000);
+  if (["interrupt", "active", "long-line"].includes(prompt))
+    setInterval(() => {}, 1000);
   else
     send({
       type: "turn.completed",

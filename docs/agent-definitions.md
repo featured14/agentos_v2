@@ -319,3 +319,20 @@ Extend the same contract with calls through the app MCP bridge, edits inside
 filesystem grants, host-owned git commits, and builds and tests under the
 executor. Exercise hidden-window Electron e2e for each adapter under that
 policy, including uniform access to the required WindowServer/Mach services.
+
+Both CLIs enable their built-in tools without interactive approval and ignore
+user and project settings. Only the host may configure the app MCP bridge.
+Chat turns default to a 10-minute idle timeout and a two-hour overall ceiling,
+both configurable by the host. Output activity on either stream resets the
+idle clock. Each stdout line is limited to 2 MiB, with no total stdout cap.
+
+**Launcher credential requirement.** Claude receives its OAuth token through
+`CLAUDE_CODE_OAUTH_TOKEN`. Codex reads its credentials from
+`$CODEX_HOME/auth.json`. Both are secrets exposed to the runtime. In particular,
+a tool subprocess can inherit Claude's token or read Codex's credential file if
+the launch policy permits it. The Seatbelt launcher must reject live turns
+until it has an explicit, tested credential exposure policy for both runtimes.
+Scope credential access to the selected account, keep credentials out of
+renderer events and logs, and prevent model-launched tools from accessing or
+exporting them. Do not treat Seatbelt filesystem rules alone as protection for
+an inherited environment variable.

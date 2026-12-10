@@ -35,7 +35,11 @@ describe.each(["claude", "codex"] as const)(
       );
       expect(events[0]).toEqual({ type: "start" });
       expect(events).toContainEqual(
-        expect.objectContaining({ type: "activity", phase: "started" }),
+        expect.objectContaining({
+          type: "activity",
+          phase: "started",
+          kind: runtime === "claude" ? "Bash" : "command_execution",
+        }),
       );
       expect(events).toContainEqual(
         expect.objectContaining({ type: "activity", phase: "completed" }),
@@ -89,6 +93,36 @@ describe.each(["claude", "codex"] as const)(
       expect(events.at(-1)).toEqual({ type: "interrupted" });
       expect(events.some((event) => event.type === "final")).toBe(false);
     });
+
+    it("accepts multiple lines beyond the previous total output cap", async () => {
+      expect(
+        await adapter.run({ ...turn, prompt: "large-output" }, () => {}),
+      ).toMatchObject({ text: "Hello world" });
+    });
+
+    it.each([
+      ["long-line", {}, /stdout line larger than 2 MiB/],
+      ["interrupt", { idleTimeout: 500 }, /idle time limit/],
+      [
+        "active",
+        { idleTimeout: 500, overallTimeout: 900 },
+        /overall turn time limit/,
+      ],
+    ] as const)(
+      "reports a safe reason for %s",
+      async (prompt, limits, message) => {
+        const emit = vi.fn();
+        expect(
+          await runtimeAdapter(runtime, launcher, limits).run(
+            { ...turn, prompt },
+            emit,
+          ),
+        ).toBeUndefined();
+        expect(emit.mock.lastCall).toEqual([
+          { type: "error", message: expect.stringMatching(message) },
+        ]);
+      },
+    );
 
     it("fails closed when the executor is unavailable", async () => {
       const emit = vi.fn();

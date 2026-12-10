@@ -10,14 +10,14 @@ import { channels } from "../src/shared/shell";
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<
     string,
-    (event: IpcMainInvokeEvent, ...args: unknown[]) => Promise<void>
+    (event: IpcMainInvokeEvent, ...args: unknown[]) => void | Promise<void>
   >(),
 }));
 vi.mock("electron", () => ({
   ipcMain: { handle: handlers.set.bind(handlers) },
 }));
 
-it("authorizes the sender, streams a correlated reply and resumes the saved session", async () => {
+it("authorizes the sender, streams and resumes, rejects busy sends, and only interrupts a matching authorized turn", async () => {
   const agentId = randomUUID();
   const revisionId = randomUUID();
   const cwd = await realpath(process.cwd());
@@ -71,13 +71,22 @@ it("authorizes the sender, streams a correlated reply and resumes the saved sess
   );
 
   const send = handlers.get(channels.chatSend);
-  if (!send) throw new Error("Missing chat handler.");
+  const interrupt = handlers.get(channels.chatInterrupt);
+  if (!send || !interrupt) throw new Error("Missing chat handlers.");
   const request = { agentId, turnId: randomUUID(), prompt: "hello" };
   await expect(send({ ...event, senderFrame: null }, request)).rejects.toThrow(
     "Unauthorized",
   );
   expect(chatSession).not.toHaveBeenCalled();
-  await send(event, request);
+  const reply = send(event, request);
+  expect(() =>
+    interrupt({ ...event, senderFrame: null }, agentId, request.turnId),
+  ).toThrow("Unauthorized");
+  await interrupt(event, agentId, randomUUID());
+  await expect(send(event, request)).rejects.toThrow(
+    "cannot accept another turn",
+  );
+  await reply;
   expect(frame.send).toHaveBeenCalledWith(channels.chatEvent, {
     agentId,
     turnId: request.turnId,
@@ -100,4 +109,26 @@ it("authorizes the sender, streams a correlated reply and resumes the saved sess
     text: "Hello world",
   });
   expect(chatSession.mock.calls[0]).toEqual(chatSession.mock.calls[1]);
+
+  const live = { ...request, turnId: randomUUID(), prompt: "interrupt" };
+  const pending = send(event, live);
+  try {
+    await vi.waitFor(() =>
+      expect(frame.send).toHaveBeenCalledWith(
+        channels.chatEvent,
+        expect.objectContaining({ turnId: live.turnId, type: "delta" }),
+      ),
+    );
+    await interrupt(event, agentId, live.turnId);
+    await pending;
+    expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
+      agentId,
+      turnId: live.turnId,
+      type: "interrupted",
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+  } finally {
+    await interrupt(event, agentId, live.turnId);
+    await pending;
+  }
 });

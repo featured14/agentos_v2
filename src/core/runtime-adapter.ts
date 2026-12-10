@@ -1,8 +1,13 @@
+import { dirname } from "node:path";
 import type { TurnEvent } from "../shared/chat";
 import { z } from "zod";
 import type { RuntimeId, Selection } from "../shared/runtimes";
 import { jsonLines } from "../runtimes/models";
-import { session, type ProcessOptions } from "../runtimes/process";
+import {
+  RuntimeProcessLimit,
+  session,
+  type ProcessOptions,
+} from "../runtimes/process";
 
 type Command = { bin: string; args: string[] };
 export type RuntimeLaunch = (
@@ -54,6 +59,7 @@ const usage = z.object({
 export function runtimeAdapter(
   runtime: RuntimeId,
   launch: RuntimeLaunch,
+  { idleTimeout = 10 * 60_000, overallTimeout = 2 * 60 * 60_000 } = {},
 ): RuntimeAdapter {
   return {
     async run(turn, emit) {
@@ -88,6 +94,16 @@ export function runtimeAdapter(
         } else nativeId = parsed.data;
       };
       const claude = runtime === "claude";
+      // Project layers can be discovered independently of Codex's user config.
+      const projects: string[] = [];
+      if (!claude) {
+        for (let dir = turn.context.cwd; ; dir = dirname(dir)) {
+          projects.push(
+            `${JSON.stringify(dir)} = { trust_level = "untrusted" }`,
+          );
+          if (dir === dirname(dir)) break;
+        }
+      }
       const args = claude
         ? [
             "--print",
@@ -99,7 +115,11 @@ export function runtimeAdapter(
             "",
             "--strict-mcp-config",
             "--tools",
-            "",
+            "default",
+            "--permission-mode",
+            "bypassPermissions",
+            "--permission-prompts",
+            "none",
             "--settings",
             '{"sandbox":{"enabled":false}}',
             "--model",
@@ -116,6 +136,8 @@ export function runtimeAdapter(
             "--skip-git-repo-check",
             "--ignore-user-config",
             "--ignore-rules",
+            "-c",
+            `projects={ ${projects.join(", ")} }`,
             "-c",
             'cli_auth_credentials_store="file"',
             "-c",
@@ -154,7 +176,8 @@ export function runtimeAdapter(
             cwd: turn.context.cwd,
             env: turn.env,
             signal: turn.signal,
-            timeout: 300000,
+            timeout: overallTimeout,
+            stream: { idleTimeout },
           },
           ({ end, stdout, close, finish, fail }) => {
             const read = jsonLines((event) => {
@@ -286,13 +309,16 @@ export function runtimeAdapter(
           emit({ type: "final", text: final });
           return { sessionId: nativeId, text: final };
         }
-      } catch {
+      } catch (error) {
         emit(
           turn.signal.aborted
             ? { type: "interrupted" }
             : {
                 type: "error",
-                message: "The runtime did not complete the turn.",
+                message:
+                  error instanceof RuntimeProcessLimit
+                    ? error.message
+                    : "The runtime did not complete the turn.",
               },
         );
       }

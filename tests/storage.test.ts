@@ -12,6 +12,8 @@ import {
   transaction,
   type Schema,
 } from "../src/storage/migrations";
+import { agentRegistrySchema } from "../src/agent-registry/migrations";
+import { runtimeSchema } from "../src/runtimes/migrations";
 import { loadStorage } from "../src/storage/module";
 
 const base: Schema = {
@@ -240,6 +242,38 @@ describe("storage migrations", () => {
   });
 });
 
+it("prunes orphan chat sessions during migration and cascades agent deletion", () => {
+  const db = new DatabaseSync(path);
+  try {
+    migrate(
+      db,
+      [
+        agentRegistrySchema,
+        {
+          ...runtimeSchema,
+          dependencies: [],
+          migrations: runtimeSchema.migrations.slice(0, 2),
+        },
+      ],
+      backups,
+    );
+    db.exec(`
+      INSERT INTO agents (id) VALUES ('present');
+      INSERT INTO runtime_chat_sessions VALUES ('present', 'binding', 'session');
+      INSERT INTO runtime_chat_sessions VALUES ('orphan', 'binding', 'old');
+    `);
+    migrate(db, [runtimeSchema, agentRegistrySchema], backups);
+    const sessions = db.prepare("SELECT * FROM runtime_chat_sessions");
+    expect(sessions.all()).toEqual([
+      { agent_id: "present", binding: "binding", session_id: "session" },
+    ]);
+    db.exec("DELETE FROM agents WHERE id = 'present'");
+    expect(sessions.all()).toEqual([]);
+  } finally {
+    db.close();
+  }
+});
+
 describe("storage worker bus", () => {
   const definition = {
     name: "Example",
@@ -255,6 +289,11 @@ describe("storage worker bus", () => {
     const storage = open();
     try {
       await storage.start();
+      await storage.registry.create({
+        ...draft,
+        agentId,
+        revisionId: randomUUID(),
+      });
       expect(await storage.chatSession(agentId, "binding")).toBeNull();
       await storage.runtimes.write({
         type: "runtime.chat.save",
