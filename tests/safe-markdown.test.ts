@@ -22,3 +22,16 @@ it("renders markdown but never raw HTML", () => {
   expect(html).toContain("<code>code</code>");
   expect(html).not.toContain("<b>");
 });
+
+it("renders chat emoji in prose but not in Markdown code", () => {
+  const html = renderToStaticMarkup(
+    createElement(SafeMarkdown, {
+      emoji: true,
+      children: "**:tada:** `:rofl:`\n\n```\n:joy:\n```",
+    }),
+  );
+  expect(html).toContain("<strong>🎉</strong>");
+  expect(html).toContain("<code>:rofl:</code>");
+  expect(html).toContain("<pre><code>:joy:");
+  expect(render(":tada:")).toContain(":tada:");
+});

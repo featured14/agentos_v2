@@ -70,3 +70,13 @@ windows and hide the Dock icon on macOS. The test uses a
 separate main entry and temporary app data. The test captures
 screens using Electron; set `AGENTOS_SCREENSHOT_DIR` to also keep copies in a
 specific directory.
+
+### Emoji in chat
+
+Type a Slack-style shortcode such as `:tada:` or start with two characters
+after the colon to see suggestions. Use the arrow keys to browse, Tab or Enter
+to insert, and Escape to close. Common emoticons like `:) ` convert as you type
+the space. Cmd/Ctrl+Z restores the literal text immediately after conversion.
+Code and URL text stay literal. Emoji render as native Unicode using a locally
+bundled [iamcal emoji-datasource 16.0.0](https://github.com/iamcal/emoji-data)
+shortcode table. Workspace custom emoji aren't included.

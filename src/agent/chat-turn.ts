@@ -217,7 +217,12 @@ export async function runTurn({
         effort: config.effort,
         context: { agentId, revisionId, cwd },
         prompt:
-          (!sessionId && config.persona ? config.persona + "\n\n" : "") +
+          // Standing instructions go with the persona on a session's first
+          // turn only; resumed sessions already have them.
+          (sessionId
+            ? ""
+            : (config.persona ? config.persona + "\n\n" : "") +
+              "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n") +
           toolPreamble +
           (recalled?.prompt ?? "") +
           prompt,
