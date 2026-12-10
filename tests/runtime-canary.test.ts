@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import {
   copyFile,
+  lstat,
   mkdir,
   mkdtemp,
   readdir,
@@ -15,9 +16,10 @@ import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { runtimeAdapter } from "../src/core/runtime-adapter";
-import { inside, seatbeltLauncher } from "../src/core/seatbelt";
+import { seatbeltLauncher } from "../src/core/seatbelt";
 import type { TurnEvent } from "../src/shared/chat";
 import type { RuntimeId } from "../src/shared/runtimes";
+import { canaryCredential } from "./fixtures/canary-credential";
 
 const enabled = process.env.AGENTOS_RUNTIME_CANARY === "1";
 // The login's home, not $HOME, which test runners may point elsewhere.
@@ -45,33 +47,21 @@ const config = {
   },
 };
 
-// The canary uses only a dedicated sign-in. Refuse the user's own Codex
-// login and any AgentOS account file, also through symlinks.
-async function canaryCredential(path: string) {
-  const source = await realpath(path);
-  const live = await Promise.all(
-    [".codex", "Library/Application Support"].map((dir) =>
-      realpath(join(home, dir)).catch(() => join(home, dir)),
-    ),
-  );
-  if (
-    live.some((dir) => inside(source, dir)) ||
-    source.split("/").includes("runtime-accounts")
-  )
-    throw new Error(
-      "AGENTOS_CANARY_CODEX_AUTH must be a dedicated canary sign-in, not a live login.",
-    );
-  return source;
-}
-
-const prefix = ".agentos-runtime-canary-";
+// Each run gets its own folder inside a canary-only folder. A killed run
+// skips afterEach and its folder may hold a credential copy, so folders
+// older than any canary run are removed at the next start.
+const canaryRoot = join(home, ".agentos-runtime-canary");
+const stale = 60 * 60_000;
 const cleanup: string[] = [];
-// A killed run skips afterEach; its folder may hold a credential copy.
 beforeAll(async () => {
   if (!enabled) return;
-  for (const name of await readdir(home))
-    if (name.startsWith(prefix))
-      await rm(join(home, name), { recursive: true, force: true });
+  await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
+  for (const name of await readdir(canaryRoot)) {
+    const dir = join(canaryRoot, name);
+    const info = await lstat(dir);
+    if (name.startsWith("run-") && Date.now() - info.mtimeMs > stale)
+      await rm(dir, { recursive: true, force: true });
+  }
 });
 afterEach(async () => {
   for (const dir of cleanup.splice(0))
@@ -85,7 +75,7 @@ async function prepare(
   credential?: string,
   bin = config[runtime].bin,
 ) {
-  const data = await realpath(await mkdtemp(join(home, prefix)));
+  const data = await realpath(await mkdtemp(join(canaryRoot, "run-")));
   cleanup.push(data);
   const accountId = "canary";
   const agentId = "canary-agent";
@@ -102,7 +92,8 @@ async function prepare(
   };
   if (runtime === "codex") {
     const auth = join(account, "auth.json");
-    if (credential) await copyFile(await canaryCredential(credential), auth);
+    if (credential)
+      await copyFile(await canaryCredential(credential, home), auth);
     else
       await writeFile(auth, '{"OPENAI_API_KEY":"sk-agentos-canary-invalid"}', {
         mode: 0o600,

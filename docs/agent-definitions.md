@@ -407,8 +407,8 @@ Set `AGENTOS_REQUIRE_SEATBELT=1` on the host to make a skipped enforcement
 check a test failure instead.
 
 **Runtime canary.** `tests/runtime-canary.test.ts` runs the installed Codex
-and Claude CLIs under the real profile (workspace mode, throwaway data folder
-under the login's home, removed afterwards). It is opt-in: set
+and Claude CLIs under the real profile (workspace mode, a throwaway data folder
+per test in `~/.agentos-runtime-canary`, removed afterwards). It is opt-in: set
 `AGENTOS_RUNTIME_CANARY=1` on an unconfined macOS host with network access,
 otherwise it skips. Without credentials it checks that each CLI resolves,
 connects and passes TLS by expecting the provider's own rejection of a
@@ -420,13 +420,15 @@ leave the script. A real turn ("canary-ok") runs only for runtimes given a
 dedicated canary credential: `AGENTOS_CANARY_CODEX_AUTH` (path to the
 `auth.json` of a separate sign-in, for example
 `CODEX_HOME=<dir> codex login`), copied into the throwaway data folder for
-the run; a path that resolves into `~/.codex`, `~/Library/Application
-Support` or any `runtime-accounts` folder is refused. If Codex refreshes
+the run. A file inside `~/.codex`, `~/Library/Application Support` or any
+`runtime-accounts` folder is refused, compared by folder identity so
+symlinks and `/System/Volumes/Data` spellings cannot hide it, and so is a
+hard-linked file. If Codex refreshes
 the token during the run, the refreshed copy is deleted with the folder; when
 the provider rotates refresh tokens, sign the canary in again. For Claude,
 `AGENTOS_CANARY_CLAUDE_TOKEN` takes a `claude setup-token` token, passed only
-in the environment. Leftover canary folders (`~/.agentos-runtime-canary-*`)
-from a killed run are deleted when the suite starts. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
+in the environment. Run folders older than an hour (left by a killed run) are
+deleted when the suite starts. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
 `AGENTOS_CANARY_CODEX_MODEL` and `AGENTOS_CANARY_CLAUDE_MODEL` override the
 defaults (`~/.local/bin/<cli>`, `gpt-5.6-luna`, `claude-haiku-5-5`).
 
