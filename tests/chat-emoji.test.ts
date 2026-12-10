@@ -84,7 +84,11 @@ it("scans a long unbroken token in linear time", () => {
   replaceShortcodes(token);
   emojiQuery(token + " :ro", token.length + 4);
   typedEmoji(token + " :tada:", token.length + 7, ":");
-  for (const run of ["a.".repeat(32 * 1024), "~".repeat(64 * 1024)])
+  for (const run of [
+    "a.".repeat(32 * 1024),
+    "~".repeat(64 * 1024),
+    "a\u2028".repeat(32 * 1024),
+  ])
     replaceShortcodes(run + ":tada:");
   expect(performance.now() - started).toBeLessThan(50);
 });
@@ -96,6 +100,7 @@ it("keeps URLs right after punctuation literal", () => {
     "1.https://example.test/:tada:",
   ]) {
     expect(replaceShortcodes(url + " :tada:")).toBe(url + " 🎉");
-    expect(emojiQuery(url.slice(0, -4), url.length - 4)).toBeUndefined();
+    const draft = url.replace(/:tada:$/, "(:ta");
+    expect(emojiQuery(draft, draft.length)).toBeUndefined();
   }
 });
