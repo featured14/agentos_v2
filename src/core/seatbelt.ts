@@ -127,7 +127,10 @@ export function seatbeltProfile(policy: Policy) {
     '(allow sysctl-read (sysctl-name "hw.machine") (sysctl-name "hw.model") (sysctl-name "hw.ncpu") (sysctl-name "hw.activecpu") (sysctl-name "hw.logicalcpu") (sysctl-name "hw.logicalcpu_max") (sysctl-name "hw.physicalcpu") (sysctl-name "hw.pagesize") (sysctl-name "hw.pagesize_compat") (sysctl-name "hw.memsize") (sysctl-name-prefix "hw.optional.") (sysctl-name-prefix "hw.perflevel") (sysctl-name "machdep.cpu.brand_string") (sysctl-name "kern.ostype") (sysctl-name "kern.osrelease") (sysctl-name "kern.osversion") (sysctl-name "kern.osproductversion") (sysctl-name "kern.version") (sysctl-name "kern.hostname") (sysctl-name "kern.argmax") (sysctl-name "kern.boottime") (sysctl-name "kern.usrstack64") (sysctl-name "sysctl.proc_cputype") (sysctl-name "sysctl.proc_translated"))',
     '(allow network-outbound (remote ip "*:*") (literal "/private/var/run/mDNSResponder"))',
     "(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))",
-    '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.networkd") (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.windowserver.active") (global-name "com.apple.windowserver.session") (global-name "com.apple.fonts"))',
+    // TLS clients that trust the system roots (Codex's rustls reads them
+    // through Security.framework) need securityd (com.apple.SecurityServer).
+    // Keychain files stay denied below, so it cannot open user keychains.
+    '(allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.SecurityServer") (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.networkd") (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.windowserver.active") (global-name "com.apple.windowserver.session") (global-name "com.apple.fonts"))',
     ...(policy.fullAccess
       ? ["(allow file-read* file-write*)"]
       : [
@@ -501,6 +504,9 @@ export function seatbeltLauncher(
             ".gitconfig",
             ".config/git",
             "Library/LaunchAgents",
+            // Keychain search list and default keychain: a planted default
+            // would collect secrets that host programs save later.
+            "Library/Preferences/com.apple.security.plist",
             "Library/Application Support/com.apple.backgroundtaskmanagementagent",
             ".nvm",
             ".local/bin",
@@ -520,6 +526,9 @@ export function seatbeltLauncher(
       ...turn.env,
       HOME: state,
       TMPDIR: temp,
+      // Claude Code ignores TMPDIR and otherwise uses the shared
+      // /tmp/claude-<uid>, which the sandbox cannot write.
+      CLAUDE_CODE_TMPDIR: temp,
       // xcrun otherwise caches tool paths in the shared per-user temp folder.
       xcrun_db: join(state, "xcrun_db"),
       ...(turn.env.CODEX_HOME ? { CODEX_HOME: state } : {}),
