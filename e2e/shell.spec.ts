@@ -1359,7 +1359,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await view.getByRole("menuitem", { name: "Delete" }).click();
       const confirm = view.getByRole("alertdialog", { name: "Delete Atlas?" });
       await expect(confirm).toHaveAccessibleDescription(
-        "This removes its chat history.",
+        "This removes its chat history and moves its home folder to the Trash. Folders you granted it are not touched.",
       );
       await expect(
         confirm.getByRole("button", { name: "Cancel" }),

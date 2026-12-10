@@ -342,6 +342,8 @@ export function installAgentIpc(
         if (!(await registry.get(agentId)))
           return { error: "This agent could not be found." };
         release = await removal.hold(agentId);
+        // Resolved, so a symlinked data path can't hide a granted folder.
+        const data = await realpath(removal.data);
         // Folders other agents were granted stay untouched too.
         const others: string[] = [];
         let after: string | undefined;
@@ -365,7 +367,7 @@ export function installAgentIpc(
         // agent's own folder keeps that folder where it is.
         const untouched = (path: string) =>
           !granted.some((grant) => inside(grant, path));
-        const { home, state } = agentFolders(removal.data, agentId);
+        const { home, state } = agentFolders(data, agentId);
         await Promise.all([
           ...revisions.map((revision) => clips.remove(revision)),
           // Runtime state holds a copy of account credentials: deleted, not

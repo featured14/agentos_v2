@@ -89,7 +89,8 @@ export function DeleteAgent({
             Delete {agent.name}?
           </h3>
           <p id={description} className="small muted">
-            This removes its chat history.
+            This removes its chat history and moves its home folder to the
+            Trash. Folders you granted it are not touched.
           </p>
         </div>
         <Reveal show={!!error}>

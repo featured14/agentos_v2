@@ -8,9 +8,10 @@ import {
   realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installAgentIpc, shellAuthorization } from "../src/main/agent-ipc";
@@ -436,10 +437,10 @@ describe("agent deletion", () => {
   });
   afterEach(() => rm(data, { recursive: true, force: true }));
 
-  async function deletion(grants: (home: string) => string[]) {
+  async function deletion(grants: (home: string) => string[], given = data) {
     const clips = avatars(data);
     const context = setup(clips);
-    context.removal.data = data;
+    context.removal.data = given;
     const agentId = randomUUID();
     const otherId = randomUUID();
     const revisions = [randomUUID(), randomUUID()];
@@ -533,6 +534,19 @@ describe("agent deletion", () => {
     expect(removal.trash).not.toHaveBeenCalled();
     for (const path of [...own, ...other])
       expect((await stat(path)).isDirectory()).toBe(true);
+  });
+
+  it("resolves a symlinked data folder before checking granted folders", async () => {
+    const link = join(data, "link");
+    await symlink(data, link);
+    const { result, removal, home, own } = await deletion(
+      (home) => [join(home, "..", "..", "runtime-turns", basename(home))],
+      link,
+    );
+    expect(result).toEqual({ deleted: true });
+    expect(removal.trash).toHaveBeenCalledTimes(1);
+    expect(removal.trash).toHaveBeenCalledWith(home);
+    expect(await readdir(own[0]!)).not.toHaveLength(0);
   });
 
   it("still deletes the agent when the Trash step fails", async () => {
