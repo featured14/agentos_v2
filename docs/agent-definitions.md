@@ -270,17 +270,46 @@ never cause an unsandboxed retry.
 
 The host provisions separate writable runtime state per agent and account.
 Claude receives only its selected OAuth token in the adapter environment.
-Codex has a read-only link to the selected account's host-managed `auth.json`.
-Seatbelt cannot distinguish the CLI from its tool subprocesses, so the selected
-credential remains accessible to that sandbox domain and can be copied or
-transmitted. Codex cannot persist a refresh back to the host account file.
-Refresh or reconnect the account on the host if the CLI needs to update it.
+Codex gets a host-made private copy of the selected account's `auth.json` in
+that per-agent state directory, so it can refresh an expired token in place.
+The host account file itself is neither readable nor writable from the
+sandbox. The host reseeds the copy before a turn when it is missing, is not a
+plain singly linked file, or is older than the host account file (for example
+after a reconnect). It writes a new file and renames it into place, so a
+planted link is replaced, never followed.
+
+Residual risks: Seatbelt cannot distinguish the CLI from its tool
+subprocesses, so the copy, including its refresh token, remains readable and
+writable by that sandbox domain and can be copied or transmitted. A sandboxed
+process can corrupt or replace only its own agent's copy, never the shared
+host account file or another agent's copy. Refreshed tokens are not
+propagated back to the host. If the provider rotates refresh tokens, one
+agent's refresh can invalidate the host account file and other agents' copies.
+Reconnect the account on the host to reseed them.
 
 The profile blocks writes to `.git` and resolves the Git metadata and common
-directory for each granted workspace. It does not implement the host Git broker,
+directory for each granted workspace. That metadata is readable so `git
+status` and `git diff` work, but never writable. Seatbelt regexes ignore inline
+flags such as `(?i)`, so the `.git` rule spells out each case. It does not implement the host Git broker,
 discover nonstandard metadata for unrelated repositories, or detect pre-existing
 hard-link aliases. Do not treat it as protection against arbitrary host tooling
 that consumes files from a writable workspace.
+
+The profile lists rules in order and the last matching rule wins: broad
+allows first, then the protected-path denies and the read-only grant write
+denies (enforced under Full access too), then narrow reopened reads (time zone
+data, the xcode-select link and Xcode license plist, a few devices), the
+agent's private state, and finally the write denies for toolchains, runtime
+dependencies, Git metadata and runtime binaries. Rules name canonical paths, since
+Seatbelt checks `/private/var` rather than `/var`. Following the root-level
+`/etc`, `/tmp` and `/var` links, `realpath` and node startup need metadata
+access to every ancestor of an allowed path and a listing of `/`. The profile
+grants only that, not their contents. It also allows read-only user and
+group lookups (`opendirectoryd.libinfo`), which reveal local account names.
+The selected developer directory (the whole Xcode bundle when Xcode is
+selected) is a read-only dependency so `/usr/bin/git` works. An inherited
+standard stream that points at a file outside the allowed paths makes node
+abort at startup. Launch runtimes with pipes or `/dev/null`.
 
 This slice allows direct outbound IP connections, including local and private
 addresses. It does not implement the broker-only egress release requirement

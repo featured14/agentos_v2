@@ -1,10 +1,13 @@
 import { spawnSync } from "node:child_process";
 import {
+  lstat,
   mkdir,
   mkdtemp,
+  readFile,
   realpath,
   rm,
   symlink,
+  utimes,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -25,7 +28,6 @@ const policy = {
   protectedRoots: ["/app/data", "/Users/test/Library/Keychains"],
   writeProtectedRoots: ["/repo/metadata"],
   privateRoots: ["/app/data/workspaces/selected"],
-  authFile: "/app/data/accounts/selected/auth.json",
   runtimeBin: "/runtime/bin",
   fullAccess: false,
 };
@@ -39,15 +41,30 @@ it("snapshots the workspace profile and validates profile input", () => {
 
 it("keeps the protection and service rules in full access", () => {
   const profile = seatbeltProfile({ ...policy, fullAccess: true });
-  const denied = '(deny file-read* file-write* (subpath "/app/data")';
-  expect(profile.indexOf(denied)).toBeGreaterThan(
-    profile.indexOf("(allow file-read* file-write*)"),
+  const lines = profile.split("\n");
+  const allowAll = lines.indexOf("(allow file-read* file-write*)");
+  const denied = lines.findIndex((line) =>
+    line.startsWith('(deny file-read* file-write* (subpath "/app/data")'),
   );
-  expect(profile).toContain('(subpath "/repo/metadata")');
-  expect(profile).toContain("(?i)(^|/)[.]git(/|$)");
+  const writeDenied = lines.findIndex((line) =>
+    line.startsWith('(deny file-write* (subpath "/System")'),
+  );
+  expect(allowAll).toBeGreaterThan(0);
+  expect(denied).toBeGreaterThan(allowAll);
+  // Protective write denies come last so no allow can reopen them.
+  const lastAllow = lines.reduce(
+    (last, line, index) => (line.startsWith("(allow ") ? index : last),
+    -1,
+  );
+  expect(writeDenied).toBeGreaterThan(lastAllow);
+  expect(lines[writeDenied]).toContain('(subpath "/repo/metadata")');
+  expect(profile).toContain('(deny file-write* (subpath "/work/reference"))');
+  // Seatbelt regexes do not support inline flags such as (?i).
+  expect(lines[writeDenied]).toContain('(regex #"/[.][Gg][Ii][Tt](/|$)")');
+  expect(profile).not.toContain("(?");
   expect(profile).toContain('global-name "com.apple.windowserver.active"');
   expect(profile).not.toContain('global-name "com.apple.securityd"');
-  expect(profile).toContain('(allow network-outbound (remote ip "*:*"))');
+  expect(profile).toContain('(allow network-outbound (remote ip "*:*")');
   expect(profile).not.toContain("allow network-inbound");
 });
 
@@ -124,10 +141,29 @@ it("wraps the executable and scopes state and Git metadata", async () => {
       "--version",
     ]);
     expect(command.args[1]).toContain(`(subpath "${f.hostGit}")`);
-    expect(env.CODEX_HOME).toBe(
-      join(f.data, "runtime-turns", "selected", "account"),
-    );
-    expect(await realpath(join(env.CODEX_HOME!, "auth.json"))).toBe(f.auth);
+    expect(command.args[1]).not.toContain(f.auth);
+    const state = join(f.data, "runtime-turns", "selected", "account");
+    expect(env.CODEX_HOME).toBe(state);
+    const copy = join(state, "auth.json");
+    expect((await lstat(copy)).isFile()).toBe(true);
+    expect(await readFile(copy, "utf8")).toBe("fixture credential");
+
+    // A refreshed copy survives later turns.
+    await writeFile(copy, "refreshed");
+    await f.prepare();
+    expect(await readFile(copy, "utf8")).toBe("refreshed");
+    // A newer host account file (reconnect) reseeds the copy.
+    const later = new Date(Date.now() + 60_000);
+    await writeFile(f.auth, "reconnected");
+    await utimes(f.auth, later, later);
+    await f.prepare();
+    expect(await readFile(copy, "utf8")).toBe("reconnected");
+    // A planted link is replaced, never written through.
+    await rm(copy);
+    await symlink(f.outside, copy);
+    await f.prepare();
+    expect((await lstat(copy)).isFile()).toBe(true);
+    expect(await readFile(f.outside, "utf8")).toBe("fixture");
   } finally {
     await rm(f.root, { recursive: true, force: true });
   }
@@ -150,8 +186,15 @@ it.skipIf(!available).each([false, true])(
         const denied = (fn) => assert.throws(fn, { code: /^(EPERM|EACCES)$/ });
         fs.writeFileSync(path.join(work, "ok"), "ok");
         fs.writeFileSync(path.join(process.env.HOME, "session"), "ok");
-        assert.ok(fs.readFileSync(path.join(process.env.CODEX_HOME, "auth.json"), "utf8"));
+        const copy = path.join(process.env.CODEX_HOME, "auth.json");
+        assert.equal(fs.readFileSync(copy, "utf8"), "fixture credential");
+        fs.writeFileSync(copy, "refreshed");
+        denied(() => fs.readFileSync(path.join(account, "auth.json")));
         denied(() => fs.writeFileSync(path.join(account, "auth.json"), "no"));
+        assert.ok(require("node:os").userInfo().username);
+        assert.equal(fs.realpathSync(process.cwd()), work);
+        assert.equal(require("node:child_process").spawnSync("/bin/sh", ["-c", "exit 7"]).status, 7);
+        assert.ok(fs.readFileSync(path.join(git, "worktrees", "one", "commondir"), "utf8"));
         denied(() => fs.readFileSync(control));
         const child = require("node:child_process").spawnSync(process.execPath, [
           "-e",
@@ -163,14 +206,15 @@ it.skipIf(!available).each([false, true])(
         denied(() => fs.readFileSync(path.join(work, "alias")));
         denied(() => fs.readFileSync(path.join(other, "private.txt")));
         denied(() => fs.writeFileSync(path.join(work, ".git"), "no"));
+        denied(() => fs.writeFileSync(path.join(work, ".GIT"), "no"));
         denied(() => fs.writeFileSync(path.join(git, "config"), "no"));
         denied(() => fs.renameSync(path.dirname(path.dirname(other)), path.join(work, "moved")));
+        denied(() => fs.writeFileSync(path.join(reference, "blocked"), "no"));
         if (full === "true") {
           fs.writeFileSync(outside, "ok");
         } else {
           denied(() => fs.readFileSync(outside));
           denied(() => fs.writeFileSync(outside, "no"));
-          denied(() => fs.writeFileSync(path.join(reference, "blocked"), "no"));
         }
       `;
       const command = launch(
@@ -198,6 +242,7 @@ it.skipIf(!available).each([false, true])(
         timeout: 5000,
       });
       expect(result.status, result.stderr || result.error?.message).toBe(0);
+      expect(await readFile(f.auth, "utf8")).toBe("fixture credential");
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }
