@@ -6,7 +6,7 @@ import {
   screen,
   session,
 } from "electron";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
@@ -19,7 +19,7 @@ import { provider, type RuntimeProvider } from "../runtimes/provider";
 import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
-import { sandboxCheck } from "./runtime-checks";
+import { sandboxCheck, searchPaths } from "./runtime-checks";
 import {
   installAgentIpc,
   shellAuthorization,
@@ -257,7 +257,10 @@ export function startApp(
             ({ id, state }) => id === "sandbox" && state === "pass",
           ),
         join(app.getPath("userData"), "agent-workspaces"),
-        seatbeltLauncher(app.getPath("userData"), homedir(), app.getAppPath()),
+        seatbeltLauncher(app.getPath("userData"), homedir(), app.getAppPath(), {
+          executableDirs: searchPaths(),
+          tempDir: tmpdir(),
+        }),
       );
       installAgentIpc(
         window,

@@ -268,6 +268,38 @@ and account verification remain separate user-initiated host operations. Missing
 or unusable Seatbelt disables live chat, and errors applying a per-turn profile
 never cause an unsandboxed retry.
 
+**Full access trust model.** Turning on Full access means trusting the agent
+with Bogdan's user account. The only exceptions are AgentOS control files
+(app data, settings, database, agent definitions and other agents' homes),
+the Keychain, runtime credentials and the host-executed toolchain paths
+listed below. Everything else the login can reach is readable and writable.
+Known areas Full access does not protect, accepted as residual risk:
+
+- shell plugin and framework folders sourced at shell startup (for example
+  `~/.oh-my-zsh`) and other dotfiles not named here,
+- `~/.npmrc` and other package manager configuration and tokens,
+- `~/Library/Preferences` and other app preference and state folders,
+- VS Code and other editor settings, extensions and tasks,
+- cloud CLI credentials not named here (for example `~/.config/gcloud`,
+  `~/.azure`, `~/.kube`, `~/.docker`),
+- browser profiles, cookies and saved sessions,
+- TCC permissions (Full Disk Access, Documents, Desktop and similar) that the
+  runtime inherits from AgentOS.
+
+The host-executed paths are write-protected in both modes: every folder on
+the runtime search path (`searchPaths()`, including `~/.local/bin`, where the
+host finds `claude` and runs it unsandboxed for `--version` and account
+checks), all of `~/.nvm`, and the parent of the host's own temp folder
+(`dirname(realpath(os.tmpdir()))`, which also holds the per-user cache and
+xcrun's tool cache). The agent's own `TMPDIR` and `xcrun_db` point into its
+private state instead.
+
+Follow-ups: processes that call `setsid` or otherwise leave the process group
+can outlive the turn, because supervision does not yet track them. The
+WindowServer Mach services are allowed for hidden-window Electron, so whether
+a runtime can post synthetic input or capture the screen still needs a host
+check.
+
 The host provisions separate writable runtime state per agent and account.
 Claude receives only its selected OAuth token in the adapter environment.
 Codex gets a host-made private copy of the selected account's `auth.json` in
@@ -287,12 +319,31 @@ propagated back to the host. If the provider rotates refresh tokens, one
 agent's refresh can invalidate the host account file and other agents' copies.
 Reconnect the account on the host to reseed them.
 
-The profile blocks writes to `.git` and resolves the Git metadata and common
-directory for each granted workspace. That metadata is readable so `git
-status` and `git diff` work, but never writable. Seatbelt regexes ignore inline
-flags such as `(?i)`, so the `.git` rule spells out each case. It does not implement the host Git broker,
-discover nonstandard metadata for unrelated repositories, or detect pre-existing
-hard-link aliases. Do not treat it as protection against arbitrary host tooling
+The profile blocks writes to any path component ending in `.git`, which
+covers a checkout's `.git` directory or pointer and bare repositories named
+like `repo.git`. It also blocks unrelated files and folders with that suffix.
+Seatbelt regexes ignore inline flags such as `(?i)`, so the rule spells out
+each case. For a granted folder or agent home that is itself a checkout, the
+launcher resolves its Git metadata: the `.git` directory, or for a linked
+worktree the worktree and common Git directories, accepted only when the
+worktree entry points back at that folder and lives under the common
+directory's `worktrees`. Discovery never walks above the folder, so an
+enclosing repository (such as a dotfiles repository in the home folder) is
+neither opened nor resolved. Accepted metadata is readable so `git status`
+and `git diff` work, but never writable. A subfolder of a checkout gets no Git
+metadata. The launcher does not implement the host Git broker or discover
+bare repositories without the `.git` suffix.
+
+Hard links are denied at either end when one side is protected (control
+files, read-only grants, Git metadata, toolchains, host-executed paths), so a
+protected file cannot be linked into the workspace and a workspace file
+cannot be planted into a protected folder. Hard links inside writable areas
+still work. Pre-existing hard links are not detected. Every ancestor of a
+protected path, private root or read-only grant is protected against rename
+and deletion, so a parent cannot be moved aside and recreated as writable.
+Protected home entries that are symlinks (for example a `~/.ssh` or
+`~/.gitconfig` managed by a dotfiles repository) are covered at both the
+link and its resolved target. Do not treat it as protection against arbitrary host tooling
 that consumes files from a writable workspace.
 
 The profile lists rules in order and the last matching rule wins: broad

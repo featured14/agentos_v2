@@ -5,12 +5,21 @@ import {
   lstat,
   mkdir,
   open,
+  readlink,
   realpath,
   rename,
   rm,
   stat,
 } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import type { RuntimeLaunch } from "./runtime-adapter";
 
 export const sandboxExec = "/usr/bin/sandbox-exec";
@@ -83,10 +92,16 @@ export function seatbeltProfile(policy: Policy) {
     ...policy.privateRoots,
     policy.runtimeBin,
   ];
+  const readOnly = policy.grants
+    .filter(({ mode }) => mode === "read")
+    .map(({ path }) => path);
+  // Renaming or deleting any parent of a protected path would let a process
+  // recreate the path outside these rules, so every ancestor stays in place.
   const anchors = ancestors([
     ...policy.protectedRoots,
     ...policy.writeProtectedRoots,
     ...policy.privateRoots,
+    ...readOnly,
     policy.runtimeBin,
   ]).filter((dir) => dir !== "/");
 
@@ -115,19 +130,15 @@ export function seatbeltProfile(policy: Policy) {
               .map(({ path }) => sub(path)),
           ),
         ]),
-    ...rule("deny", "file-read* file-write*", [
+    // file-link matches either end of a hard link, so protected files can
+    // neither be linked out nor be linked into.
+    ...rule("deny", "file-read* file-write* file-link", [
       ...policy.protectedRoots.map(sub),
       sub("/dev"),
     ]),
     // Read-only grants stay read-only in both modes. The agent's private
     // state is reopened after this, even if a read-only grant contains it.
-    ...rule(
-      "deny",
-      "file-write*",
-      policy.grants
-        .filter(({ mode }) => mode === "read")
-        .map(({ path }) => sub(path)),
-    ),
+    ...rule("deny", "file-write* file-link", readOnly.map(sub)),
     // Path resolution (realpath, getcwd, dyld) stats every ancestor and node
     // reads the root directory at startup. Metadata only, never contents.
     ...rule(
@@ -142,12 +153,15 @@ export function seatbeltProfile(policy: Policy) {
     ]),
     ...rule("allow", "file-read* file-write*", policy.privateRoots.map(sub)),
     ...rule("allow", "file-write-data", [lit("/dev/null")]),
-    ...rule("deny", "file-write*", [
+    ...rule("deny", "file-write* file-link", [
       ...toolchains.map(sub),
       ...policy.writeProtectedRoots.map(sub),
       ...policy.privateRoots.map(lit),
       lit(policy.runtimeBin),
-      '(regex #"/[.][Gg][Ii][Tt](/|$)")',
+      // Any path component ending in ".git": the .git directory or pointer of
+      // a checkout and bare repositories such as repo.git. Seatbelt regexes
+      // ignore inline flags such as (?i), so each case is spelled out.
+      '(regex #"[.][Gg][Ii][Tt](/|$)")',
     ]),
     ...rule("deny", "file-write-unlink", anchors.map(lit)),
     "",
@@ -198,35 +212,58 @@ async function gitPointer(path: string) {
   }
 }
 
+// Git metadata of a granted folder that is itself a checkout: its .git
+// directory, or for a linked worktree the worktree and common Git directories,
+// accepted only when the worktree entry points back at this folder. Never walk
+// above the folder, so a repository around the agent home or a grant (such as
+// a dotfiles repository in the home folder) is never opened to the agent.
 async function gitRoots(folder: string) {
-  for (let dir = folder; ; dir = dirname(dir)) {
-    const marker = join(dir, ".git");
-    const entry = await lstat(marker).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error;
-    });
-    if (entry) {
-      let git = marker;
-      if (entry.isFile()) {
-        const contents = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(
-          await gitPointer(marker),
-        );
-        if (!contents?.[1]) throw new Error("Invalid Git worktree metadata.");
-        git = resolve(dir, contents[1]);
-      }
-      git = await realpath(git);
-      if (!(await stat(git)).isDirectory())
-        throw new Error("Invalid Git directory.");
-      const common = await gitPointer(join(git, "commondir")).catch(
-        (error: NodeJS.ErrnoException) => {
-          if (error.code !== "ENOENT") throw error;
-        },
-      );
-      return common
-        ? [git, await realpath(resolve(git, common.trimEnd()))]
-        : [git];
-    }
-    if (dir === dirname(dir)) return [];
-  }
+  const marker = join(folder, ".git");
+  const entry = await lstat(marker).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (entry?.isDirectory()) return [marker];
+  if (!entry?.isFile()) return [];
+  const pointer = /^gitdir: ([^\r\n]+)\r?\n?$/.exec(await gitPointer(marker));
+  if (!pointer?.[1]) return [];
+  const optional = (error: NodeJS.ErrnoException) => {
+    if (!["ENOENT", "ENOTDIR", "ELOOP"].includes(error.code ?? "")) throw error;
+  };
+  const git = await realpath(resolve(folder, pointer[1])).catch(optional);
+  if (!git || !(await stat(git)).isDirectory()) return [];
+  const [back, common] = await Promise.all(
+    ["gitdir", "commondir"].map((name) =>
+      gitPointer(join(git, name)).catch(optional),
+    ),
+  );
+  if (!back || !common) return [];
+  const [backPath, commonPath] = await Promise.all([
+    realpath(resolve(git, back.trimEnd())).catch(optional),
+    realpath(resolve(git, common.trimEnd())).catch(optional),
+  ]);
+  if (
+    backPath !== marker ||
+    !commonPath ||
+    dirname(git) !== join(commonPath, "worktrees")
+  )
+    return [];
+  return [git, commonPath];
+}
+
+// Adds the canonical location of each path that is, or sits under, a
+// symlink, so a rule covers both the link and what it points to.
+async function withTargets(paths: string[]) {
+  const targets = await Promise.all(
+    paths.map(async (path) => {
+      const target = await realpath(path).catch(async () => {
+        const link = await readlink(path).catch(() => undefined);
+        const parent = await realpath(dirname(path)).catch(() => undefined);
+        return parent && resolve(parent, link ?? basename(path));
+      });
+      return target ? [path, target] : [path];
+    }),
+  );
+  return [...new Set(targets.flat())];
 }
 
 // Codex refreshes its token by rewriting $CODEX_HOME/auth.json. Each agent
@@ -277,6 +314,10 @@ export function seatbeltLauncher(
   dataPath: string,
   hostHome: string,
   appPath: string,
+  // Locations the host itself executes from outside the sandbox: the
+  // runtime search path and the host temp folder (os.tmpdir()), whose
+  // parent also holds the per-user cache folder.
+  host: { executableDirs: string[]; tempDir: string },
 ) {
   return async (turn: {
     agentId: string;
@@ -288,6 +329,7 @@ export function seatbeltLauncher(
     fullAccess: boolean;
   }) => {
     const data = await realpath(dataPath);
+    const hostTemp = dirname(await realpath(host.tempDir));
     const home = await realpath(hostHome);
     const bin = await realpath(turn.bin);
     const app = await realpath(appPath);
@@ -360,37 +402,45 @@ export function seatbeltLauncher(
       protectedRoots: [
         data,
         dataPath,
-        join(home, "Library/Keychains"),
         "/Library/Keychains",
         "/private/var/db",
         "/private/var/run",
-        ...[
-          ".codex",
-          ".claude",
-          ".claude.json",
-          ".config/gh",
-          ".ssh",
-          ".aws",
-          ".gnupg",
-          ".netrc",
-        ].map((path) => join(home, path)),
+        ...(await withTargets(
+          [
+            "Library/Keychains",
+            ".codex",
+            ".claude",
+            ".claude.json",
+            ".config/gh",
+            ".ssh",
+            ".aws",
+            ".gnupg",
+            ".netrc",
+          ].map((path) => join(home, path)),
+        )),
       ],
       writeProtectedRoots: [
         app,
         ...dependencies,
-        ...[
-          ".zshenv",
-          ".zshrc",
-          ".zprofile",
-          ".zlogin",
-          ".bashrc",
-          ".bash_profile",
-          ".profile",
-          ".gitconfig",
-          ".config/git",
-          "Library/LaunchAgents",
-          "Library/Application Support/com.apple.backgroundtaskmanagementagent",
-        ].map((path) => join(home, path)),
+        hostTemp,
+        ...(await withTargets([
+          ...host.executableDirs.filter(isAbsolute),
+          ...[
+            ".zshenv",
+            ".zshrc",
+            ".zprofile",
+            ".zlogin",
+            ".bashrc",
+            ".bash_profile",
+            ".profile",
+            ".gitconfig",
+            ".config/git",
+            "Library/LaunchAgents",
+            "Library/Application Support/com.apple.backgroundtaskmanagementagent",
+            ".nvm",
+            ".local/bin",
+          ].map((path) => join(home, path)),
+        ])),
         ...git,
       ],
       privateRoots: [agentHome, state],

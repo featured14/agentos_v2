@@ -12,14 +12,14 @@ exports[`snapshots the workspace profile and validates profile input 1`] = `
 (allow mach-lookup (global-name "com.apple.SystemConfiguration.DNSConfiguration") (global-name "com.apple.SystemConfiguration.configd") (global-name "com.apple.trustd.agent") (global-name "com.apple.TrustEvaluationAgent") (global-name "com.apple.networkd") (global-name "com.apple.bsd.dirhelper") (global-name "com.apple.system.opendirectoryd.membership") (global-name "com.apple.system.opendirectoryd.libinfo") (global-name "com.apple.windowserver.active") (global-name "com.apple.windowserver.session") (global-name "com.apple.fonts"))
 (allow file-read* (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/work/quoted \\"path\\"") (subpath "/work/reference") (subpath "/app/data/workspaces/selected") (subpath "/runtime/bin"))
 (allow file-write* (subpath "/work/quoted \\"path\\""))
-(deny file-read* file-write* (subpath "/app/data") (subpath "/Users/test/Library/Keychains") (subpath "/dev"))
-(deny file-write* (subpath "/work/reference"))
+(deny file-read* file-write* file-link (subpath "/app/data") (subpath "/Users/test/Library/Keychains") (subpath "/dev"))
+(deny file-write* file-link (subpath "/work/reference"))
 (allow file-read-metadata (literal "/etc") (literal "/tmp") (literal "/var") (literal "/") (literal "/opt") (literal "/Library/Developer") (literal "/Library") (literal "/private") (literal "/private/var") (literal "/work") (literal "/app/data/workspaces") (literal "/app/data") (literal "/app") (literal "/runtime") (literal "/private/var/db") (literal "/Library/Preferences"))
 (allow file-read-data (literal "/"))
 (allow file-read* (subpath "/private/var/db/timezone") (subpath "/private/var/db/xcode_select_link") (subpath "/Library/Preferences/com.apple.dt.Xcode.plist") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-read* file-write* (subpath "/app/data/workspaces/selected"))
 (allow file-write-data (literal "/dev/null"))
-(deny file-write* (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/repo/metadata") (literal "/app/data/workspaces/selected") (literal "/runtime/bin") (regex #"/[.][Gg][Ii][Tt](/|$)"))
-(deny file-write-unlink (literal "/app") (literal "/Users/test/Library") (literal "/Users/test") (literal "/Users") (literal "/repo") (literal "/app/data/workspaces") (literal "/app/data") (literal "/runtime"))
+(deny file-write* file-link (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/repo/metadata") (literal "/app/data/workspaces/selected") (literal "/runtime/bin") (regex #"[.][Gg][Ii][Tt](/|$)"))
+(deny file-write-unlink (literal "/app") (literal "/Users/test/Library") (literal "/Users/test") (literal "/Users") (literal "/repo") (literal "/app/data/workspaces") (literal "/app/data") (literal "/work") (literal "/runtime"))
 "
 `;

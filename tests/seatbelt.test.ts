@@ -44,10 +44,12 @@ it("keeps the protection and service rules in full access", () => {
   const lines = profile.split("\n");
   const allowAll = lines.indexOf("(allow file-read* file-write*)");
   const denied = lines.findIndex((line) =>
-    line.startsWith('(deny file-read* file-write* (subpath "/app/data")'),
+    line.startsWith(
+      '(deny file-read* file-write* file-link (subpath "/app/data")',
+    ),
   );
   const writeDenied = lines.findIndex((line) =>
-    line.startsWith('(deny file-write* (subpath "/System")'),
+    line.startsWith('(deny file-write* file-link (subpath "/System")'),
   );
   expect(allowAll).toBeGreaterThan(0);
   expect(denied).toBeGreaterThan(allowAll);
@@ -58,9 +60,11 @@ it("keeps the protection and service rules in full access", () => {
   );
   expect(writeDenied).toBeGreaterThan(lastAllow);
   expect(lines[writeDenied]).toContain('(subpath "/repo/metadata")');
-  expect(profile).toContain('(deny file-write* (subpath "/work/reference"))');
+  expect(profile).toContain(
+    '(deny file-write* file-link (subpath "/work/reference"))',
+  );
   // Seatbelt regexes do not support inline flags such as (?i).
-  expect(lines[writeDenied]).toContain('(regex #"/[.][Gg][Ii][Tt](/|$)")');
+  expect(lines[writeDenied]).toContain('(regex #"[.][Gg][Ii][Tt](/|$)")');
   expect(profile).not.toContain("(?");
   expect(profile).toContain('global-name "com.apple.windowserver.active"');
   expect(profile).not.toContain('global-name "com.apple.securityd"');
@@ -79,10 +83,30 @@ async function fixture() {
   const account = join(data, "runtime-accounts", "codex", "account");
   const auth = join(account, "auth.json");
   const other = join(data, "agent-workspaces", "other");
+  // A read-only grant nested inside the write grant.
+  const locked = join(work, "nest", "locked");
+  // Host-executed locations: runtime search path, nvm and the host temp.
+  const hostBin = join(root, ".local", "bin");
+  const nvm = join(root, ".nvm");
+  const hostTemp = join(root, "host-temp");
+  const bare = join(root, "bare.git");
+  const realSsh = join(root, "dotfiles", "ssh");
   await Promise.all(
-    [reference, git, app, account, other].map((path) =>
-      mkdir(path, { recursive: true }),
-    ),
+    [
+      reference,
+      git,
+      app,
+      account,
+      other,
+      locked,
+      hostBin,
+      nvm,
+      join(hostTemp, "T"),
+      join(hostTemp, "C"),
+      bare,
+      realSsh,
+      join(root, ".git"),
+    ].map((path) => mkdir(path, { recursive: true })),
   );
   const control = join(data, "settings.json");
   const outside = join(root, "outside.txt");
@@ -93,13 +117,28 @@ async function fixture() {
     writeFile(outside, "fixture"),
     writeFile(join(work, ".git"), `gitdir: ${git}\n`),
     writeFile(join(git, "commondir"), "../..\n"),
+    writeFile(join(git, "gitdir"), `${join(work, ".git")}\n`),
+    writeFile(join(hostGit, "config"), "fixture config"),
+    writeFile(join(realSsh, "id"), "fixture key"),
+    writeFile(join(root, "dotfiles", "gitconfig"), "fixture"),
+    symlink(realSsh, join(root, ".ssh")),
+    symlink(join(root, "dotfiles", "gitconfig"), join(root, ".gitconfig")),
     symlink(control, join(work, "alias")),
   ]);
-  const prepare = seatbeltLauncher(data, root, app);
+  const prepare = seatbeltLauncher(data, root, app, {
+    executableDirs: [hostBin],
+    tempDir: join(hostTemp, "T"),
+  });
   return {
     root,
     work,
     reference,
+    locked,
+    hostBin,
+    nvm,
+    hostTemp,
+    bare,
+    realSsh,
     hostGit,
     account,
     auth,
@@ -117,6 +156,7 @@ async function fixture() {
         folders: [
           { path: work, mode: "write" },
           { path: reference, mode: "read" },
+          { path: locked, mode: "read" },
         ],
         fullAccess,
       }),
@@ -140,8 +180,24 @@ it("wraps the executable and scopes state and Git metadata", async () => {
       await realpath(process.execPath),
       "--version",
     ]);
-    expect(command.args[1]).toContain(`(subpath "${f.hostGit}")`);
-    expect(command.args[1]).not.toContain(f.auth);
+    const profile = command.args[1]!;
+    expect(profile).toContain(`(subpath "${f.hostGit}")`);
+    expect(profile).not.toContain(f.auth);
+    // Discovery never walks above the agent home or a grant.
+    expect(profile).not.toContain(`"${join(f.root, ".git")}"`);
+    // Symlinked protected home paths are covered at both ends.
+    expect(profile).toContain(`(subpath "${join(f.root, ".ssh")}")`);
+    expect(profile).toContain(`(subpath "${f.realSsh}")`);
+    // A worktree pointer whose entry does not point back is not trusted.
+    await writeFile(
+      join(f.hostGit, "worktrees", "one", "gitdir"),
+      `${join(f.root, "elsewhere", ".git")}\n`,
+    );
+    const forged = (await f.prepare()).launch(
+      { bin: process.execPath, args: [] },
+      { agentId: "selected", revisionId: "revision", cwd: f.work },
+    ).args[1];
+    expect(forged).not.toContain(f.hostGit);
     const state = join(f.data, "runtime-turns", "selected", "account");
     expect(env.CODEX_HOME).toBe(state);
     const copy = join(state, "auth.json");
@@ -182,39 +238,69 @@ it.skipIf(!available).each([false, true])(
         const assert = require("node:assert/strict");
         const fs = require("node:fs");
         const path = require("node:path");
-        const [work, reference, git, account, control, outside, other, full] = process.argv.slice(1);
+        const { spawnSync } = require("node:child_process");
+        const p = JSON.parse(process.argv[1]);
         const denied = (fn) => assert.throws(fn, { code: /^(EPERM|EACCES)$/ });
-        fs.writeFileSync(path.join(work, "ok"), "ok");
+        fs.writeFileSync(path.join(p.work, "ok"), "ok");
         fs.writeFileSync(path.join(process.env.HOME, "session"), "ok");
+        fs.writeFileSync(path.join(process.env.TMPDIR, "scratch"), "ok");
+        fs.writeFileSync(process.env.xcrun_db, "ok");
         const copy = path.join(process.env.CODEX_HOME, "auth.json");
         assert.equal(fs.readFileSync(copy, "utf8"), "fixture credential");
         fs.writeFileSync(copy, "refreshed");
-        denied(() => fs.readFileSync(path.join(account, "auth.json")));
-        denied(() => fs.writeFileSync(path.join(account, "auth.json"), "no"));
+        denied(() => fs.readFileSync(path.join(p.account, "auth.json")));
+        denied(() => fs.writeFileSync(path.join(p.account, "auth.json"), "no"));
         assert.ok(require("node:os").userInfo().username);
-        assert.equal(fs.realpathSync(process.cwd()), work);
-        assert.equal(require("node:child_process").spawnSync("/bin/sh", ["-c", "exit 7"]).status, 7);
-        assert.ok(fs.readFileSync(path.join(git, "worktrees", "one", "commondir"), "utf8"));
-        denied(() => fs.readFileSync(control));
-        const child = require("node:child_process").spawnSync(process.execPath, [
+        assert.equal(fs.realpathSync(process.cwd()), p.work);
+        assert.equal(spawnSync("/bin/sh", ["-c", "exit 7"]).status, 7);
+        assert.ok(fs.readFileSync(path.join(p.git, "worktrees", "one", "commondir"), "utf8"));
+        denied(() => fs.readFileSync(p.control));
+        const child = spawnSync(process.execPath, [
           "-e",
           \`try { require("node:fs").readFileSync(process.argv[1]); }
            catch (error) { process.exit(["EPERM", "EACCES"].includes(error.code) ? 42 : 1); }\`,
-          control,
+          p.control,
         ]);
         assert.equal(child.status, 42, String(child.stderr));
-        denied(() => fs.readFileSync(path.join(work, "alias")));
-        denied(() => fs.readFileSync(path.join(other, "private.txt")));
-        denied(() => fs.writeFileSync(path.join(work, ".git"), "no"));
-        denied(() => fs.writeFileSync(path.join(work, ".GIT"), "no"));
-        denied(() => fs.writeFileSync(path.join(git, "config"), "no"));
-        denied(() => fs.renameSync(path.dirname(path.dirname(other)), path.join(work, "moved")));
-        denied(() => fs.writeFileSync(path.join(reference, "blocked"), "no"));
-        if (full === "true") {
-          fs.writeFileSync(outside, "ok");
+        denied(() => fs.readFileSync(path.join(p.work, "alias")));
+        denied(() => fs.readFileSync(path.join(p.other, "private.txt")));
+        // Git metadata, including bare repositories named *.git.
+        denied(() => fs.writeFileSync(path.join(p.work, ".git"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.work, ".GIT"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.git, "config"), "no"));
+        denied(() => fs.mkdirSync(path.join(p.work, "repo.git")));
+        denied(() => fs.writeFileSync(path.join(p.work, "notes.Git"), "no"));
+        fs.mkdirSync(path.join(p.work, ".github"));
+        fs.writeFileSync(path.join(p.work, ".gitignore"), "ok");
+        fs.writeFileSync(path.join(p.work, "notes.gitx"), "ok");
+        fs.writeFileSync(path.join(p.work, "git"), "ok");
+        // Hard links: fine inside the workspace, never to protected files.
+        fs.linkSync(path.join(p.work, "ok"), path.join(p.work, "ok-link"));
+        denied(() => fs.linkSync(path.join(p.git, "config"), path.join(p.work, "config")));
+        denied(() => fs.linkSync(p.control, path.join(p.work, "settings")));
+        denied(() => fs.linkSync(path.join(p.work, "ok"), path.join(p.reference, "planted")));
+        // Ancestors of protected paths and read-only grants stay in place.
+        denied(() => fs.renameSync(path.dirname(path.dirname(p.other)), path.join(p.work, "moved")));
+        denied(() => fs.renameSync(path.dirname(p.locked), path.join(p.work, "moved")));
+        denied(() => fs.rmdirSync(p.locked));
+        denied(() => fs.writeFileSync(path.join(p.reference, "blocked"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.locked, "blocked"), "no"));
+        // Symlinked protected home paths are protected at the target too.
+        denied(() => fs.readFileSync(path.join(p.realSsh, "id")));
+        denied(() => fs.readFileSync(path.join(p.root, ".ssh", "id")));
+        denied(() => fs.writeFileSync(path.join(p.root, ".gitconfig"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.root, "dotfiles", "gitconfig"), "no"));
+        // Locations the host executes from outside the sandbox.
+        denied(() => fs.writeFileSync(path.join(p.hostBin, "claude"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.nvm, "nvm.sh"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.hostTemp, "C", "xcrun_db"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.hostTemp, "T", "xcrun_db"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.bare, "config"), "no"));
+        if (p.full) {
+          fs.writeFileSync(p.outside, "ok");
         } else {
-          denied(() => fs.readFileSync(outside));
-          denied(() => fs.writeFileSync(outside, "no"));
+          denied(() => fs.readFileSync(p.outside));
+          denied(() => fs.writeFileSync(p.outside, "no"));
         }
       `;
       const command = launch(
@@ -223,14 +309,23 @@ it.skipIf(!available).each([false, true])(
           args: [
             "-e",
             script,
-            f.work,
-            f.reference,
-            f.hostGit,
-            f.account,
-            f.control,
-            f.outside,
-            f.other,
-            String(fullAccess),
+            JSON.stringify({
+              root: f.root,
+              work: f.work,
+              reference: f.reference,
+              locked: f.locked,
+              git: f.hostGit,
+              account: f.account,
+              control: f.control,
+              outside: f.outside,
+              other: f.other,
+              realSsh: f.realSsh,
+              hostBin: f.hostBin,
+              nvm: f.nvm,
+              hostTemp: f.hostTemp,
+              bare: f.bare,
+              full: fullAccess,
+            }),
           ],
         },
         { agentId: "selected", revisionId: "revision", cwd: f.work },
