@@ -52,7 +52,9 @@ function start(port: MessagePort) {
           connection.close();
           setImmediate(() => port.close());
           return null;
-        case "runtime.chat.history":
+        case "runtime.chat.page":
+        case "runtime.chat.turn":
+        case "runtime.chat.search":
         case "runtime.chat.times":
         case "runtime.chat.get":
         case "runtime.chat.record":

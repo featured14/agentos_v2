@@ -11,6 +11,7 @@ export function useChat(agentId?: string) {
   const [state, dispatch] = useReducer(chatReducer, {});
   const requested = useRef(new Set<string>());
   const pending = useRef(new Set<string>());
+  const loadingOlder = useRef(new Set<string>());
   useEffect(
     () =>
       window.shell.onChatEvent((event) => {
@@ -22,7 +23,7 @@ export function useChat(agentId?: string) {
     if (!agentId || requested.current.has(agentId)) return;
     requested.current.add(agentId);
     void window.shell.chatHistory(agentId).then(
-      (turns) => dispatch({ type: "history", agentId, turns }),
+      (page) => dispatch({ type: "history", agentId, page }),
       () => {
         requested.current.delete(agentId);
         dispatch({ type: "history", agentId });
@@ -33,6 +34,26 @@ export function useChat(agentId?: string) {
   const chat = (agentId && state[agentId]) || initialConversation;
   return {
     ...chat,
+    /** Loads the page before the oldest loaded turn, if there is one. */
+    async loadOlder() {
+      if (
+        !agentId ||
+        chat.history !== "ready" ||
+        chat.before === null ||
+        loadingOlder.current.has(agentId)
+      )
+        return;
+      loadingOlder.current.add(agentId);
+      dispatch({ type: "olderLoading", agentId });
+      try {
+        const page = await window.shell.chatHistory(agentId, chat.before);
+        dispatch({ type: "older", agentId, page });
+      } catch {
+        dispatch({ type: "older", agentId });
+      } finally {
+        loadingOlder.current.delete(agentId);
+      }
+    },
     clearUnavailable() {
       if (agentId) dispatch({ type: "connected", agentId });
     },

@@ -49,7 +49,7 @@ describe("agent bus", () => {
     });
     const served = vi.fn(async () => "history");
     kernel.onRequest = served;
-    await expect(host.call({ type: "chat.history" })).resolves.toBe("history");
+    await expect(host.call({ type: "chat.last" })).resolves.toBe("history");
     // A kernel-side request type is not a valid host request.
     await expect(
       host.call({ type: "echo", text: "x" } as never),

@@ -1,5 +1,12 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
@@ -168,6 +175,28 @@ function similarity(a: number[], b: number[]) {
   return aa && bb ? dot / Math.sqrt(aa * bb) : 0;
 }
 
+/** Whether the writer has created the store and switched it to WAL (header
+ *  bytes 18 and 19 are 2). Before that a reader's lock could make the
+ *  writer's switch fail, so a reader does not open it. */
+function walReady(path: string) {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch {
+    return false;
+  }
+  try {
+    const header = Buffer.alloc(20);
+    return (
+      readSync(fd, header, 0, 20, 0) === 20 &&
+      header[18] === 2 &&
+      header[19] === 2
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export class Store {
   private dbs = new Map<string, DatabaseSync>();
   rss?: number;
@@ -175,6 +204,9 @@ export class Store {
   constructor(
     private root: string,
     private embed?: Embed,
+    /** A reader for the Memory page next to the single writer: it never
+     *  creates, migrates or writes a store, and opens only migrated ones. */
+    private readOnly = false,
   ) {
     mkdirSync(root, { recursive: true, mode: 0o700 });
   }
@@ -189,11 +221,33 @@ export class Store {
     const existing = this.dbs.get(key);
     if (existing) return existing;
     const path = this.path(key);
+    if (this.readOnly && !walReady(path))
+      throw new Error("Memory store not created yet");
     if (!existsSync(path)) closeSync(openSync(path, "wx", 0o600));
-    const db = new DatabaseSync(path);
+    // A reader's open fails, rather than creates a file, if the store is
+    // deleted meanwhile.
+    const db = new DatabaseSync(path, { readOnly: this.readOnly });
     try {
       if (db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok")
         throw new Error("Memory integrity check failed");
+      if (this.readOnly) {
+        db.exec("PRAGMA busy_timeout=1500");
+        // The writer migrates; until it has, this store is not for reading.
+        const ledger = db
+          .prepare(
+            "SELECT name FROM sqlite_schema WHERE type='table' AND name='schema_migrations_memory'",
+          )
+          .get();
+        const applied = ledger
+          ? db
+              .prepare("SELECT count(*) AS n FROM schema_migrations_memory")
+              .get()?.n
+          : 0;
+        if (applied !== schema.migrations.length)
+          throw new Error("Memory store not migrated yet");
+        this.dbs.set(key, db);
+        return db;
+      }
       db.exec(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=1500",
       );
@@ -211,7 +265,14 @@ export class Store {
     this.dbs.clear();
   }
 
+  /** Closes the agent's store, so a reader never holds a deleted file. */
+  release(agentId: string) {
+    this.dbs.get(agentId)?.close();
+    this.dbs.delete(agentId);
+  }
+
   remove(agentId: string) {
+    if (this.readOnly) throw new Error("Read-only memory store");
     const path = this.path(z.uuid().parse(agentId));
     this.dbs.get(agentId)?.close();
     this.dbs.delete(agentId);

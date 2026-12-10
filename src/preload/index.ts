@@ -23,7 +23,8 @@ const shell: Shell = {
       ipcRenderer.removeListener(channels.memoryActivity, receive);
     };
   },
-  chatHistory: (agentId) => ipcRenderer.invoke(channels.chatHistory, agentId),
+  chatHistory: (agentId, before) =>
+    ipcRenderer.invoke(channels.chatHistory, agentId, before ?? null),
   chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
   chatInterrupt: (agentId, turnId) =>
     ipcRenderer.invoke(channels.chatInterrupt, agentId, turnId),

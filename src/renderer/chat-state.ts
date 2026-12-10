@@ -1,5 +1,6 @@
 import type {
   ChatEvent,
+  ChatPage,
   ChatUnavailableCode,
   SavedChatTurn,
 } from "../shared/chat";
@@ -12,6 +13,9 @@ type Conversation = {
   draft: string;
   history: "loading" | "ready" | "error";
   turns: DisplayTurn[];
+  /** Cursor of the page before the oldest loaded turn; null at the start. */
+  before: number | null;
+  older: "idle" | "loading" | "error";
   unavailable?: { code: ChatUnavailableCode; message: string };
   retried?: DisplayTurn;
 };
@@ -19,10 +23,14 @@ export const initialConversation: Conversation = {
   draft: "",
   history: "loading",
   turns: [],
+  before: null,
+  older: "idle",
 };
 
 type Action =
-  | { type: "history"; agentId: string; turns?: SavedChatTurn[] }
+  | { type: "history"; agentId: string; page?: ChatPage }
+  | { type: "older"; agentId: string; page?: ChatPage }
+  | { type: "olderLoading"; agentId: string }
   | { type: "connected"; agentId: string }
   | { type: "draft"; agentId: string; draft: string }
   | {
@@ -49,9 +57,25 @@ export function chatReducer(
   switch (action.type) {
     case "history":
       return update({
-        history: action.turns ? "ready" : "error",
-        turns: action.turns ?? chat.turns,
+        history: action.page ? "ready" : "error",
+        turns: action.page?.turns ?? chat.turns,
+        before: action.page ? action.page.before : chat.before,
       });
+    case "olderLoading":
+      return update({ older: "loading" });
+    case "older": {
+      if (!action.page) return update({ older: "error" });
+      // A turn already shown (e.g. sent since) is never shown twice.
+      const shown = new Set(chat.turns.map((turn) => turn.turnId));
+      return update({
+        older: "idle",
+        before: action.page.before,
+        turns: [
+          ...action.page.turns.filter((turn) => !shown.has(turn.turnId)),
+          ...chat.turns,
+        ],
+      });
+    }
     case "connected":
       return update({ unavailable: undefined });
     case "draft":

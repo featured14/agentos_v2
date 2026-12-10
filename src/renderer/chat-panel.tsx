@@ -239,7 +239,7 @@ export function ChatPanel({
   /** Called once the reply is on screen, so it isn't revealed again. */
   revealed?: () => void;
 }) {
-  const { turns, history, draft, unavailable } = chat;
+  const { turns, history, draft, unavailable, before, older } = chat;
   const avatar = useAgentAvatar(agent);
   const agentProcess = useAgentProcess(agent.id);
   const stopped = agentProcess.stopped;
@@ -293,17 +293,27 @@ export function ChatPanel({
       return next;
     });
   }, []);
+  const loadOlder = useRef(chat.loadOlder);
+  useLayoutEffect(() => {
+    loadOlder.current = chat.loadOlder;
+  }, [chat.loadOlder]);
   useEffect(() => {
     if (!reveal || history !== "ready") return;
-    stick.current = false;
-    toggleTrace(reveal.turnId, true);
     const target = document.querySelector<HTMLElement>(
       `[data-turn-id="${reveal.turnId}"]`,
     );
+    // An older reply: load earlier pages until it is there. After a failed
+    // page the reveal waits for "Try again".
+    if (!target && before !== null) {
+      if (older === "idle") void loadOlder.current();
+      return;
+    }
+    stick.current = false;
+    toggleTrace(reveal.turnId, true);
     target?.scrollIntoView({ block: "center" });
     target?.focus({ preventScroll: true });
     revealed?.();
-  }, [reveal, toggleTrace, history, revealed]);
+  }, [reveal, toggleTrace, history, revealed, turns, before, older]);
   const active = turns.find((turn) => turn.state === "streaming");
   const viewport = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -313,10 +323,35 @@ export function ChatPanel({
   const [stopError, setStopError] = useState(false);
   const [stopping, setStopping] = useState(false);
 
+  // Earlier turns go in above the reader: keep what they read in place.
+  const shown = useRef<{ first?: string; height: number }>({ height: 0 });
   useLayoutEffect(() => {
     const node = viewport.current;
-    if (node && stick.current) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    const first = turns[0]?.turnId;
+    const previous = shown.current;
+    if (stick.current) node.scrollTop = node.scrollHeight;
+    else if (
+      previous.first &&
+      first !== previous.first &&
+      turns.some((turn) => turn.turnId === previous.first)
+    )
+      node.scrollTop += node.scrollHeight - previous.height;
+    shown.current = { first, height: node.scrollHeight };
   }, [turns, unavailable, draft, files]);
+  // Infinite scroll back: near the top, or while the loaded turns don't fill
+  // the transcript yet, load the page before them.
+  const nearTop = useCallback(() => {
+    const node = viewport.current;
+    if (
+      node &&
+      (node.scrollTop < 400 || node.scrollHeight <= node.clientHeight)
+    )
+      void loadOlder.current();
+  }, []);
+  useEffect(() => {
+    if (history === "ready" && before !== null && older === "idle") nearTop();
+  }, [history, before, older, turns, nearTop]);
   // Animated heights keep growing after a render: stay pinned to the bottom
   // while they do, so the scroll follows them smoothly.
   const transcript = useRef<HTMLDivElement>(null);
@@ -360,13 +395,14 @@ export function ChatPanel({
     >
       <div
         ref={viewport}
-        className="min-h-0 flex-1 overflow-auto [scrollbar-width:thin]"
+        className="min-h-0 flex-1 overflow-auto [overflow-anchor:none] [scrollbar-width:thin]"
         tabIndex={0}
         role="region"
         aria-label="Conversation transcript"
         onScroll={(event) => {
           const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;
           stick.current = scrollHeight - scrollTop - clientHeight < 36;
+          nearTop();
         }}
       >
         <div
@@ -415,6 +451,32 @@ export function ChatPanel({
                 className={cn("mt-auto flex flex-col gap-[18px]", layer)}
                 {...rise}
               >
+                {/* Room for the earlier-messages status, kept while there
+                  are earlier pages so it never shifts the transcript. */}
+                {before !== null && (
+                  <div
+                    role="status"
+                    className="flex h-8 items-center justify-center gap-2 text-xs text-muted-foreground"
+                  >
+                    {older === "loading" ? (
+                      <>
+                        <LoaderCircle className="size-3 motion-safe:animate-spin" />
+                        Loading earlier messages…
+                      </>
+                    ) : older === "error" ? (
+                      <>
+                        Earlier messages could not be loaded.
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => void loadOlder.current()}
+                        >
+                          Try again
+                        </Button>
+                      </>
+                    ) : null}
+                  </div>
+                )}
                 {/* Turns already there when the list appears don't animate;
                   each new one fades up. */}
                 <AnimatePresence initial={false}>

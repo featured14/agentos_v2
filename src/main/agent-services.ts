@@ -16,7 +16,12 @@ export function agentServices({
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
-    "registry" | "runtimes" | "chatSession" | "chatHistory"
+    | "registry"
+    | "runtimes"
+    | "chatSession"
+    | "chatPage"
+    | "chatTurn"
+    | "chatSearch"
   >;
   runtimes: Pick<Runtimes, "chatLaunch">;
   memory?: Pick<MemoryService, "recall" | "call">;
@@ -45,8 +50,23 @@ export function agentServices({
         return storage.registry.get(agentId);
       case "chat.session":
         return storage.chatSession(agentId, request.binding);
-      case "chat.history":
-        return storage.chatHistory(agentId);
+      // The agent's own history tools see only turns with memory on.
+      case "chat.last":
+        return (
+          (await storage.chatPage(agentId, { limit: 1, remembered: true }))
+            .turns[0] ?? null
+        );
+      case "chat.turn":
+        return storage.chatTurn(agentId, request.turnId, true);
+      case "chat.search": {
+        const { query, since, until, limit } = request;
+        return storage.chatSearch(agentId, {
+          query,
+          limit,
+          ...(since && { since }),
+          ...(until && { until }),
+        });
+      }
       case "chat.save":
         return storage.runtimes.write({
           type: "runtime.chat.save",

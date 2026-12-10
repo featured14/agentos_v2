@@ -11,6 +11,8 @@ import {
 } from "../src/core/runtime-adapter";
 import type { TurnEvent } from "../src/shared/chat";
 
+const noHistory = { turn: async () => null, search: async () => [] };
+
 const fixture = resolve("tests/fixtures/runtime-chat/cli.mjs");
 
 describe.each(["claude", "codex"] as const)(
@@ -96,7 +98,7 @@ describe.each(["claude", "codex"] as const)(
       const call = vi.fn();
       const catalogue = new ToolCatalogue()
         .register(clockTools())
-        .register(memoryTools({ call }, async () => []));
+        .register(memoryTools({ call }, noHistory));
       const broker = await bridge(catalogue, {
         who: who(),
         families: new Set(),
@@ -132,7 +134,7 @@ describe.each(["claude", "codex"] as const)(
       const call = vi.fn().mockResolvedValue({ hits: [{ title: "canary" }] });
       const catalogue = new ToolCatalogue()
         .register(clockTools())
-        .register(memoryTools({ call }, async () => []));
+        .register(memoryTools({ call }, noHistory));
       const broker = await bridge(
         catalogue,
         { who: who(), families: new Set(["memory"]) },

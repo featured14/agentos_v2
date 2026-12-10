@@ -54,7 +54,8 @@ uses the existing owner-bound chat storage. It returns redacted snippets or a
 size-capped source, and searches private incident and episode memories. The
 local v2 chat store has no run/report transcript source, so those lookups
 return no result until that source exists. Chat search scans the existing
-owner transcript on demand, without building a second transcript store.
+owner transcript on demand inside the storage worker, newest first, and
+returns only redacted hits, without building a second transcript store.
 
 The authorized shell IPC exposes browse/search, get, save, update, retire,
 revisions, profile, shareability, and per-turn recall log. The proposals tool

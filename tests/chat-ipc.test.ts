@@ -122,7 +122,9 @@ function kernel({
     },
     runtimes: { write, list: vi.fn() },
     chatSession: vi.fn().mockResolvedValue(null),
-    chatHistory: vi.fn().mockResolvedValue([]),
+    chatPage: vi.fn().mockResolvedValue({ turns: [], before: null }),
+    chatTurn: vi.fn().mockResolvedValue(null),
+    chatSearch: vi.fn().mockResolvedValue([]),
   } as unknown as Parameters<typeof agentServices>[0]["storage"];
   const chatLaunch = vi.fn().mockResolvedValue({
     bin: cli,
@@ -202,9 +204,23 @@ it("runs an authorized turn in the agent's own process and relays its events", a
       handlers.get(channels.chatHistory)!(
         { ...k.event, senderFrame: null } as unknown as IpcMainInvokeEvent,
         agentId,
+        null,
       ),
     ).toThrow("Unauthorized");
-    await expect(k.history(agentId)).resolves.toEqual([]);
+    await expect(k.history(agentId, null)).resolves.toEqual({
+      turns: [],
+      before: null,
+    });
+    expect(k.storage.chatPage).toHaveBeenLastCalledWith(agentId, {
+      limit: 50,
+    });
+    await k.history(agentId, 7);
+    expect(k.storage.chatPage).toHaveBeenLastCalledWith(agentId, {
+      limit: 50,
+      before: 7,
+    });
+    expect(() => k.history(agentId, "7")).toThrow();
+    expect(() => k.history(agentId)).toThrow("Unauthorized");
 
     const turnId = randomUUID();
     await k.send({ agentId, turnId, prompt: "hello" });
@@ -437,8 +453,11 @@ it("reports the saved reply when an agent process dies after saving it", async (
         return true;
       },
     );
-    vi.mocked(k.storage.chatHistory).mockImplementation(
-      async () => saved as Awaited<ReturnType<typeof k.storage.chatHistory>>,
+    vi.mocked(k.storage.chatTurn).mockImplementation(
+      async (_agentId, turnId) =>
+        (saved as Awaited<ReturnType<typeof k.storage.chatTurn>>[]).find(
+          (turn) => turn?.turnId === turnId,
+        ) ?? null,
     );
     const turnId = randomUUID();
     await k.send({ agentId, turnId, prompt: "hello" });
@@ -611,7 +630,9 @@ it("binds kernel services to the calling agent", async () => {
       },
       runtimes: { write },
       chatSession: vi.fn(),
-      chatHistory: vi.fn(),
+      chatPage: vi.fn(),
+      chatTurn: vi.fn(),
+      chatSearch: vi.fn(),
     } as unknown as Parameters<typeof agentServices>[0]["storage"],
     runtimes: { chatLaunch },
     memory: memory as unknown as Pick<MemoryService, "recall" | "call">,
