@@ -6,9 +6,12 @@ const emojiFor = (name: string) =>
 
 // Keep literal code and URL text intact. For a live draft, unclosed backticks
 // and fences also protect everything after the opening delimiter.
+// Each pattern starts once per line or per run of scheme characters, so long
+// unbroken text is scanned in linear time; a URL's range may include the
+// punctuation right before its scheme ("...https://").
 function protectedRanges(text: string) {
   return text.matchAll(
-    /^ {0,3}(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^ {0,3}\1[`~]*[ \t]*(?=\n|$)|[\s\S]*$)|^(?: {4}|\t)[^\n]*|(?<![\\`])(`+)(?!`)(?:[\s\S]*?(?<!`)\2(?!`)|[\s\S]*$)|(?:(?<![a-z\d+.-])[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>`]+/gim,
+    /^ {0,3}(?=[^\n]*\n)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^ {0,3}\1[`~]*[ \t]*(?=\n|$)|[\s\S]*$)|^(?: {4}|\t)[^\n]*|(?<![\\`])(`+)(?!`)(?:[\s\S]*?(?<!`)\2(?!`)|[\s\S]*$)|(?:(?<![a-z\d+.-])[\d+.-]*[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>`]+/gim,
   );
 }
 
