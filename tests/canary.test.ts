@@ -11,9 +11,9 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { canaryCredential, canaryRoot } from "./fixtures/canary";
+import { canaryCredential, canaryRoot } from "../canary/fixtures";
 
 let root: string;
 afterEach(() => rm(root, { recursive: true, force: true }));
@@ -26,6 +26,7 @@ async function fixture() {
     app: join(home, "Library", "Application Support", "agentos-v2", "a.json"),
     account: join(root, "data", "runtime-accounts", "codex", "x", "auth.json"),
     canary: join(root, "canary", "auth.json"),
+    custom: join(root, "custom-codex", "auth.json"),
   };
   for (const file of Object.values(files)) {
     await mkdir(join(file, ".."), { recursive: true });
@@ -50,15 +51,35 @@ it("refuses live logins, also through symlinks", async () => {
   await f.refused(join(root, "alias.json"));
 });
 
-// The same folder under another resolved spelling on macOS. The file has a
-// single link, so only the folder identity check can refuse it.
-it.skipIf(!existsSync("/System/Volumes/Data" + tmpdir()))(
+// The same folder under another resolved spelling on macOS. The fixture root
+// is already resolved (/private/var/folders/...), so the data volume spelling
+// of it exists. The file has a single link, so only the folder identity check
+// can refuse it.
+it.runIf(process.platform === "darwin")(
   "refuses a live login through the data volume path",
   async () => {
     const f = await fixture();
-    await f.refused("/System/Volumes/Data" + f.codex);
+    const alias = "/System/Volumes/Data" + f.codex;
+    expect(existsSync(alias)).toBe(true);
+    expect(await realpath(alias)).not.toBe(f.codex);
+    await f.refused(alias);
   },
 );
+
+it("refuses a live login in a custom CODEX_HOME", async () => {
+  const f = await fixture();
+  const codexHome = join(f.custom, "..");
+  await expect(canaryCredential(f.custom, f.home, codexHome)).rejects.toThrow(
+    /dedicated canary/,
+  );
+  // A relative spelling of the same folder is refused too.
+  await expect(
+    canaryCredential(f.custom, f.home, relative(process.cwd(), codexHome)),
+  ).rejects.toThrow(/dedicated canary/);
+  await expect(canaryCredential(f.canary, f.home, codexHome)).resolves.toBe(
+    f.canary,
+  );
+});
 
 it("refuses a hard-linked credential", async (context) => {
   const f = await fixture();

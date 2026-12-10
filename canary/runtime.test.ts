@@ -1,109 +1,55 @@
-// Opt-in canary: the installed Codex and Claude CLIs under the real Seatbelt
-// profile. Needs an unconfined macOS host, the network and
-// AGENTOS_RUNTIME_CANARY=1. See "Runtime canary" in docs/agent-definitions.md.
+// Opt-in canary (`npm run canary:runtime`): the installed Codex and Claude
+// CLIs under the real Seatbelt profile. Needs an unconfined macOS host and
+// the network. See "Runtime canary" in docs/agent-definitions.md.
 import { spawn } from "node:child_process";
-import {
-  copyFile,
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { tmpdir, userInfo } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { runtimeAdapter } from "../src/core/runtime-adapter";
-import { seatbeltLauncher } from "../src/core/seatbelt";
 import type { TurnEvent } from "../src/shared/chat";
 import type { RuntimeId } from "../src/shared/runtimes";
-import { canaryCredential, canaryRoot } from "./fixtures/canary";
+import {
+  canaryAccount,
+  canaryBin,
+  canaryData,
+  canaryLogin,
+  canarySeatbelt,
+  home,
+  sweepCanaryRuns,
+} from "./fixtures";
 
-const enabled = process.env.AGENTOS_RUNTIME_CANARY === "1";
-// The login's home, not $HOME, which test runners may point elsewhere.
-const home = userInfo().homedir;
-const searchPath = [
-  join(home, ".local/bin"),
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  "/usr/bin",
-  "/bin",
-];
-const config = {
-  codex: {
-    bin: process.env.AGENTOS_CANARY_CODEX_BIN ?? join(home, ".local/bin/codex"),
-    model: process.env.AGENTOS_CANARY_CODEX_MODEL ?? "gpt-5.6-luna",
-    // auth.json of a dedicated canary sign-in (never ~/.codex/auth.json).
-    credential: process.env.AGENTOS_CANARY_CODEX_AUTH,
-  },
-  claude: {
-    bin:
-      process.env.AGENTOS_CANARY_CLAUDE_BIN ?? join(home, ".local/bin/claude"),
-    model: process.env.AGENTOS_CANARY_CLAUDE_MODEL ?? "claude-haiku-5-5",
-    // A setup token (`claude setup-token`), passed only in the environment.
-    credential: process.env.AGENTOS_CANARY_CLAUDE_TOKEN,
-  },
+const model = {
+  codex: process.env.AGENTOS_CANARY_CODEX_MODEL ?? "gpt-5.6-luna",
+  claude: process.env.AGENTOS_CANARY_CLAUDE_MODEL ?? "claude-haiku-5-5",
 };
 
-// Each run gets its own folder inside a canary-only folder. A killed run
-// skips afterEach and its folder may hold a credential copy, so folders
-// older than any canary run are removed at the next start.
-const runs = join(home, ".agentos-runtime-canary");
 const cleanup: string[] = [];
-beforeAll(async () => {
-  if (enabled) await canaryRoot(runs, 60 * 60_000);
-});
+beforeAll(sweepCanaryRuns);
 afterEach(async () => {
   for (const dir of cleanup.splice(0))
     await rm(dir, { recursive: true, force: true });
 });
 
-// A throwaway data folder shaped like the app's. It must sit outside the
-// host temp parent, which the profile write-protects.
 async function prepare(
   runtime: RuntimeId,
   credential?: string,
-  bin = config[runtime].bin,
+  bin = canaryBin[runtime],
 ) {
-  const data = await realpath(await mkdtemp(join(runs, "run-")));
+  const data = await canaryData();
   cleanup.push(data);
   const accountId = "canary";
   const agentId = "canary-agent";
-  const account = join(data, "runtime-accounts", runtime, accountId);
-  await mkdir(account, { recursive: true, mode: 0o700 });
+  const env = await canaryAccount(data, runtime, accountId, credential);
   const cwd = join(data, "agent-workspaces", agentId);
-  await mkdir(cwd, { recursive: true, mode: 0o700 });
-  // Same shape as the provider's chat environment.
-  let env: NodeJS.ProcessEnv = {
-    PATH: searchPath.join(":"),
-    LANG: "en_US.UTF-8",
-    HOME: account,
-    TMPDIR: account,
-  };
-  if (runtime === "codex") {
-    const auth = join(account, "auth.json");
-    if (credential)
-      await copyFile(await canaryCredential(credential, home), auth);
-    else
-      await writeFile(auth, '{"OPENAI_API_KEY":"sk-agentos-canary-invalid"}', {
-        mode: 0o600,
-      });
-    env = { ...env, CODEX_HOME: account };
-  } else {
-    env = {
-      ...env,
-      CLAUDE_CONFIG_DIR: account,
-      DISABLE_AUTOUPDATER: "1",
-      DISABLE_TELEMETRY: "1",
-      ...(credential
-        ? { CLAUDE_CODE_OAUTH_TOKEN: credential }
-        : { ANTHROPIC_API_KEY: "sk-ant-agentos-canary-invalid" }),
-    };
-  }
-  const sandbox = await seatbeltLauncher(data, home, process.cwd(), {
-    executableDirs: searchPath,
-    tempDir: tmpdir(),
-  })({ agentId, accountId, cwd, bin, env, folders: [], fullAccess: false });
+  const sandbox = await canarySeatbelt(data)({
+    agentId,
+    accountId,
+    cwd,
+    bin,
+    env,
+    folders: [],
+    fullAccess: false,
+  });
   return { ...sandbox, bin, cwd, context: { agentId, revisionId: "r", cwd } };
 }
 
@@ -134,7 +80,7 @@ const rejected = {
 const blocked =
   /UnknownIssuer|invalid peer certificate|error sending request|EEXIST/;
 
-describe.skipIf(!enabled)("runtime CLIs under the Seatbelt profile", () => {
+describe("runtime CLIs under the Seatbelt profile", () => {
   // Codex signed in with ChatGPT talks to chatgpt.com, with an API key to
   // api.openai.com. A custom provider reaches the ChatGPT backend with a
   // dummy key, so both routes are covered without credentials.
@@ -186,17 +132,16 @@ describe.skipIf(!enabled)("runtime CLIs under the Seatbelt profile", () => {
 
   // Skipped unless the runtime's canary credential is set.
   for (const runtime of ["codex", "claude"] as const)
-    it.skipIf(!config[runtime].credential)(
+    it.skipIf(!canaryLogin[runtime])(
       `${runtime} completes a real turn`,
       { timeout: 180_000 },
       async () => {
-        const { credential, model } = config[runtime];
-        const p = await prepare(runtime, credential);
+        const p = await prepare(runtime, canaryLogin[runtime]);
         const events: TurnEvent[] = [];
         const result = await runtimeAdapter(runtime, p.launch).run(
           {
             bin: p.bin,
-            model,
+            model: model[runtime],
             effort: null,
             prompt: "Reply with exactly the word canary-ok and nothing else.",
             context: p.context,
