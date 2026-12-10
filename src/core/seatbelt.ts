@@ -185,7 +185,10 @@ export function seatbeltAvailable() {
       sandboxExec,
       [
         "-p",
-        '(version 1)(deny default)(allow process-exec)(allow file-read* (subpath "/usr") (subpath "/System"))',
+        // Only proves a profile can be applied. A deny-default probe is too
+        // fragile: dyld needs reads outside /usr and /System on recent macOS,
+        // so it aborted and wrongly reported Seatbelt as unavailable.
+        "(version 1)(allow default)(deny network*)",
         "/usr/bin/true",
       ],
       {
