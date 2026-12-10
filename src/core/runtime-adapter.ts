@@ -23,6 +23,8 @@ type Turn = Selection & {
   context: Parameters<RuntimeLaunch>[1];
   env: ProcessOptions["env"];
   signal: AbortSignal;
+  /** Process group placement of the runtime (see ProcessOptions). */
+  group?: ProcessOptions["group"];
 };
 
 export interface RuntimeAdapter {
@@ -214,6 +216,7 @@ export function runtimeAdapter(
             signal: turn.signal,
             timeout: overallTimeout,
             stream: { idleTimeout },
+            group: turn.group,
           },
           ({ end, stdout, close, finish, fail }) => {
             const read = jsonLines((event) => {

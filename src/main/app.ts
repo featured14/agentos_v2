@@ -13,7 +13,6 @@ import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
-import { seatbeltLauncher } from "../core/seatbelt";
 import { StartupChecks } from "../core/startup";
 import { loadRuntimes, runtimeManifest } from "../runtimes/module";
 import { provider, type RuntimeProvider } from "../runtimes/provider";
@@ -25,6 +24,7 @@ import { installAgentIpc, shellAuthorization } from "./agent-ipc";
 import { memoryService } from "../memory/service";
 import { installMemoryIpc } from "./memory-ipc";
 import { installChatIpc } from "./chat-ipc";
+import { agentServices } from "./agent-services";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
   minHeight,
@@ -47,10 +47,6 @@ export function startApp(
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
-  const supervisor = new Supervisor(
-    process.execPath,
-    join(output, "agent/host.js"),
-  );
   const storage = loadStorage(
     join(output, "storage/worker.js"),
     join(app.getPath("userData"), "agentos.db"),
@@ -62,6 +58,27 @@ export function startApp(
   );
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
+  // One agent host process per enabled main agent. Chat turns, the runtime
+  // CLI and the memory tool bridge run there; storage, credentials and the
+  // memory engine stay here and are reached through agentServices.
+  const supervisor = new Supervisor(
+    process.execPath,
+    join(output, "agent/host.js"),
+    {
+      env: { PATH: searchPaths().join(":"), HOME: homedir() },
+      chat: (agentId) => ({
+        agentId,
+        data: app.getPath("userData"),
+        home: homedir(),
+        app: app.getAppPath(),
+        tempDir: tmpdir(),
+        executableDirs: searchPaths(),
+        workspaceRoot: join(app.getPath("userData"), "agent-workspaces"),
+        memoryScript: join(output, "memory/stdio.js"),
+      }),
+      host: agentServices({ storage, runtimes, memory }),
+    },
+  );
   let storageStart: Promise<void> = Promise.resolve();
   const modules: ModuleRegistry = new ModuleRegistry([
     {
@@ -143,6 +160,7 @@ export function startApp(
       : modules.start().catch(() => undefined);
     starting = checks.run().finally(() => {
       starting = undefined;
+      void chatControl?.sync();
     });
   }
 
@@ -150,7 +168,7 @@ export function startApp(
   let starting: Promise<void> | undefined;
   let stopping = false;
   let readyToQuit = false;
-  let stopChat: (() => Promise<void>) | undefined;
+  let chatControl: ReturnType<typeof installChatIpc> | undefined;
   app.on("before-quit", (event) => {
     if (readyToQuit) return;
     event.preventDefault();
@@ -158,7 +176,7 @@ export function startApp(
     stopping = true;
     void (starting ?? Promise.resolve())
       .catch(() => undefined)
-      .then(() => stopChat?.())
+      .then(() => chatControl?.stop())
       .then(() => Promise.all([modules.stop(), clips.stop(), memory.stop()]))
       .catch(() => {
         process.exitCode = 1;
@@ -248,34 +266,26 @@ export function startApp(
         !starting &&
         checks.ready &&
         storage.health() === "healthy";
-      const seatbelt = seatbeltLauncher(
-        app.getPath("userData"),
-        homedir(),
-        app.getAppPath(),
-        { executableDirs: searchPaths(), tempDir: tmpdir() },
-      );
-      const chatControl = installChatIpc(
+      const chat = installChatIpc(
         authorize,
+        supervisor,
         storage,
-        runtimes,
         ready,
-        join(app.getPath("userData"), "agent-workspaces"),
         () =>
           checks.status.some(
             ({ id, state }) => id === "sandbox" && state === "pass",
-          )
-            ? seatbelt
-            : undefined,
-        { service: memory, script: join(output, "memory/stdio.js") },
+          ),
+        window.webContents,
       );
+      chatControl = chat;
       installMemoryIpc(
         authorize,
         storage.registry,
         memory,
-        storage.chatHistory,
+        storage.chatTimes,
         window.webContents,
       );
-      stopChat = chatControl.stop;
+      void chat.sync();
       installAgentIpc(
         window,
         authorize,
@@ -285,7 +295,8 @@ export function startApp(
         clips,
         {
           data: app.getPath("userData"),
-          hold: chatControl.hold,
+          hold: chat.hold,
+          activated: () => void chat.sync(),
           removeMemory: (agentId) => memory.call({ kind: "remove", agentId }),
           trash: (path) => shell.trashItem(path),
         },

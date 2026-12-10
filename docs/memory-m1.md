@@ -30,8 +30,11 @@ strict inline `--mcp-config`. Codex takes a per-invocation
 helper with a host-resolved Node executable (Node 22 or newer should be on the
 app's PATH). The helper forwards MCP requests to a listener on
 `127.0.0.1` using a random, per-turn bearer capability supplied in the
-environment. The listener captures the host's immutable turn identity, rejects
-other callers, and closes when the turn ends. The capability is scoped to the
+environment. The listener runs in the agent's own host process, not in the
+Electron main process. It captures the host's immutable turn identity, rejects
+other callers, and closes when the turn ends. Its tool calls reach the memory
+engine and chat history through the kernel's agent services, bound to the
+agent. The capability is scoped to the
 turn, not to the individual helper process inside that turn's sandbox.
 
 The helper needs execute/read access to the resolved Node binary, its

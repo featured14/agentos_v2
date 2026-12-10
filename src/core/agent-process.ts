@@ -1,8 +1,26 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import type { AgentRequest, AgentSettings } from "../shared/agent-protocol";
+import type { HostRequest } from "../agent/protocol";
+import type {
+  AgentRequest,
+  AgentSettings,
+  ChatSettings,
+  TurnRelay,
+} from "../shared/agent-protocol";
 import type { AgentStatus } from "../shared/status";
 import { agentBus } from "./agent-bus";
 import { reapGroup } from "./process-group";
+
+/** Kernel callbacks shared by every agent host of a supervisor. */
+export interface AgentHooks {
+  /** Extra environment for the host process (never credentials). */
+  env?: NodeJS.ProcessEnv;
+  /** Chat runtime settings, for agents that run chat turns. */
+  chat?(agentId: string): ChatSettings | undefined;
+  /** Serves a host's request; scoped to that host's agent. */
+  host?(agentId: string, request: HostRequest): Promise<unknown>;
+  onTurn?(agentId: string, relay: TurnRelay): void;
+  onStatus?(status: Readonly<AgentStatus>): void;
+}
 
 export class AgentProcess {
   readonly status: AgentStatus;
@@ -13,12 +31,14 @@ export class AgentProcess {
   private disabled = false;
   private stable?: NodeJS.Timeout;
   private retry?: NodeJS.Timeout;
+  private waiters = new Set<() => void>();
 
   constructor(
     id: string,
     private settings: AgentSettings,
     private executable: string,
     private entry: string,
+    private hooks: AgentHooks = {},
   ) {
     this.status = {
       id,
@@ -27,17 +47,25 @@ export class AgentProcess {
       subagents: [],
       queued: 0,
       lastFailure: null,
+      restarting: false,
     };
+  }
+
+  private changed(): void {
+    this.hooks.onStatus?.(this.status);
+    for (const wake of this.waiters) wake();
   }
 
   private start(): void {
     if (this.disabled || this.child || this.cleanup) return;
     this.retry = undefined;
+    this.status.restarting = false;
     this.status.state = "starting";
+    const id = this.status.id;
     const child = spawn(this.executable, [this.entry], {
       detached: true,
       stdio: ["ignore", "ignore", "ignore", "ipc"],
-      env: { ELECTRON_RUN_AS_NODE: "1" },
+      env: { ...this.hooks.env, ELECTRON_RUN_AS_NODE: "1" },
     });
     this.child = child;
     const bus = agentBus((frame) => {
@@ -48,9 +76,16 @@ export class AgentProcess {
     });
     this.bus = bus;
     this.status.pid = child.pid ?? null;
-    bus.onEvent = ({ subagents, queued }) => {
-      if (this.status.state === "stopping") return;
-      Object.assign(this.status, { subagents, queued });
+    this.changed();
+    bus.onRequest = (request) => {
+      if (!this.hooks.host) throw new Error("No kernel services");
+      return this.hooks.host(id, request);
+    };
+    bus.onEvent = (event) => {
+      if (!("type" in event)) {
+        if (this.status.state === "stopping") return;
+        Object.assign(this.status, event);
+      } else this.hooks.onTurn?.(id, event);
     };
     child.on("message", (message) => {
       void bus.receive(message).catch(() => {
@@ -68,12 +103,18 @@ export class AgentProcess {
       if (this.child === child) this.fail("Agent disconnected");
     });
     const { concurrent, queued, termGraceMs } = this.settings;
+    const chat = this.hooks.chat?.(id);
     void bus
-      .call({ type: "start", settings: { concurrent, queued, termGraceMs } })
+      .call({
+        type: "start",
+        settings: { concurrent, queued, termGraceMs },
+        ...(chat && { chat }),
+      })
       .then((reply) => {
         if (reply.type !== "ready") throw new Error("Invalid readiness reply");
         if (this.bus === bus && this.status.state === "starting") {
           this.status.state = "running";
+          this.changed();
           this.stable = setTimeout(() => {
             this.failures = 0;
           }, 30_000);
@@ -84,10 +125,36 @@ export class AgentProcess {
       });
   }
 
-  request(request: Exclude<AgentRequest, { type: "start" }>) {
+  request(
+    request: Exclude<AgentRequest, { type: "start" }>,
+    timeoutMs?: number | null,
+  ) {
     if (this.status.state !== "running" || !this.bus)
       return Promise.reject(new Error("Agent offline"));
-    return this.bus.call(request);
+    return this.bus.call(request, timeoutMs);
+  }
+
+  /** Resolves true once the host is running, or false after `timeoutMs` or
+   *  when it went offline without a pending restart. */
+  whenRunning(timeoutMs: number): Promise<boolean> {
+    return new Promise((resolve) => {
+      const check = () => {
+        const { state } = this.status;
+        const settled =
+          state === "running" ||
+          (state === "offline" && !this.retry && !this.cleanup);
+        if (!settled) return;
+        finish(state === "running");
+      };
+      const finish = (running: boolean) => {
+        clearTimeout(timer);
+        this.waiters.delete(check);
+        resolve(running);
+      };
+      const timer = setTimeout(() => finish(false), timeoutMs);
+      this.waiters.add(check);
+      check();
+    });
   }
 
   private fail(reason: string): void {
@@ -100,7 +167,9 @@ export class AgentProcess {
         this.failures++ < this.settings.maxRestarts
       ) {
         this.retry = setTimeout(() => this.start(), 500);
+        this.status.restarting = true;
       }
+      this.changed();
     });
   }
 
@@ -112,6 +181,8 @@ export class AgentProcess {
     )
       return false;
     clearTimeout(this.retry);
+    this.retry = undefined;
+    this.status.restarting = false;
     this.disabled = false;
     this.failures = 0;
     this.status.lastFailure = null;
@@ -122,19 +193,24 @@ export class AgentProcess {
   async stop(): Promise<void> {
     this.disabled = true;
     clearTimeout(this.retry);
+    this.retry = undefined;
+    this.status.restarting = false;
     if (this.child && !(await this.end()))
       throw new Error("Agent group could not be stopped");
     if (this.status.pid !== null)
       throw new Error("Agent group could not be stopped");
+    this.changed();
   }
 
   private end(): Promise<boolean> {
     if (this.cleanup) return this.cleanup;
     clearTimeout(this.stable);
     this.status.state = "stopping";
+    this.changed();
     this.bus?.close();
     this.bus = undefined;
     const pid = this.status.pid;
+    // The host's group includes its runtime CLIs and their tools.
     this.cleanup = (
       pid === null
         ? Promise.resolve(true)

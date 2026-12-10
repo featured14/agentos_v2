@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { agentBus } from "../src/core/agent-bus";
+import { agentBus, hostBus } from "../src/core/agent-bus";
 import { ModuleRegistry, type Definition } from "../src/core/modules";
 import { signalGroup } from "../src/core/process-group";
 import { agentSettings } from "../src/shared/agent-protocol";
@@ -9,7 +9,7 @@ describe("agent bus", () => {
     const sender = agentBus((frame) => {
       void receiver.receive(frame);
     });
-    const receiver = agentBus((frame) => {
+    const receiver = hostBus((frame) => {
       void sender.receive(frame);
     });
     const onEvent = vi.fn();
@@ -38,6 +38,23 @@ describe("agent bus", () => {
       },
     });
     expect(onEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it("validates host requests to the kernel separately from kernel requests", async () => {
+    const kernel = agentBus((frame) => {
+      void host.receive(frame);
+    });
+    const host = hostBus((frame) => {
+      void kernel.receive(frame);
+    });
+    const served = vi.fn(async () => "history");
+    kernel.onRequest = served;
+    await expect(host.call({ type: "chat.history" })).resolves.toBe("history");
+    // A kernel-side request type is not a valid host request.
+    await expect(
+      host.call({ type: "echo", text: "x" } as never),
+    ).rejects.toThrow("Request rejected");
+    expect(served).toHaveBeenCalledTimes(1);
   });
 
   it("rejects outstanding requests on disconnect", async () => {

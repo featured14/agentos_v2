@@ -32,7 +32,9 @@ typed shell IPC and never opens a memory database.
 | `health`    | none                                  | counts, recall latency and timeouts, engine status |
 | `revisions` | `agentId`, memory `id`                | the revision trail                                 |
 
-Without an `agentId`, a request covers every enabled main agent. With one, it
+The kernel resolves the agents in view and their turn times (a keyed read,
+not the full transcript); the memory worker gathers and shapes the view next
+to the store (`src/memory/view.ts`). Without an `agentId`, a request covers every enabled main agent. With one, it
 covers that agent's private store and granted scopes only. Records name other
 agents only in the global view. Shared entries appear once, edited through an
 agent that has write access to the scope. Writes reuse `shell:memory`

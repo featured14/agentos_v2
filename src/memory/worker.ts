@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { Store, type Recall } from "./store";
 import { embedder } from "./embedder";
 import type { Identity } from "./protocol";
+import { memoryView, type ViewInput } from "./view";
 
 export type Operation =
   | { kind: "tool"; who: Identity; name: string; args: unknown }
@@ -20,6 +21,7 @@ export type Operation =
   | { kind: "list"; who: Identity }
   | { kind: "logs"; who: Identity; limit: number; turns?: string[] }
   | { kind: "engine" }
+  | ({ kind: "view" } & ViewInput)
   | { kind: "remove"; agentId: string }
   | { kind: "close" };
 
@@ -59,6 +61,8 @@ async function execute(op: Operation) {
       return store.logs(op.who, op.limit, op.turns);
     case "engine":
       return store.engine();
+    case "view":
+      return memoryView(store, op);
     case "remove":
       return store.remove(op.agentId);
     case "close":

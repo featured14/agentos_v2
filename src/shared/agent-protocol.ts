@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { chatRequest, turnEvent } from "./chat";
 
 export const runSettings = z.strictObject({
   concurrent: z.number().int().min(1).max(16),
@@ -29,8 +30,42 @@ export const controlCommand = z.discriminatedUnion("type", [
   }),
 ]);
 
+const absolute = z
+  .string()
+  .min(1)
+  .max(4096)
+  .regex(/^\/[^\0]*$/);
+/** What a main agent's chat runtime needs from the kernel at startup. */
+export const chatSettings = z.strictObject({
+  agentId: z.uuid(),
+  /** The app data folder (agent homes, runtime state). */
+  data: absolute,
+  /** The user's home folder, for the Seatbelt policy. */
+  home: absolute,
+  /** The app bundle or checkout, write-protected in the Seatbelt policy. */
+  app: absolute,
+  tempDir: absolute,
+  executableDirs: z.array(absolute).max(64),
+  /** Default workspace parent when an agent has no granted folder. */
+  workspaceRoot: absolute,
+  /** The memory MCP stdio shim, or absent when memory is off. */
+  memoryScript: absolute.optional(),
+});
+export type ChatSettings = z.infer<typeof chatSettings>;
+
 export const agentRequest = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("start"), settings: runSettings }),
+  z.strictObject({
+    type: z.literal("start"),
+    settings: runSettings,
+    chat: chatSettings.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("turn.start"),
+    request: chatRequest,
+    /** Whether the kernel's Seatbelt check passed. */
+    sandbox: z.boolean(),
+  }),
+  z.strictObject({ type: z.literal("turn.cancel"), turnId: z.uuid() }),
   z.strictObject({ type: z.literal("echo"), text: z.string().max(4096) }),
   z.strictObject({ type: z.literal("stopSubagent"), runId }),
   z.strictObject({
@@ -46,6 +81,7 @@ export const agentReply = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ready") }),
   z.strictObject({ type: z.literal("echo"), text: z.string().max(4096) }),
   z.strictObject({ type: z.literal("stopped"), found: z.boolean() }),
+  z.strictObject({ type: z.literal("turn.done") }),
   z.strictObject({
     type: z.literal("accepted"),
     count: z.number().int().nonnegative(),
@@ -58,8 +94,18 @@ const subagentStatus = z.strictObject({
   stopping: z.boolean(),
 });
 export type SubagentStatus = z.infer<typeof subagentStatus>;
-export const agentEvent = z.strictObject({
+export const runStatus = z.strictObject({
   subagents: z.array(subagentStatus).max(16),
   queued: z.number().int().min(0).max(128),
 });
+export type RunStatus = z.infer<typeof runStatus>;
+export const agentEvent = z.union([
+  runStatus,
+  z.strictObject({
+    type: z.literal("turn"),
+    turnId: z.uuid(),
+    event: turnEvent,
+  }),
+]);
 export type AgentEvent = z.infer<typeof agentEvent>;
+export type TurnRelay = Extract<AgentEvent, { type: "turn" }>;

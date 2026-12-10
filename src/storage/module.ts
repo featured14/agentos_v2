@@ -16,6 +16,7 @@ import {
 
 import {
   chatSession,
+  chatTimes,
   runtimeList,
   runtimeWrite,
   type RuntimeRequest,
@@ -58,12 +59,24 @@ export function loadStorage(workerPath: string, databasePath: string) {
       write: (
         request: Exclude<
           RuntimeRequest,
-          { type: "runtime.list" | "runtime.chat.get" | "runtime.chat.history" }
+          {
+            type:
+              | "runtime.list"
+              | "runtime.chat.get"
+              | "runtime.chat.history"
+              | "runtime.chat.times";
+          }
         >,
       ) => call(request, runtimeWrite, null),
     },
     chatHistory: (agentId: string) =>
       call({ type: "runtime.chat.history", agentId }, chatHistory),
+    /** [turn ID, sentAt] pairs of the agent's turns, or of `turnIds`. */
+    chatTimes: (agentId: string, turnIds?: string[]) =>
+      call(
+        { type: "runtime.chat.times", agentId, ...(turnIds && { turnIds }) },
+        chatTimes,
+      ),
     chatSession: (agentId: string, binding: string) =>
       call({ type: "runtime.chat.get", agentId, binding }, chatSession),
     registry: {

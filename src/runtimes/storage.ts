@@ -29,6 +29,11 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     type: z.literal("runtime.chat.history"),
     agentId: z.uuid(),
   }),
+  z.strictObject({
+    type: z.literal("runtime.chat.times"),
+    agentId: z.uuid(),
+    turnIds: z.array(z.uuid()).max(2000).optional(),
+  }),
   z.strictObject({ type: z.literal("runtime.save"), account: accountRecord }),
   z.strictObject({ type: z.literal("runtime.delete"), id: z.uuid() }),
   z.strictObject({
@@ -43,6 +48,10 @@ export const runtimeList = z.strictObject({
   defaults: z.partialRecord(runtimeId, selection),
 });
 export const chatSession = z.uuid().nullable();
+/** When each turn was sent: [turn ID, sentAt] pairs. */
+export const chatTimes = z.array(
+  z.tuple([z.uuid(), z.number().int().nonnegative()]),
+);
 export const runtimeWrite = z.literal(true);
 
 export function runtimeRepository(db: DatabaseSync) {
@@ -124,6 +133,21 @@ export function runtimeRepository(db: DatabaseSync) {
             )
             .all(req.agentId)
             .map(({ data }) => JSON.parse(String(data))),
+        );
+      case "runtime.chat.times":
+        return chatTimes.parse(
+          (req.turnIds
+            ? db
+                .prepare(
+                  "SELECT turn_id, json_extract(data, '$.sentAt') AS sent_at FROM runtime_chat_turns WHERE agent_id = ? AND turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid",
+                )
+                .all(req.agentId, JSON.stringify(req.turnIds))
+            : db
+                .prepare(
+                  "SELECT turn_id, json_extract(data, '$.sentAt') AS sent_at FROM runtime_chat_turns WHERE agent_id = ? ORDER BY rowid",
+                )
+                .all(req.agentId)
+          ).map(({ turn_id, sent_at }) => [turn_id, sent_at]),
         );
       case "runtime.chat.record":
         recordTurn(req);

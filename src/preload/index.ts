@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ChatEvent } from "../shared/chat";
 import type { MemoryActivity } from "../shared/memory";
-import { channels, type Shell } from "../shared/shell";
+import { channels, type AgentProcessState, type Shell } from "../shared/shell";
 
 const shell: Shell = {
   runtimes: () => ipcRenderer.invoke(channels.runtimes),
@@ -32,6 +32,16 @@ const shell: Shell = {
     ipcRenderer.on(channels.chatEvent, receive);
     return () => {
       ipcRenderer.removeListener(channels.chatEvent, receive);
+    };
+  },
+  agentProcess: (agentId) => ipcRenderer.invoke(channels.agentProcess, agentId),
+  agentRestart: (agentId) => ipcRenderer.invoke(channels.agentRestart, agentId),
+  onAgentProcess(listener) {
+    const receive = (_event: unknown, value: AgentProcessState) =>
+      listener(value);
+    ipcRenderer.on(channels.agentProcessEvent, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.agentProcessEvent, receive);
     };
   },
   activate: (draft) => ipcRenderer.invoke(channels.activate, draft),

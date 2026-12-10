@@ -1,8 +1,11 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 if (process.env.AGENTOS_SPAWN_MARKER)
   fs.writeFileSync(process.env.AGENTOS_SPAWN_MARKER, "spawned");
+// Lets a test check that the runtime process is reaped.
+if (process.env.AGENTOS_PID_FILE)
+  fs.writeFileSync(process.env.AGENTOS_PID_FILE, String(process.pid));
 // Chat wiring check: the turn must run with the launcher's environment and
 // through the launcher's command, not the unsandboxed runtime target.
 if (process.env.AGENTOS_EXPECT_SANDBOX === "1") {
@@ -13,6 +16,21 @@ const args = process.argv.slice(2);
 const claude = args.includes("--print");
 const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
 const prompt = fs.readFileSync(0, "utf8");
+// Runs without ever producing output, e.g. to crash its host meanwhile.
+if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));
+// Leaves a helper running after this CLI exits, detached from its tree.
+if (prompt === "daemon" || prompt === "daemon-stdio") {
+  const helper = spawn(
+    process.execPath,
+    ["-e", "setInterval(() => {}, 1000)"],
+    // "daemon-stdio": the helper holds this CLI's stdout and stderr open.
+    {
+      stdio: prompt === "daemon" ? "ignore" : ["ignore", "inherit", "inherit"],
+    },
+  );
+  helper.unref();
+  fs.writeFileSync(process.env.AGENTOS_HELPER_PID_FILE, String(helper.pid));
+}
 if (process.env.AGENTOS_EXPECT_PROMPT !== undefined)
   assert.equal(prompt, process.env.AGENTOS_EXPECT_PROMPT);
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
@@ -136,7 +154,26 @@ if (prompt === "active") {
   setInterval(() => process.stderr.write("working\n"), 20);
 }
 
-if (claude) {
+if (prompt === "flood") {
+  // Many small stream frames, as a fast model reply produces.
+  assert(claude);
+  const frames = 20000;
+  for (let i = 0; i < frames; i++)
+    send({
+      type: "stream_event",
+      event: {
+        type: "content_block_delta",
+        delta: { type: "text_delta", text: "x" },
+      },
+    });
+  send({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: "x".repeat(frames),
+    usage: { input_tokens: 1, output_tokens: 1 },
+  });
+} else if (claude) {
   for (const event of [
     {
       type: "content_block_start",

@@ -229,7 +229,7 @@ it("wraps the executable and scopes state and Git metadata", async () => {
 
 // Run on a macOS host outside any enclosing Seatbelt policy.
 const available =
-  process.env.AGENTOS_REQUIRE_SEATBELT === "1" || seatbeltAvailable();
+  process.env.AGENTOS_REQUIRE_SEATBELT === "1" || (await seatbeltAvailable());
 it.skipIf(!available).each([false, true])(
   "enforces real Seatbelt file access (full access = %s)",
   async (fullAccess) => {

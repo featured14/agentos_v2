@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { randomUUID } from "node:crypto";
 import {
@@ -183,10 +183,12 @@ export function seatbeltProfile(policy: Policy) {
   ].join("\n");
 }
 
-export function seatbeltAvailable() {
-  return (
-    process.platform === "darwin" &&
-    spawnSync(
+/** Whether Seatbelt can apply a profile. Asynchronous: it runs during the
+ *  startup checks and must not block the kernel's event loop. */
+export function seatbeltAvailable(): Promise<boolean> {
+  if (process.platform !== "darwin") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    execFile(
       sandboxExec,
       [
         "-p",
@@ -196,13 +198,10 @@ export function seatbeltAvailable() {
         "(version 1)(allow default)(deny network*)",
         "/usr/bin/true",
       ],
-      {
-        env: {},
-        stdio: "ignore",
-        timeout: 3000,
-      },
-    ).status === 0
-  );
+      { env: {}, timeout: 3000 },
+      (error) => resolve(!error),
+    );
+  });
 }
 
 /** Whether `path` is `root` or inside it. */

@@ -56,3 +56,31 @@ export type TurnEvent =
   | { type: "interrupted"; beforeStart?: true };
 
 export type ChatEvent = TurnEvent & Pick<ChatRequest, "agentId" | "turnId">;
+
+const unavailableCode = z.enum([
+  "runtime-disconnected",
+  "sandbox-unavailable",
+  "turn-unavailable",
+]);
+/** Runtime validation of a TurnEvent crossing a process boundary. */
+export const turnEvent = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("start") }),
+  z.strictObject({ type: z.literal("delta"), text: z.string() }),
+  chatActivity.extend({ type: z.literal("activity") }),
+  z.strictObject({
+    type: z.literal("usage"),
+    inputTokens: z.number().int().nonnegative(),
+    outputTokens: z.number().int().nonnegative(),
+    cachedInputTokens: z.number().int().nonnegative(),
+  }),
+  z.strictObject({ type: z.literal("final"), text: z.string() }),
+  z.strictObject({
+    type: z.literal("error"),
+    message: z.string().max(1000),
+    code: unavailableCode.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("interrupted"),
+    beforeStart: z.literal(true).optional(),
+  }),
+]) satisfies z.ZodType<TurnEvent>;

@@ -1,0 +1,332 @@
+import { randomUUID } from "node:crypto";
+import { access, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { expect, it, vi } from "vitest";
+import {
+  runTurn,
+  type SandboxPrepare,
+  type TurnServices,
+} from "../src/agent/chat-turn";
+import * as memoryBridge from "../src/memory/bridge";
+import type { TurnEvent } from "../src/shared/chat";
+
+const cli = resolve("tests/fixtures/runtime-chat/cli.mjs");
+const sessionId = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
+
+// Runs the fixture CLI with node instead of Seatbelt.
+const nodeSandbox =
+  (env: NodeJS.ProcessEnv = {}): SandboxPrepare =>
+  async (turn) => ({
+    env: { ...turn.env, ...env },
+    launch: ({ bin, args }) => ({
+      bin: process.execPath,
+      args: [bin, ...args],
+    }),
+  });
+
+function servicesFor(config: Record<string, unknown>) {
+  return {
+    agent: vi.fn<TurnServices["agent"]>().mockResolvedValue({
+      agent: { enabled: true },
+      revision: {
+        id: randomUUID(),
+        definition: {
+          kind: "main",
+          config: {
+            runtime: "codex",
+            accountId: randomUUID(),
+            model: "test-model",
+            effort: "high",
+            folders: [],
+            ...config,
+          },
+        },
+      },
+    } as unknown as Awaited<ReturnType<TurnServices["agent"]>>),
+    session: vi.fn<TurnServices["session"]>().mockResolvedValue(null),
+    history: vi.fn<TurnServices["history"]>().mockResolvedValue([]),
+    save: vi.fn<TurnServices["save"]>().mockResolvedValue(true),
+    record: vi.fn<TurnServices["record"]>().mockResolvedValue(true),
+    launch: vi
+      .fn<TurnServices["launch"]>()
+      .mockResolvedValue({ bin: cli, env: {} }),
+    memory: undefined as TurnServices["memory"],
+  };
+}
+
+async function turn(
+  services: TurnServices,
+  prompt: string,
+  options: {
+    agentId?: string;
+    sandbox?: SandboxPrepare;
+    signal?: AbortSignal;
+    workspaceRoot?: string;
+    memoryScript?: string;
+    noMemory?: boolean;
+    onEvent?: (event: TurnEvent) => void;
+  } = {},
+) {
+  const events: TurnEvent[] = [];
+  const turnId = randomUUID();
+  await runTurn({
+    agentId: options.agentId ?? randomUUID(),
+    request: {
+      agentId: options.agentId ?? randomUUID(),
+      turnId,
+      prompt,
+      ...(options.noMemory && { noMemory: true }),
+    },
+    services,
+    sandbox: "sandbox" in options ? options.sandbox : nodeSandbox(),
+    workspaceRoot: options.workspaceRoot ?? process.cwd(),
+    memoryScript: options.memoryScript,
+    signal: options.signal ?? new AbortController().signal,
+    emit: (event) => {
+      events.push(event);
+      options.onEvent?.(event);
+    },
+  });
+  return { turnId, events };
+}
+
+it("streams through the launcher, saves and resumes the session, records an interrupt and fails closed", async () => {
+  const cwd = await realpath(process.cwd());
+  const services = servicesFor({ folders: [{ path: cwd }] });
+  services.session.mockResolvedValueOnce(null).mockResolvedValueOnce(sessionId);
+  const sandbox = nodeSandbox({ AGENTOS_SANDBOX_ENV: "1" });
+  services.launch.mockResolvedValue({
+    bin: cli,
+    // The fixture CLI asserts the launcher's env and command were used.
+    env: { AGENTOS_EXPECT_SANDBOX: "1" },
+  });
+  const titled: SandboxPrepare = async (input) => {
+    const prepared = await sandbox(input);
+    return {
+      ...prepared,
+      launch: ({ bin, args }) => ({
+        bin: process.execPath,
+        args: ["--title=agentos-sandboxed", bin, ...args],
+      }),
+    };
+  };
+  const first = await turn(services, "hello", { sandbox: titled });
+  expect(first.events).toContainEqual({ type: "delta", text: "Hello world" });
+  expect(first.events.at(-1)).toEqual({ type: "final", text: "Hello world" });
+  expect(services.save).toHaveBeenCalledWith({
+    binding: expect.any(String),
+    sessionId,
+    turn: expect.objectContaining({
+      turnId: first.turnId,
+      prompt: "hello",
+      text: "Hello world",
+    }),
+  });
+  const second = await turn(services, "resume", { sandbox: titled });
+  expect(second.events.at(-1)).toEqual({ type: "final", text: "Hello world" });
+  expect(services.session.mock.calls[0]).toEqual(
+    services.session.mock.calls[1],
+  );
+
+  const abort = new AbortController();
+  const live = await turn(services, "interrupt", {
+    sandbox: titled,
+    signal: abort.signal,
+    onEvent: (event) => {
+      if (event.type === "delta") abort.abort();
+    },
+  });
+  expect(live.events.at(-1)).toEqual({ type: "interrupted" });
+  expect(services.record).toHaveBeenLastCalledWith({
+    turn: expect.objectContaining({
+      state: "interrupted",
+      turnId: live.turnId,
+    }),
+  });
+
+  const canceled = new AbortController();
+  canceled.abort();
+  const beforeStart = await turn(services, "hello", {
+    signal: canceled.signal,
+  });
+  expect(beforeStart.events).toEqual([
+    { type: "interrupted", beforeStart: true },
+  ]);
+
+  services.save.mockClear();
+  services.record.mockClear();
+  const blocked = await turn(services, "hello", { sandbox: undefined });
+  expect(blocked.events).toEqual([
+    {
+      type: "error",
+      code: "sandbox-unavailable",
+      message: "The sandbox launcher is not available.",
+    },
+  ]);
+  services.launch.mockResolvedValueOnce(null);
+  const offline = await turn(services, "hello");
+  expect(offline.events).toEqual([
+    {
+      type: "error",
+      code: "runtime-disconnected",
+      message: "Connect a runtime account to start chatting.",
+    },
+  ]);
+  expect(services.save).not.toHaveBeenCalled();
+  expect(services.record).not.toHaveBeenCalled();
+});
+
+it("reports a launcher setup failure without starting the runtime", async () => {
+  const cwd = await realpath(process.cwd());
+  const dir = await mkdtemp(join(tmpdir(), "chat-turn-"));
+  const marker = join(dir, "spawned");
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const services = servicesFor({ folders: [{ path: cwd }] });
+    services.launch.mockResolvedValue({
+      bin: cli,
+      env: { AGENTOS_SPAWN_MARKER: marker, SECRET_TOKEN: "do-not-log" },
+    });
+    const { events } = await turn(services, "hello", {
+      sandbox: async () => {
+        throw new Error("Invalid runtime credential location.");
+      },
+    });
+    expect(events).toEqual([
+      {
+        type: "error",
+        code: "turn-unavailable",
+        message:
+          "The agent turn could not complete. Check the workspace, runtime and storage.",
+      },
+    ]);
+    await expect(access(marker)).rejects.toThrow();
+    expect(services.save).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(
+      "Agent turn failed during sandbox launcher:",
+      "Invalid runtime credential location.",
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain("do-not-log");
+  } finally {
+    log.mockRestore();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("gives each agent its own workspace, binding and session", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "agentos-agents-")));
+  try {
+    const agents = [randomUUID(), randomUUID()];
+    const prepared: { agentId: string; cwd: string }[] = [];
+    const sandbox: SandboxPrepare = async (input) => {
+      prepared.push({ agentId: input.agentId, cwd: input.cwd });
+      return nodeSandbox()(input);
+    };
+    const services = agents.map(() => servicesFor({ runtime: "claude" }));
+    await Promise.all(
+      agents.map((agentId, i) =>
+        turn(services[i]!, "hello", { agentId, sandbox, workspaceRoot: root }),
+      ),
+    );
+    expect(prepared.sort((a, b) => a.agentId.localeCompare(b.agentId))).toEqual(
+      agents
+        .map((agentId) => ({ agentId, cwd: join(root, agentId) }))
+        .sort((a, b) => a.agentId.localeCompare(b.agentId)),
+    );
+    const bindings = services.map((s) => s.session.mock.calls[0]![0]);
+    expect(new Set(bindings).size).toBe(2);
+    for (const s of services)
+      expect(s.save).toHaveBeenCalledWith(
+        expect.objectContaining({ sessionId: expect.any(String) }),
+      );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+it("prepends recall, rebinds the first turn log, closes the bridge and skips memory for opt-out", async () => {
+  const cwd = await realpath(process.cwd());
+  const bridge = vi.spyOn(memoryBridge, "bridge");
+  const prompt = "What did we decide about that one?";
+  const recalled = {
+    query: prompt,
+    prompt: "<agentos_memories>{}</agentos_memories>\n\n",
+    tokens: 12,
+    candidates: [],
+    injected: [],
+    latency: 1,
+  };
+  const memory = {
+    recall: vi.fn().mockResolvedValue(recalled),
+    call: vi.fn().mockResolvedValue(null),
+  };
+  const services = servicesFor({ folders: [{ path: cwd }] });
+  services.history.mockResolvedValue([
+    { text: "The prior answer.", prompt: "Earlier question" },
+  ] as Awaited<ReturnType<TurnServices["history"]>>);
+  services.memory = memory as unknown as TurnServices["memory"];
+  const prepare = vi.fn<SandboxPrepare>(async ({ env, bridgeFiles }) => ({
+    env: {
+      ...env,
+      AGENTOS_EXPECT_PROMPT: bridgeFiles ? recalled.prompt + prompt : prompt,
+    },
+    launch: ({ bin, args }) => ({
+      bin: process.execPath,
+      args: [bin, ...args],
+    }),
+  }));
+  try {
+    const agentId = randomUUID();
+    const first = await turn(services, prompt, {
+      agentId,
+      sandbox: prepare,
+      memoryScript: resolve("out/memory/stdio.js"),
+    });
+    expect(memory.recall).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId, turnId: first.turnId }),
+      prompt,
+      "The prior answer.",
+    );
+    expect(bridge).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(2);
+    const broker = await bridge.mock.results[0]!.value;
+    await expect(
+      fetch(broker.env.AGENTOS_MEMORY_URL, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + broker.env.AGENTOS_MEMORY_TOKEN },
+      }),
+    ).rejects.toThrow();
+    expect(memory.call).toHaveBeenNthCalledWith(2, {
+      kind: "log",
+      who: expect.objectContaining({
+        agentId,
+        turnId: first.turnId,
+        session: sessionId,
+      }),
+      value: recalled,
+    });
+
+    await turn(services, prompt, {
+      agentId,
+      sandbox: prepare,
+      memoryScript: resolve("out/memory/stdio.js"),
+      noMemory: true,
+    });
+    expect(memory.recall).toHaveBeenCalledTimes(1);
+    expect(services.history).toHaveBeenCalledTimes(1);
+    expect(bridge).toHaveBeenCalledTimes(1);
+    expect(prepare.mock.calls[1]![0].bridgeFiles).toBeUndefined();
+    expect(services.session.mock.calls[1]![0]).not.toBe(
+      services.session.mock.calls[0]![0],
+    );
+    expect(services.save).toHaveBeenCalledTimes(2);
+    expect(services.save).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        turn: expect.objectContaining({ noMemory: true, prompt }),
+      }),
+    );
+  } finally {
+    bridge.mockRestore();
+  }
+});

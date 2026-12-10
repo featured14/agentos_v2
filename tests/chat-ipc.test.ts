@@ -1,592 +1,709 @@
 import { randomUUID } from "node:crypto";
-import { access, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
-import { expect, it, vi } from "vitest";
+import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from "electron";
+import { build } from "esbuild";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { hostRequest } from "../src/agent/protocol";
+import { Supervisor } from "../src/core/supervisor";
 import { shellAuthorization } from "../src/main/agent-ipc";
+import { agentServices } from "../src/main/agent-services";
 import { installChatIpc } from "../src/main/chat-ipc";
-import { channels } from "../src/shared/shell";
-import * as memoryBridge from "../src/memory/bridge";
 import type { MemoryService } from "../src/memory/service";
+import { channels, type AgentProcessState } from "../src/shared/shell";
+import type { ChatEvent } from "../src/shared/chat";
 
 const { handlers } = vi.hoisted(() => ({
   handlers: new Map<
     string,
-    (event: IpcMainInvokeEvent, ...args: unknown[]) => void | Promise<void>
+    (event: IpcMainInvokeEvent, ...args: unknown[]) => unknown
   >(),
 }));
 vi.mock("electron", () => ({
   ipcMain: { handle: handlers.set.bind(handlers) },
 }));
 
-it("authorizes the sender, streams and resumes, rejects busy sends, and only interrupts a matching authorized turn", async () => {
-  const agentId = randomUUID();
-  const revisionId = randomUUID();
-  const cwd = await realpath(process.cwd());
-  const frame = { send: vi.fn(), url: "file:///test/index.html" };
-  const sender = { mainFrame: frame, isDestroyed: () => false };
-  const window = { webContents: sender } as unknown as BrowserWindow;
-  const event = { senderFrame: frame, sender } as unknown as IpcMainInvokeEvent;
-  const write = vi
-    .fn<Parameters<typeof installChatIpc>[1]["runtimes"]["write"]>()
-    .mockResolvedValue(true);
-  const chatSession = vi
-    .fn()
-    .mockResolvedValueOnce(null)
-    .mockResolvedValueOnce("39d97b84-2c22-4df5-b6d1-1b4e655fbf51");
-  const chatHistory = vi.fn().mockResolvedValue([]);
-  const storage: Parameters<typeof installChatIpc>[1] = {
-    registry: {
-      get: vi.fn().mockResolvedValue({
-        agent: { enabled: true },
-        revision: {
-          id: revisionId,
-          definition: {
-            kind: "main",
-            config: {
-              runtime: "codex",
-              accountId: randomUUID(),
-              model: "test-model",
-              effort: "high",
-              folders: [{ path: cwd }],
-            },
-          },
-        },
-      }),
-      create: vi.fn(),
-      list: vi.fn(),
-      activate: vi.fn(),
-      delete: vi.fn(),
-    },
-    runtimes: { write, list: vi.fn() },
-    chatSession,
-    chatHistory,
+// Real agent processes: allow for a loaded machine running suites at once.
+vi.setConfig({ testTimeout: 20_000 });
+
+const cli = resolve("tests/fixtures/runtime-chat/cli.mjs");
+let root: string;
+let entry: string;
+let hostDir: string;
+
+beforeAll(async () => {
+  root = await realpath(await mkdtemp(join(tmpdir(), "agentos-chat-ipc-")));
+  // Under out/, so the host finds the bundled process-group helper.
+  // Unique per run: concurrent runs in one checkout must not share it.
+  hostDir = resolve("out", "test-agent-host-" + randomUUID());
+  entry = join(hostDir, "host.js");
+  // The real agent host, with a node launcher in place of Seatbelt.
+  await build({
+    entryPoints: [resolve("tests/fixtures/agent-host.ts")],
+    outfile: entry,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+    logLevel: "silent",
+  });
+});
+afterAll(async () => {
+  await rm(root, { recursive: true, force: true });
+  await rm(hostDir, { recursive: true, force: true });
+});
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The kernel side of chat: storage and runtime fakes, a real supervisor
+ *  running real agent hosts, and the chat IPC handlers. */
+function kernel({
+  runtime = "codex",
+  memory,
+  enabled = new Set<string>(),
+  env = {},
+}: {
+  runtime?: "claude" | "codex";
+  memory?: Pick<MemoryService, "recall" | "call">;
+  enabled?: Set<string>;
+  env?: Record<string, string>;
+} = {}) {
+  const accounts = new Map<string, string>();
+  const account = (id: string) => {
+    if (!accounts.has(id)) accounts.set(id, randomUUID());
+    return accounts.get(id)!;
   };
-  const chatLaunch = vi
-    .fn<Parameters<typeof installChatIpc>[2]["chatLaunch"]>()
-    .mockResolvedValue({
-      bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
-      // The fixture CLI asserts the launcher's env and command were used.
-      env: { AGENTOS_EXPECT_SANDBOX: "1" },
-    });
-  const authorize = shellAuthorization(window, frame.url);
-  const control = installChatIpc(
-    authorize,
-    storage,
-    { chatLaunch },
-    () => true,
-    cwd,
-    () =>
-      async ({ env }) => ({
-        env: { ...env, HOME: cwd, TMPDIR: cwd, AGENTOS_SANDBOX_ENV: "1" },
-        launch: ({ bin, args }) => ({
-          bin: process.execPath,
-          args: ["--title=agentos-sandboxed", bin, ...args],
-        }),
-      }),
-  );
-
-  const send = handlers.get(channels.chatSend);
-  const interrupt = handlers.get(channels.chatInterrupt);
-  const history = handlers.get(channels.chatHistory);
-  if (!send || !interrupt || !history)
-    throw new Error("Missing chat handlers.");
-  expect(() => history({ ...event, senderFrame: null }, agentId)).toThrow(
-    "Unauthorized",
-  );
-  expect(() => history(event, "invalid")).toThrow();
-  expect(chatHistory).not.toHaveBeenCalled();
-  await expect(history(event, agentId)).resolves.toEqual([]);
-  expect(chatHistory).toHaveBeenCalledWith(agentId);
-  const request = { agentId, turnId: randomUUID(), prompt: "hello" };
-  await expect(send({ ...event, senderFrame: null }, request)).rejects.toThrow(
-    "Unauthorized",
-  );
-  expect(chatSession).not.toHaveBeenCalled();
-  const reply = send(event, request);
-  expect(() =>
-    interrupt({ ...event, senderFrame: null }, agentId, request.turnId),
-  ).toThrow("Unauthorized");
-  await interrupt(event, agentId, randomUUID());
-  await expect(send(event, request)).rejects.toThrow(
-    "cannot accept another turn",
-  );
-  await reply;
-  expect(frame.send).toHaveBeenCalledWith(channels.chatEvent, {
-    agentId,
-    turnId: request.turnId,
-    type: "delta",
-    text: "Hello world",
-  });
-  const sessionId = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
-  expect(write).toHaveBeenCalledWith({
-    type: "runtime.chat.save",
-    agentId,
-    binding: expect.any(String),
-    sessionId,
-    turn: expect.objectContaining({
-      turnId: request.turnId,
-      prompt: request.prompt,
-      text: "Hello world",
-    }),
-  });
-  const turnId = randomUUID();
-  await send(event, { ...request, turnId, prompt: "resume" });
-  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
-    agentId,
-    turnId,
-    type: "final",
-    text: "Hello world",
-  });
-  expect(chatSession.mock.calls[0]).toEqual(chatSession.mock.calls[1]);
-
-  const live = { ...request, turnId: randomUUID(), prompt: "interrupt" };
-  const pending = send(event, live);
-  try {
-    await vi.waitFor(() =>
-      expect(frame.send).toHaveBeenCalledWith(
-        channels.chatEvent,
-        expect.objectContaining({ turnId: live.turnId, type: "delta" }),
-      ),
-    );
-    await interrupt(event, agentId, live.turnId);
-    await pending;
-    expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
-      agentId,
-      turnId: live.turnId,
-      type: "interrupted",
-    });
-    expect(write).toHaveBeenCalledTimes(3);
-    expect(write).toHaveBeenLastCalledWith({
-      type: "runtime.chat.record",
-      agentId,
-      turn: expect.objectContaining({
-        state: "interrupted",
-        turnId: live.turnId,
-      }),
-    });
-  } finally {
-    await interrupt(event, agentId, live.turnId);
-    await pending;
-  }
-
-  // Deleting the agent stops its running turn and refuses new ones.
-  const doomed = { ...request, turnId: randomUUID(), prompt: "interrupt" };
-  const running = send(event, doomed);
-  await vi.waitFor(() =>
-    expect(frame.send).toHaveBeenCalledWith(
-      channels.chatEvent,
-      expect.objectContaining({ turnId: doomed.turnId, type: "delta" }),
-    ),
-  );
-  const release = await control.hold(agentId);
-  await running;
-  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
-    agentId,
-    turnId: doomed.turnId,
-    type: "interrupted",
-  });
-  await expect(
-    send(event, { ...request, turnId: randomUUID() }),
-  ).rejects.toThrow("cannot accept another turn");
-  release();
-  write.mockClear();
-  write.mockResolvedValue(true);
-
-  const beforeStart = { ...request, turnId: randomUUID() };
-  const canceled = send(event, beforeStart);
-  await interrupt(event, agentId, beforeStart.turnId);
-  await canceled;
-  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
-    agentId,
-    turnId: beforeStart.turnId,
-    type: "interrupted",
-    beforeStart: true,
-  });
-
-  installChatIpc(authorize, storage, { chatLaunch }, () => true, cwd);
-  const blockedSend = handlers.get(channels.chatSend)!;
-  const noSandbox = { ...request, turnId: randomUUID() };
-  await blockedSend(event, noSandbox);
-  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
-    agentId,
-    turnId: noSandbox.turnId,
-    type: "error",
-    code: "sandbox-unavailable",
-    message: "The sandbox launcher is not available.",
-  });
-  chatLaunch.mockResolvedValueOnce(undefined);
-  const offline = { ...request, turnId: randomUUID() };
-  await blockedSend(event, offline);
-  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
-    agentId,
-    turnId: offline.turnId,
-    type: "error",
-    code: "runtime-disconnected",
-    message: "Connect a runtime account to start chatting.",
-  });
-  expect(write).not.toHaveBeenCalled();
-});
-
-it("reports a launcher setup failure without starting the runtime", async () => {
-  const agentId = randomUUID();
-  const cwd = await realpath(process.cwd());
-  const dir = await mkdtemp(join(tmpdir(), "chat-ipc-"));
-  const marker = join(dir, "spawned");
-  const frame = { send: vi.fn(), url: "file:///test/index.html" };
-  const sender = { mainFrame: frame, isDestroyed: () => false };
-  const window = { webContents: sender } as unknown as BrowserWindow;
-  const event = { senderFrame: frame, sender } as unknown as IpcMainInvokeEvent;
-  const write = vi.fn();
-  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
-  try {
-    installChatIpc(
-      shellAuthorization(window, frame.url),
-      {
-        registry: {
-          get: vi.fn().mockResolvedValue({
-            agent: { enabled: true },
-            revision: {
-              id: randomUUID(),
-              definition: {
-                kind: "main",
-                config: {
-                  runtime: "codex",
-                  accountId: randomUUID(),
-                  model: "test-model",
-                  effort: "high",
-                  folders: [{ path: cwd }],
-                },
-              },
-            },
-          }),
-          create: vi.fn(),
-          list: vi.fn(),
-          activate: vi.fn(),
-          delete: vi.fn(),
-        },
-        runtimes: { write, list: vi.fn() },
-        chatSession: vi.fn().mockResolvedValue(null),
-        chatHistory: vi.fn().mockResolvedValue([]),
-      },
-      {
-        chatLaunch: async () => ({
-          bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
-          env: { AGENTOS_SPAWN_MARKER: marker, SECRET_TOKEN: "do-not-log" },
-        }),
-      },
-      () => true,
-      cwd,
-      () => async () => {
-        throw new Error("Invalid runtime credential location.");
-      },
-    );
-    const send = handlers.get(channels.chatSend);
-    if (!send) throw new Error("Missing chat handler.");
-    const turnId = randomUUID();
-    await send(event, { agentId, turnId, prompt: "hello" });
-    expect(frame.send.mock.calls).toEqual([
-      [
-        channels.chatEvent,
-        {
-          agentId,
-          turnId,
-          type: "error",
-          code: "turn-unavailable",
-          message:
-            "The agent turn could not complete. Check the workspace, runtime and storage.",
-        },
-      ],
-    ]);
-    await expect(access(marker)).rejects.toThrow();
-    expect(write).not.toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith(
-      "Agent turn failed during sandbox launcher:",
-      "Invalid runtime credential location.",
-    );
-    expect(JSON.stringify(log.mock.calls)).not.toContain("do-not-log");
-  } finally {
-    log.mockRestore();
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-it("runs overlapping turns of two active agents in their own workspaces, sessions and histories", async () => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "agentos-agents-")));
-  try {
-    const agents = [randomUUID(), randomUUID()] as const;
-    const frame = { send: vi.fn(), url: "file:///test/index.html" };
-    const sender = { mainFrame: frame, isDestroyed: () => false };
-    const window = { webContents: sender } as unknown as BrowserWindow;
-    const event = {
-      senderFrame: frame,
-      sender,
-    } as unknown as IpcMainInvokeEvent;
-    const write = vi
-      .fn<Parameters<typeof installChatIpc>[1]["runtimes"]["write"]>()
-      .mockResolvedValue(true);
-    const chatSession = vi.fn().mockResolvedValue(null);
-    const accounts = new Map<string, string>(
-      agents.map((id) => [id, randomUUID()]),
-    );
-    const revisions = new Map<string, string>(
-      agents.map((id) => [id, randomUUID()]),
-    );
-    const storage: Parameters<typeof installChatIpc>[1] = {
-      registry: {
-        get: vi.fn(async (id: string) => ({
-          agent: { id, enabled: true, activeRevisionId: revisions.get(id)! },
+  const write = vi.fn().mockResolvedValue(true);
+  const storage = {
+    registry: {
+      get: vi.fn(async (id: string) => {
+        if (!enabled.has(id)) return null;
+        const revisionId = randomUUID();
+        // A schema-valid entry: the agent host validates it.
+        return {
+          agent: { id, enabled: true, activeRevisionId: revisionId },
           revision: {
-            id: revisions.get(id)!,
+            id: revisionId,
             agentId: id,
             schemaVersion: 1,
             author: "local-user",
             reason: "test",
             createdAt: new Date().toISOString(),
             definition: {
-              name: id,
+              name: "Agent",
               kind: "main",
               config: {
-                runtime: "claude",
-                accountId: accounts.get(id)!,
+                preset: "blank",
+                color: "Teal",
+                persona: "",
+                runtime,
+                accountId: account(id),
                 model: "test-model",
                 effort: "high",
-                folders: [],
+                fullAccess: false,
+                folders: [{ path: root, mode: "write" }],
               },
             },
           },
-        })) as unknown as Parameters<
-          typeof installChatIpc
-        >[1]["registry"]["get"],
-        create: vi.fn(),
-        list: vi.fn(),
-        activate: vi.fn(),
-        delete: vi.fn(),
-      },
-      runtimes: { write, list: vi.fn() },
-      chatSession,
-      chatHistory: vi.fn().mockResolvedValue([]),
-    };
-    const prepared: { agentId: string; accountId: string; cwd: string }[] = [];
-    installChatIpc(
-      shellAuthorization(window, frame.url),
-      storage,
-      {
-        chatLaunch: vi.fn().mockResolvedValue({
-          bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
-          env: {},
-        }),
-      },
-      () => true,
-      root,
-      () =>
-        async ({ env, agentId, accountId, cwd }) => {
-          prepared.push({ agentId, accountId, cwd });
-          return {
-            env,
-            launch: ({ bin, args }) => ({
-              bin: process.execPath,
-              args: [bin, ...args],
-            }),
-          };
-        },
-    );
-    const send = handlers.get(channels.chatSend);
-    const interrupt = handlers.get(channels.chatInterrupt);
-    if (!send || !interrupt) throw new Error("Missing chat handlers.");
+        };
+      }),
+      list: vi.fn(async () => [...enabled].map((id) => ({ id }))),
+      create: vi.fn(),
+      activate: vi.fn(),
+      delete: vi.fn(),
+    },
+    runtimes: { write, list: vi.fn() },
+    chatSession: vi.fn().mockResolvedValue(null),
+    chatHistory: vi.fn().mockResolvedValue([]),
+  } as unknown as Parameters<typeof agentServices>[0]["storage"];
+  const chatLaunch = vi.fn().mockResolvedValue({
+    bin: cli,
+    // The fixture CLI asserts the launcher's env and command were used.
+    env: { AGENTOS_EXPECT_SANDBOX: "1", ...env },
+  });
+  const supervisor = new Supervisor(process.execPath, entry, {
+    env: { PATH: process.env.PATH ?? "" },
+    chat: (agentId) => ({
+      agentId,
+      data: root,
+      home: root,
+      app: root,
+      tempDir: tmpdir(),
+      executableDirs: [],
+      workspaceRoot: root,
+      ...(memory && { memoryScript: resolve("out/memory/stdio.js") }),
+    }),
+    host: agentServices({ storage, runtimes: { chatLaunch }, memory }),
+  });
+  supervisor.start();
+  const frame = { send: vi.fn(), url: "file:///test/index.html" };
+  const states: AgentProcessState[] = [];
+  const sender = {
+    mainFrame: frame,
+    isDestroyed: () => false,
+    send: (channel: string, state: AgentProcessState) => {
+      if (channel === channels.agentProcessEvent) states.push({ ...state });
+    },
+  };
+  const window = { webContents: sender } as unknown as BrowserWindow;
+  const event = { senderFrame: frame, sender } as unknown as IpcMainInvokeEvent;
+  const control = installChatIpc(
+    shellAuthorization(window, frame.url),
+    supervisor,
+    storage,
+    () => true,
+    () => true,
+    sender as unknown as WebContents,
+  );
+  const handler = (channel: string) => {
+    const found = handlers.get(channel);
+    if (!found) throw new Error("Missing handler " + channel);
+    return (...args: unknown[]) => found(event, ...args);
+  };
+  const events = (agentId: string, turnId: string) =>
+    frame.send.mock.calls
+      .map(([, payload]) => payload as ChatEvent)
+      .filter((value) => value.agentId === agentId && value.turnId === turnId);
+  return {
+    supervisor,
+    storage,
+    write,
+    frame,
+    event,
+    states,
+    control,
+    events,
+    send: handler(channels.chatSend),
+    interrupt: handler(channels.chatInterrupt),
+    history: handler(channels.chatHistory),
+    restart: handler(channels.agentRestart),
+    processState: handler(channels.agentProcess),
+    async close() {
+      await control.stop();
+      await supervisor.stop();
+    },
+  };
+}
 
-    // The first agent's turn stays open while the second one's completes.
-    const [first, second] = agents;
-    const long = { agentId: first, turnId: randomUUID(), prompt: "interrupt" };
-    const pending = send(event, long);
+it("runs an authorized turn in the agent's own process and relays its events", async () => {
+  const agentId = randomUUID();
+  const k = kernel({ enabled: new Set([agentId]) });
+  try {
+    expect(() =>
+      handlers.get(channels.chatHistory)!(
+        { ...k.event, senderFrame: null } as unknown as IpcMainInvokeEvent,
+        agentId,
+      ),
+    ).toThrow("Unauthorized");
+    await expect(k.history(agentId)).resolves.toEqual([]);
+
+    const turnId = randomUUID();
+    await k.send({ agentId, turnId, prompt: "hello" });
+    const host = k.supervisor.get(agentId)!;
+    expect(host.status.state).toBe("running");
+    expect(host.status.pid).not.toBe(process.pid);
+    expect(k.events(agentId, turnId)).toEqual(
+      expect.arrayContaining([
+        { agentId, turnId, type: "start" },
+        { agentId, turnId, type: "delta", text: "Hello world" },
+        { agentId, turnId, type: "final", text: "Hello world" },
+      ]),
+    );
+    expect(k.write).toHaveBeenCalledWith({
+      type: "runtime.chat.save",
+      agentId,
+      binding: expect.any(String),
+      sessionId: "39d97b84-2c22-4df5-b6d1-1b4e655fbf51",
+      turn: expect.objectContaining({ turnId, prompt: "hello" }),
+    });
+
+    // One turn at a time; an interrupt must name the running turn.
+    const live = { agentId, turnId: randomUUID(), prompt: "interrupt" };
+    const pending = k.send(live);
     await vi.waitFor(() =>
-      expect(frame.send).toHaveBeenCalledWith(
-        channels.chatEvent,
-        expect.objectContaining({ agentId: first, type: "delta" }),
+      expect(k.events(agentId, live.turnId)).toContainEqual(
+        expect.objectContaining({ type: "delta" }),
       ),
     );
-    const short = { agentId: second, turnId: randomUUID(), prompt: "hello" };
-    await send(event, short);
-    expect(frame.send).toHaveBeenCalledWith(channels.chatEvent, {
-      agentId: second,
-      turnId: short.turnId,
-      type: "final",
-      text: "Hello world",
-    });
-    await interrupt(event, first, long.turnId);
+    await expect(
+      k.send({ agentId, turnId: randomUUID(), prompt: "hello" }),
+    ).rejects.toThrow("cannot accept another turn");
+    await k.interrupt(agentId, randomUUID());
+    await k.interrupt(agentId, live.turnId);
     await pending;
-
-    expect(prepared).toEqual(
-      agents.map((agentId) => ({
-        agentId,
-        accountId: accounts.get(agentId),
-        cwd: join(root, agentId),
-      })),
-    );
-    expect(chatSession.mock.calls.map(([agentId]) => agentId)).toEqual([
-      first,
-      second,
-    ]);
-    const bindings = chatSession.mock.calls.map(([, binding]) => binding);
-    expect(new Set(bindings).size).toBe(2);
-    expect(write).toHaveBeenCalledWith({
-      type: "runtime.chat.save",
-      agentId: second,
-      binding: bindings[1],
-      sessionId: expect.any(String),
-      turn: expect.objectContaining({ turnId: short.turnId, prompt: "hello" }),
+    expect(k.events(agentId, live.turnId).at(-1)).toEqual({
+      agentId,
+      turnId: live.turnId,
+      type: "interrupted",
     });
-    expect(write).toHaveBeenCalledWith({
+    expect(k.write).toHaveBeenLastCalledWith({
       type: "runtime.chat.record",
-      agentId: first,
+      agentId,
       turn: expect.objectContaining({
-        turnId: long.turnId,
-        prompt: "interrupt",
+        turnId: live.turnId,
         state: "interrupted",
       }),
     });
-    expect(write).toHaveBeenCalledTimes(2);
-    for (const [, payload] of frame.send.mock.calls)
-      expect(payload.turnId).toBe(
-        payload.agentId === first ? long.turnId : short.turnId,
-      );
+
+    // A turn for an unknown agent starts no process.
+    const stranger = randomUUID();
+    await expect(
+      k.send({ agentId: stranger, turnId: randomUUID(), prompt: "hello" }),
+    ).rejects.toThrow("cannot accept another turn");
+    expect(k.supervisor.get(stranger)).toBeUndefined();
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await k.close();
   }
 });
 
-it("prepends recall, rebinds the first turn log, closes the bridge and skips memory for opt-out", async () => {
-  const agentId = randomUUID();
-  const cwd = await realpath(process.cwd());
-  const frame = { send: vi.fn(), url: "file:///test/index.html" };
-  const sender = { mainFrame: frame, isDestroyed: () => false };
-  const event = { senderFrame: frame, sender } as unknown as IpcMainInvokeEvent;
-  const window = { webContents: sender } as unknown as BrowserWindow;
-  const bridge = vi.spyOn(memoryBridge, "bridge");
-  const prompt = "What did we decide about that one?";
-  const recalled = {
-    query: prompt,
-    prompt: "<agentos_memories>{}</agentos_memories>\n\n",
-    tokens: 12,
-    candidates: [],
-    injected: [],
-    latency: 1,
-  };
-  const memory = {
-    recall: vi.fn().mockResolvedValue(recalled),
-    call: vi.fn().mockResolvedValue(null),
-    onActivity: vi.fn(),
-    stop: vi.fn(),
-  } satisfies MemoryService;
-  const chatSession = vi.fn().mockResolvedValue(null);
-  const chatHistory = vi
-    .fn()
-    .mockResolvedValue([
-      { text: "The prior answer.", prompt: "Earlier question" },
-    ]);
-  const write = vi.fn();
-  const prepare = vi.fn<
-    NonNullable<ReturnType<NonNullable<Parameters<typeof installChatIpc>[5]>>>
-  >(async ({ env, bridgeFiles }) => ({
-    env: {
-      ...env,
-      AGENTOS_EXPECT_PROMPT: bridgeFiles ? recalled.prompt + prompt : prompt,
-    },
-    launch: ({ bin, args }) => ({
-      bin: process.execPath,
-      args: [bin, ...args],
-    }),
-  }));
+it("starts one process per enabled main agent, stops it on hold and restarts it", async () => {
+  const [alpha, beta] = [randomUUID(), randomUUID()];
+  const enabled = new Set([alpha, beta]);
+  const k = kernel({ enabled });
   try {
-    installChatIpc(
-      shellAuthorization(window, frame.url),
-      {
-        registry: {
-          get: vi.fn().mockResolvedValue({
-            agent: { enabled: true },
-            revision: {
-              id: randomUUID(),
-              definition: {
-                kind: "main",
-                config: {
-                  runtime: "codex",
-                  accountId: randomUUID(),
-                  model: "test-model",
-                  effort: "high",
-                  folders: [{ path: cwd }],
-                },
-              },
-            },
-          }),
-          create: vi.fn(),
-          list: vi.fn(),
-          activate: vi.fn(),
-          delete: vi.fn(),
-        },
-        runtimes: { write, list: vi.fn() },
-        chatSession,
-        chatHistory,
-      },
-      {
-        chatLaunch: async () => ({
-          bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
-          env: {},
-        }),
-      },
-      () => true,
-      cwd,
-      () => prepare,
-      { service: memory, script: resolve("out/memory/stdio.js") },
+    await k.control.sync();
+    await vi.waitFor(() =>
+      expect(
+        [alpha, beta].map((id) => k.supervisor.get(id)?.status.state),
+      ).toEqual(["running", "running"]),
     );
-    const send = handlers.get(channels.chatSend)!;
-    const turnId = randomUUID();
-    await send(event, { agentId, turnId, prompt });
-    expect(memory.recall).toHaveBeenCalledWith(
-      expect.objectContaining({ agentId, turnId, session: turnId }),
-      prompt,
-      "The prior answer.",
-    );
-    expect(bridge).toHaveBeenCalledTimes(1);
-    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(2);
-    const broker = await bridge.mock.results[0]!.value;
-    await expect(
-      fetch(broker.env.AGENTOS_MEMORY_URL, {
-        method: "POST",
-        headers: { Authorization: "Bearer " + broker.env.AGENTOS_MEMORY_TOKEN },
-      }),
-    ).rejects.toThrow();
-    expect(memory.call).toHaveBeenNthCalledWith(2, {
-      kind: "log",
-      who: expect.objectContaining({
-        agentId,
-        turnId,
-        session: "39d97b84-2c22-4df5-b6d1-1b4e655fbf51",
-      }),
-      value: recalled,
-    });
+    const pids = [alpha, beta].map((id) => k.supervisor.get(id)!.status.pid!);
+    expect(new Set(pids).size).toBe(2);
 
-    await send(event, {
-      agentId,
-      turnId: randomUUID(),
-      prompt,
-      noMemory: true,
+    // Hold (agent deletion) stops the process and refuses turns.
+    const release = await k.control.hold(alpha);
+    expect(k.supervisor.get(alpha)).toBeUndefined();
+    await vi.waitFor(() => expect(alive(pids[0]!)).toBe(false));
+    await expect(
+      k.send({ agentId: alpha, turnId: randomUUID(), prompt: "hello" }),
+    ).rejects.toThrow("cannot accept another turn");
+    expect(k.supervisor.get(beta)!.status.pid).toBe(pids[1]);
+    enabled.delete(alpha);
+    release();
+    await k.control.sync();
+    expect(k.supervisor.get(alpha)).toBeUndefined();
+
+    // A manually stopped host restarts from the UI.
+    await k.supervisor.get(beta)!.stop();
+    expect(await k.processState(beta)).toEqual({
+      agentId: beta,
+      state: "offline",
+      lastFailure: null,
+      restarting: false,
     });
-    expect(memory.recall).toHaveBeenCalledTimes(1);
-    expect(chatHistory).toHaveBeenCalledTimes(1);
-    expect(bridge).toHaveBeenCalledTimes(1);
-    expect(prepare.mock.calls[1]![0].bridgeFiles).toBeUndefined();
-    expect(chatSession.mock.calls[1]![1]).not.toBe(
-      chatSession.mock.calls[0]![1],
+    expect(k.restart(beta)).toBe(true);
+    await vi.waitFor(() =>
+      expect(k.supervisor.get(beta)!.status.state).toBe("running"),
     );
-    expect(write).toHaveBeenCalledTimes(2);
-    expect(write).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        type: "runtime.chat.save",
-        turn: expect.objectContaining({ noMemory: true, prompt }),
+    const turnId = randomUUID();
+    await k.send({ agentId: beta, turnId, prompt: "hello" });
+    expect(k.events(beta, turnId).at(-1)).toMatchObject({ type: "final" });
+  } finally {
+    await k.close();
+  }
+});
+
+it("marks the turn interrupted, reaps its CLI and restarts when an agent process crashes, without touching other agents", async () => {
+  const [crashing, steady] = [randomUUID(), randomUUID()];
+  const pidFile = join(root, "cli-" + crashing);
+  const k = kernel({
+    enabled: new Set([crashing, steady]),
+    env: { AGENTOS_PID_FILE: pidFile },
+  });
+  try {
+    await k.control.sync();
+    await vi.waitFor(() =>
+      expect(k.supervisor.get(steady)?.status.state).toBe("running"),
+    );
+    const steadyPid = k.supervisor.get(steady)!.status.pid;
+    const live = {
+      agentId: crashing,
+      turnId: randomUUID(),
+      prompt: "interrupt",
+    };
+    const pending = k.send(live);
+    await vi.waitFor(() =>
+      expect(k.events(crashing, live.turnId)).toContainEqual(
+        expect.objectContaining({ type: "delta" }),
+      ),
+    );
+    const runtimePid = Number(await readFile(pidFile, "utf8"));
+    expect(alive(runtimePid)).toBe(true);
+    const host = k.supervisor.get(crashing)!;
+    const crashedPid = host.status.pid!;
+    process.kill(crashedPid, "SIGKILL");
+    await pending;
+
+    expect(k.events(crashing, live.turnId).at(-1)).toEqual({
+      agentId: crashing,
+      turnId: live.turnId,
+      type: "interrupted",
+    });
+    expect(k.write).toHaveBeenCalledWith({
+      type: "runtime.chat.record",
+      agentId: crashing,
+      turn: expect.objectContaining({
+        turnId: live.turnId,
+        prompt: "interrupt",
+        text: "Hello world",
+        state: "interrupted",
       }),
+    });
+    // The detached runtime group is reaped with the dead host.
+    await vi.waitFor(() => expect(alive(runtimePid)).toBe(false), {
+      timeout: 5000,
+    });
+    await vi.waitFor(() =>
+      expect(k.states).toContainEqual({
+        agentId: crashing,
+        state: "offline",
+        lastFailure: expect.any(String),
+        // Offline between the crash and the automatic restart.
+        restarting: true,
+      }),
+    );
+
+    // The other agent keeps its process and keeps working meanwhile.
+    const other = randomUUID();
+    await k.send({ agentId: steady, turnId: other, prompt: "hello" });
+    expect(k.events(steady, other).at(-1)).toMatchObject({ type: "final" });
+    expect(k.supervisor.get(steady)!.status.pid).toBe(steadyPid);
+
+    // The crashed agent restarts on its own and takes new turns.
+    await vi.waitFor(
+      () => {
+        expect(host.status.state).toBe("running");
+        expect(host.status.pid).not.toBe(crashedPid);
+      },
+      { timeout: 5000 },
+    );
+    const again = randomUUID();
+    await k.send({ agentId: crashing, turnId: again, prompt: "hello" });
+    expect(k.events(crashing, again).at(-1)).toMatchObject({ type: "final" });
+  } finally {
+    await k.close();
+  }
+});
+
+it("reaps a runtime that has produced no output when its agent process crashes", async () => {
+  const agentId = randomUUID();
+  const pidFile = join(root, "hang-" + agentId);
+  const k = kernel({
+    enabled: new Set([agentId]),
+    env: { AGENTOS_PID_FILE: pidFile },
+  });
+  try {
+    const turnId = randomUUID();
+    const pending = k.send({ agentId, turnId, prompt: "hang" });
+    const runtimePid = await vi.waitFor(async () =>
+      Number(await readFile(pidFile, "utf8")),
+    );
+    process.kill(k.supervisor.get(agentId)!.status.pid!, "SIGKILL");
+    await pending;
+    expect(k.events(agentId, turnId).at(-1)).toEqual({
+      agentId,
+      turnId,
+      type: "interrupted",
+    });
+    await vi.waitFor(() => expect(alive(runtimePid)).toBe(false), {
+      timeout: 5000,
+    });
+  } finally {
+    await k.close();
+  }
+});
+
+it("reports the saved reply when an agent process dies after saving it", async () => {
+  const agentId = randomUUID();
+  const k = kernel({ enabled: new Set([agentId]) });
+  try {
+    const saved: unknown[] = [];
+    k.write.mockImplementation(
+      async (request: { type: string; turn: unknown }) => {
+        if (request.type !== "runtime.chat.save") return true;
+        saved.push(request.turn);
+        // The turn is committed, then the host dies before relaying "final".
+        process.kill(k.supervisor.get(agentId)!.status.pid!, "SIGKILL");
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return true;
+      },
+    );
+    vi.mocked(k.storage.chatHistory).mockImplementation(
+      async () => saved as Awaited<ReturnType<typeof k.storage.chatHistory>>,
+    );
+    const turnId = randomUUID();
+    await k.send({ agentId, turnId, prompt: "hello" });
+    expect(k.events(agentId, turnId).at(-1)).toEqual({
+      agentId,
+      turnId,
+      type: "final",
+      text: "Hello world",
+    });
+    expect(k.write).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "runtime.chat.record" }),
     );
   } finally {
-    bridge.mockRestore();
+    await k.close();
   }
+});
+
+it("holds nothing when the agent process cannot be stopped", async () => {
+  const agentId = randomUUID();
+  const k = kernel({ enabled: new Set([agentId]) });
+  try {
+    await k.control.sync();
+    vi.spyOn(k.supervisor, "remove").mockRejectedValueOnce(
+      new Error("Agent group could not be stopped"),
+    );
+    await expect(k.control.hold(agentId)).rejects.toThrow(
+      "could not be stopped",
+    );
+    const turnId = randomUUID();
+    await k.send({ agentId, turnId, prompt: "hello" });
+    expect(k.events(agentId, turnId).at(-1)).toMatchObject({ type: "final" });
+  } finally {
+    await k.close();
+  }
+});
+
+it("stops what a finished turn's runtime left running before the turn completes", async () => {
+  const agentId = randomUUID();
+  const helperFile = join(root, "helper-" + agentId);
+  const k = kernel({
+    enabled: new Set([agentId]),
+    env: { AGENTOS_HELPER_PID_FILE: helperFile },
+  });
+  try {
+    // With its stdio ignored, and holding the runtime's output pipes open.
+    for (const prompt of ["daemon", "daemon-stdio"]) {
+      const turnId = randomUUID();
+      await k.send({ agentId, turnId, prompt });
+      expect(k.events(agentId, turnId).at(-1)).toMatchObject({
+        type: "final",
+      });
+      const helper = Number(await readFile(helperFile, "utf8"));
+      expect(helper).toBeGreaterThan(1);
+      // Already stopped when the turn settled, while the host keeps running.
+      expect(alive(helper)).toBe(false);
+    }
+    const host = k.supervisor.get(agentId)!;
+    expect(host.status.state).toBe("running");
+    expect(alive(host.status.pid!)).toBe(true);
+  } finally {
+    await k.close();
+  }
+});
+
+it("serves the memory tool bridge from the agent process through kernel memory", async () => {
+  const agentId = randomUUID();
+  const memory = {
+    recall: vi.fn(async (_who: unknown, query: string) => ({
+      query,
+      prompt: "",
+      tokens: 0,
+      candidates: [],
+      injected: [],
+      latency: 1,
+    })),
+    call: vi.fn(async (op: { kind: string }) =>
+      op.kind === "tool"
+        ? { hits: [{ id: "mem-0000abcd", title: "canary", updated: "" }] }
+        : null,
+    ),
+  } as unknown as Pick<MemoryService, "recall" | "call">;
+  const k = kernel({ enabled: new Set([agentId]), memory });
+  try {
+    const turnId = randomUUID();
+    await k.send({ agentId, turnId, prompt: "memory-contract" });
+    // The fixture CLI called memory_search through the stdio shim and the
+    // agent process's bridge, and asserted the reply carried "canary".
+    expect(k.events(agentId, turnId).at(-1)).toMatchObject({ type: "final" });
+    expect(memory.recall).toHaveBeenCalledWith(
+      expect.objectContaining({ agentId, turnId }),
+      "memory-contract",
+      "",
+    );
+    expect(memory.call).toHaveBeenCalledWith({
+      kind: "tool",
+      who: expect.objectContaining({ agentId, turnId, origin: "user" }),
+      name: "memory_search",
+      args: { query: "canary" },
+    });
+  } finally {
+    await k.close();
+  }
+});
+
+it("keeps the kernel's event loop free while an agent streams a long reply", async () => {
+  const agentId = randomUUID();
+  const k = kernel({ enabled: new Set([agentId]), runtime: "claude" });
+  try {
+    await k.control.sync();
+    await vi.waitFor(() =>
+      expect(k.supervisor.get(agentId)?.status.state).toBe("running"),
+    );
+    let last = performance.now();
+    let worst = 0;
+    const timer = setInterval(() => {
+      const now = performance.now();
+      worst = Math.max(worst, now - last);
+      last = now;
+    }, 5);
+    const turnId = randomUUID();
+    try {
+      await k.send({ agentId, turnId, prompt: "flood" });
+    } finally {
+      clearInterval(timer);
+    }
+    const events = k.events(agentId, turnId);
+    const deltas = events.filter((value) => value.type === "delta");
+    expect(
+      deltas.map((value) => value.type === "delta" && value.text).join(""),
+    ).toBe("x".repeat(20000));
+    expect(events.at(-1)).toMatchObject({ type: "final" });
+    // 20,000 stream frames are parsed in the agent process and reach the
+    // kernel as a few coalesced deltas.
+    expect(deltas.length).toBeLessThan(100);
+    expect(worst).toBeLessThan(250);
+  } finally {
+    await k.close();
+  }
+});
+
+it("binds kernel services to the calling agent", async () => {
+  const agentId = randomUUID();
+  const other = randomUUID();
+  const accountId = randomUUID();
+  const memory = {
+    recall: vi.fn(),
+    call: vi.fn().mockResolvedValue(undefined),
+  };
+  const write = vi.fn().mockResolvedValue(true);
+  const chatLaunch = vi.fn().mockResolvedValue({
+    bin: "/bin/cli",
+    env: { TOKEN: "t", UNSET: undefined },
+  });
+  const serve = agentServices({
+    storage: {
+      registry: {
+        get: vi.fn(async () => ({
+          agent: { enabled: true },
+          revision: {
+            definition: {
+              kind: "main",
+              config: {
+                runtime: "codex",
+                accountId,
+                memoryGrants: [{ scope: "team", write: false }],
+              },
+            },
+          },
+        })),
+      },
+      runtimes: { write },
+      chatSession: vi.fn(),
+      chatHistory: vi.fn(),
+    } as unknown as Parameters<typeof agentServices>[0]["storage"],
+    runtimes: { chatLaunch },
+    memory: memory as unknown as Pick<MemoryService, "recall" | "call">,
+  });
+  const who = {
+    agentId,
+    turnId: randomUUID(),
+    session: randomUUID(),
+    origin: "user" as const,
+    runtime: "codex",
+    model: "m",
+    grants: [],
+  };
+  await expect(
+    serve(agentId, {
+      type: "memory.tool",
+      who: { ...who, agentId: other },
+      name: "memory_search",
+      args: {},
+    }),
+  ).rejects.toThrow("Wrong agent");
+  await expect(
+    serve(agentId, {
+      type: "memory.tool",
+      // Grants come from the active definition, not from the host's claim.
+      who: { ...who, grants: [{ scope: "secret", write: true }] },
+      name: "memory_search",
+      args: {},
+    }),
+  ).resolves.toBeNull();
+  expect(memory.call).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      who: expect.objectContaining({
+        grants: [{ scope: "team", write: false }],
+      }),
+    }),
+  );
+  await expect(
+    serve(agentId, {
+      type: "runtime.launch",
+      runtime: "codex",
+      accountId: randomUUID(),
+      model: "m",
+      effort: null,
+    }),
+  ).rejects.toThrow("Account not bound");
+  await expect(
+    serve(agentId, {
+      type: "runtime.launch",
+      runtime: "codex",
+      accountId,
+      model: "m",
+      effort: null,
+    }),
+  ).resolves.toEqual({ bin: "/bin/cli", env: { TOKEN: "t" } });
+  const turn = {
+    turnId: randomUUID(),
+    prompt: "p",
+    text: "",
+    sentAt: 1,
+    repliedAt: 2,
+    activities: [],
+  };
+  // The largest recall the store can produce is accepted.
+  expect(
+    hostRequest.safeParse({
+      type: "memory.log",
+      who,
+      value: {
+        query: "q",
+        candidates: Array.from({ length: 1360 }, () => ({
+          id: "mem-0000abcd",
+          score: 1,
+        })),
+        injected: [{ id: "mem-0000abcd", rev: 1 }],
+        tokens: 1,
+        latency: 1,
+        prompt: "",
+      },
+    }).success,
+  ).toBe(true);
+  // Recall logs from a host must be recall results.
+  expect(
+    hostRequest.safeParse({
+      type: "memory.log",
+      who,
+      value: { query: "q", injected: "everything" },
+    }).success,
+  ).toBe(false);
+  await serve(agentId, { type: "chat.record", turn });
+  expect(write).toHaveBeenCalledWith({
+    type: "runtime.chat.record",
+    agentId,
+    turn,
+  });
 });

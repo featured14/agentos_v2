@@ -105,8 +105,8 @@ export function runtimeCheck(
 export const sandboxCheck: CheckProvider = {
   id: "sandbox",
   label: "Sandbox launcher",
-  run() {
-    return seatbeltAvailable()
+  async run() {
+    return (await seatbeltAvailable())
       ? { state: "pass", detail: "Seatbelt can confine runtime processes." }
       : {
           state: "warning",

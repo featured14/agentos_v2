@@ -13,7 +13,7 @@ import {
   shapeLibrary,
   shapeRecall,
   type LogRow,
-} from "../src/main/memory-view";
+} from "../src/memory/view";
 import { memoryService, type MemoryService } from "../src/memory/service";
 import { Store, type Memory, type Recall } from "../src/memory/store";
 import type { Identity } from "../src/memory/protocol";
@@ -450,19 +450,14 @@ describe("memory IPC", () => {
       }),
     } as unknown as Parameters<typeof installMemoryIpc>[1];
     const turnId = randomUUID();
-    const chatHistory = vi.fn(async (agentId: string) =>
-      agentId === mira
-        ? [
-            {
-              turnId,
-              prompt: "Q",
-              text: "A",
-              sentAt: 1000,
-              repliedAt: 2000,
-              activities: [],
-            },
-          ]
-        : [],
+    const chatTimes = vi.fn(
+      async (
+        agentId: string,
+        turnIds?: string[],
+      ): Promise<[string, number][]> =>
+        agentId === mira && (!turnIds || turnIds.includes(turnId))
+          ? [[turnId, 1000]]
+          : [],
     );
     const frame = { url: "file:///test/index.html" };
     const sent: MemoryActivity[] = [];
@@ -482,7 +477,7 @@ describe("memory IPC", () => {
       shellAuthorization(window, frame.url),
       registry,
       service,
-      chatHistory,
+      chatTimes,
       sender as unknown as WebContents,
     );
     const tool = handlers.get(channels.memory)!;

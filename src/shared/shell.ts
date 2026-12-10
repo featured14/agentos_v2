@@ -29,7 +29,19 @@ export const channels = {
   memoryView: "shell:memory-view",
   memoryActivity: "shell:memory-activity",
   chatEvent: "shell:chat-event",
+  agentProcess: "shell:agent-process",
+  agentRestart: "shell:agent-restart",
+  agentProcessEvent: "shell:agent-process-event",
 } as const;
+
+/** A main agent's process, as the chat panel shows it. */
+export interface AgentProcessState {
+  agentId: string;
+  state: "starting" | "running" | "stopping" | "offline";
+  lastFailure: string | null;
+  /** Offline, but an automatic restart is scheduled. */
+  restarting: boolean;
+}
 
 export interface CheckResult {
   state: "pending" | "pass" | "warning" | "fail";
@@ -96,6 +108,9 @@ export interface Shell {
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
   onChatEvent(listener: (event: ChatEvent) => void): () => void;
+  agentProcess(agentId: string): Promise<AgentProcessState | null>;
+  agentRestart(agentId: string): Promise<boolean>;
+  onAgentProcess(listener: (state: AgentProcessState) => void): () => void;
   activate(draft: Draft): Promise<Activation>;
   agentDelete(agentId: string): Promise<Deletion>;
 }

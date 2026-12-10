@@ -318,6 +318,12 @@ describe("storage worker bus", () => {
       await reopened.start();
       expect(await reopened.chatHistory(agentId)).toEqual([turn]);
       expect(await reopened.chatHistory(randomUUID())).toEqual([]);
+      // Turn times for the Memory page: all, or exactly the requested turns.
+      expect(await reopened.chatTimes(agentId)).toEqual([[turn.turnId, 123]]);
+      expect(await reopened.chatTimes(agentId, [randomUUID()])).toEqual([]);
+      expect(await reopened.chatTimes(agentId, [turn.turnId])).toEqual([
+        [turn.turnId, 123],
+      ]);
       expect(await reopened.chatSession(agentId, "binding")).toBe(sessionId);
       expect(await reopened.chatSession(agentId, "another binding")).toBeNull();
       const failed = {
