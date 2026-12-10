@@ -7,6 +7,7 @@ import type { Embed } from "./store";
 export function embedder(
   entry: string,
   idleMs = 120_000,
+  cpu = process.env.AGENTOS_EMBED_CPU === "1",
 ): (Embed & { close(): void }) | undefined {
   const model =
     process.env.AGENTOS_EMBED_MODEL ??
@@ -25,7 +26,7 @@ export function embedder(
     child = undefined;
   };
   return {
-    id: "embeddinggemma-300m-q8_0:v1",
+    id: "embeddinggemma-300m-q8_0:v2",
     close,
     async run(input) {
       if (unavailable || pending) return;
@@ -35,6 +36,7 @@ export function embedder(
           HOME: homedir(),
           PATH: process.env.PATH,
           AGENTOS_LLAMA_MODULE: process.env.AGENTOS_LLAMA_MODULE,
+          AGENTOS_EMBED_CPU: cpu ? "1" : "0",
           ELECTRON_RUN_AS_NODE: "1",
           OMP_NUM_THREADS: "4",
         },
@@ -61,8 +63,11 @@ export function embedder(
           if (!result) {
             unavailable = true;
             close();
-          } else if (result.rss > 700_000_000) close();
-          else idle = setTimeout(close, idleMs).unref();
+          } else if (result.rss > 900_000_000) {
+            unavailable = true;
+            close();
+            result = undefined;
+          } else idle = setTimeout(close, idleMs).unref();
           resolve(result);
         };
         const failure = () => finish();

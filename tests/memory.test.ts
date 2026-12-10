@@ -206,6 +206,62 @@ describe("memory", () => {
     ).toEqual([{ id: memory.id, rev: 2 }]);
   });
 
+  it("retains lexical recall and logs a semantic timeout", async () => {
+    const who = identity();
+    const hybrid = new Store(path, {
+      id: "slow",
+      run: () => new Promise(() => {}),
+    });
+    try {
+      const memory = await save(hybrid, who);
+      const query = "canary";
+      const result = await hybrid.recall(who, query, "", false, 80);
+      expect(result.timedOut).toBe(true);
+      expect(result.injected).toEqual([{ id: memory.id, rev: 1 }]);
+      expect(hybrid.log(who)).toEqual(result);
+    } finally {
+      hybrid.close();
+    }
+  });
+
+  it("lets a strong semantic result fill a slot without outranking FTS", async () => {
+    const who = identity();
+    const hybrid = new Store(path, {
+      id: "test",
+      run: async (inputs) => ({
+        vectors: inputs.map((input) =>
+          input.startsWith("title: Rotating") ? [0, 1] : [1, 0],
+        ),
+        rss: 1,
+      }),
+    });
+    try {
+      const exact = await save(hybrid, who);
+      const semantic = await save(
+        hybrid,
+        { ...who, turnId: randomUUID() },
+        {
+          title: "Circuit breaker",
+          content: "Monitor retry spikes.",
+          kind: "fact",
+        },
+      );
+      await hybrid.tool(who, "memory_update", {
+        id: semantic.id,
+        expected_rev: 1,
+        patch: { importance: 1 },
+        change_note: "test",
+      });
+      const result = await hybrid.recall(who, "canary", "");
+      expect(result.injected.map(({ id }) => id)).toEqual([
+        exact.id,
+        semantic.id,
+      ]);
+    } finally {
+      hybrid.close();
+    }
+  });
+
   it("updates vectors by revision and finds a semantic-only result", async () => {
     const who = identity();
     const model = {

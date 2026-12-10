@@ -24,35 +24,215 @@
       "kind": "convention",
       "title": "Tuesday planning meeting",
       "content": "Bring one written decision and its tradeoffs to Tuesday planning."
+    },
+    "travel": {
+      "kind": "preference",
+      "title": "Rail sleeper berth",
+      "content": "On overnight trains, reserve a lower berth to avoid climbing a ladder."
+    },
+    "photos": {
+      "kind": "procedure",
+      "title": "Photo backup verification",
+      "content": "After importing camera photos, unplug the external drive only after the checksum verification completes."
+    },
+    "bread": {
+      "kind": "fact",
+      "title": "Sourdough starter schedule",
+      "content": "Feed the sourdough starter on Friday evening before baking on Saturday morning."
+    },
+    "alerts": {
+      "kind": "decision",
+      "title": "Quiet hours for pager alerts",
+      "why": "Protect sleep while preserving urgent escalation.",
+      "content": "During quiet hours, route only critical alerts to the on-call pager."
+    },
+    "doctor": {
+      "kind": "convention",
+      "title": "Prescription reminder",
+      "content": "Set a reminder a week before the prescription runs out so the pharmacy has time to refill it."
     }
   },
   "queries": [
     {
       "query": "How do we recover a stalled Postgres replica?",
-      "expected": ["postgres"]
+      "expected": ["postgres"],
+      "category": "exact"
     },
     {
       "query": "Which palette should I use for the dashboard filters?",
-      "expected": ["color"]
+      "expected": ["color"],
+      "category": "exact"
     },
     {
       "query": "The billing job sent duplicate invoice emails again",
-      "expected": ["incident"]
+      "expected": ["incident"],
+      "category": "exact"
     },
     {
       "query": "How much sun does the balcony rosemary need?",
-      "expected": ["plant"]
+      "expected": ["plant"],
+      "category": "exact"
     },
     {
       "query": "What should I bring to Tuesday planning?",
-      "expected": ["meetings"]
+      "expected": ["meetings"],
+      "category": "exact"
     },
-    { "query": "How do I reboot the kitchen router?", "expected": [] },
-    { "query": "Please summarize the attached PDF", "expected": [] },
-    { "query": "Tell me the capital of Portugal", "expected": [] },
+    {
+      "query": "How do I reboot the kitchen router?",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Please summarize the attached PDF",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Tell me the capital of Portugal",
+      "expected": [],
+      "category": "no-match"
+    },
     {
       "query": "Care for the Mediterranean herb in the outdoor planter",
-      "expected": ["plant"]
+      "expected": ["plant"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "Postgres failover timeline and standby reseeding",
+      "expected": ["postgres"],
+      "category": "exact"
+    },
+    {
+      "query": "Indigo dashboard palette for selected filters",
+      "expected": ["color"],
+      "category": "exact"
+    },
+    {
+      "query": "Gateway timeout invoice idempotency key",
+      "expected": ["incident"],
+      "category": "exact"
+    },
+    {
+      "query": "Balcony rosemary and well-drained soil",
+      "expected": ["plant"],
+      "category": "exact"
+    },
+    {
+      "query": "Tuesday planning decision tradeoffs",
+      "expected": ["meetings"],
+      "category": "exact"
+    },
+    {
+      "query": "Lower berth on overnight trains",
+      "expected": ["travel"],
+      "category": "exact"
+    },
+    {
+      "query": "Checksum verification after importing camera photos",
+      "expected": ["photos"],
+      "category": "exact"
+    },
+    {
+      "query": "Friday sourdough starter schedule",
+      "expected": ["bread"],
+      "category": "exact"
+    },
+    {
+      "query": "Quiet hours pager alerts",
+      "expected": ["alerts"],
+      "category": "exact"
+    },
+    {
+      "query": "Prescription pharmacy refill reminder",
+      "expected": ["doctor"],
+      "category": "exact"
+    },
+    {
+      "query": "Which bunk should I pick on a railway sleeping car to stay close to the floor?",
+      "expected": ["travel"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "When can I disconnect the disk containing the newly copied pictures?",
+      "expected": ["photos"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "When should I refresh the bread culture ahead of my weekend loaf?",
+      "expected": ["bread"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "Which emergencies are worth waking the duty engineer at night?",
+      "expected": ["alerts"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "How far ahead should I renew my medication supply?",
+      "expected": ["doctor"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "How do we prevent customers getting the same statement twice when payment processing retries?",
+      "expected": ["incident"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "What shades distinguish toggled options in the reporting screen?",
+      "expected": ["color"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "Cum îngrijesc rozmarinul de afară?",
+      "expected": ["plant"],
+      "category": "paraphrase"
+    },
+    {
+      "query": "When is it safe to pull it?",
+      "expected": ["photos"],
+      "category": "paraphrase",
+      "prior": "We are importing camera photos to the external drive."
+    },
+    {
+      "query": "What is the boiling point of ethanol?",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Translate this sentence into Polish.",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "How far is Neptune from Earth?",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Calculate 17 times 42.",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "What exercises strengthen the quadriceps?",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Define an isosceles triangle.",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Write a haiku about autumn fog.",
+      "expected": [],
+      "category": "no-match"
+    },
+    {
+      "query": "Is the aquarium open on Sundays?",
+      "expected": [],
+      "category": "no-match"
     }
   ]
 }

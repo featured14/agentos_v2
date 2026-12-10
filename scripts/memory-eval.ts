@@ -9,6 +9,8 @@ import { embedder } from "../src/memory/embedder";
 
 async function main() {
   const lexical = process.argv.includes("--fts");
+  const cpu =
+    process.argv.includes("--cpu") || process.env.AGENTOS_EMBED_CPU === "1";
   const file =
     process.argv.slice(2).find((arg) => !arg.startsWith("--")) ??
     "eval/memory-gold.json";
@@ -20,6 +22,7 @@ async function main() {
           z.strictObject({
             query: z.string().min(1),
             prior: z.string().optional(),
+            category: z.enum(["exact", "paraphrase", "no-match"]).optional(),
             expected: z.array(z.string()),
           }),
         )
@@ -29,7 +32,7 @@ async function main() {
   const root = await mkdtemp(join(tmpdir(), "agentos-memory-eval-"));
   const embed = lexical
     ? undefined
-    : embedder(resolve("out/memory/inference.js"));
+    : embedder(resolve("out/memory/inference.js"), undefined, cpu);
   const store = new Store(root, embed);
   const asker: Identity = {
     agentId: randomUUID(),
@@ -67,6 +70,7 @@ async function main() {
         await store.tool(asker, "memory_search", { query: "warm index" });
     if (process.argv.includes("--require-hybrid") && !store.rss)
       throw new Error("Embedding model did not run");
+    const initialEmbedderRss = store.rss;
     const warmupMs = performance.now() - coldStart;
     const cases = [];
     for (const row of gold.queries) {
@@ -96,6 +100,16 @@ async function main() {
       unexpectedTurns += Number(!expected.size && recall.injected.length > 0);
       cases.push({
         query: row.query,
+        category: row.category,
+        timedOut: Boolean(recall.timedOut),
+        latencyMs: recall.latency,
+        bestSemantic: Math.max(
+          0,
+          ...recall.candidates.map((hit) => hit.semantic ?? 0),
+        ),
+        expectedSemantic: recall.candidates
+          .filter((hit) => expected.has(hit.id))
+          .map((hit) => hit.semantic ?? null),
         matched: hits,
         expected: expected.size,
         injected: recall.injected.length,
@@ -106,6 +120,7 @@ async function main() {
       JSON.stringify(
         {
           engine: store.rss ? "FTS5 + EmbeddingGemma" : "FTS5",
+          backend: store.rss ? (cpu ? "CPU" : "auto") : null,
           queries: gold.queries.length,
           recallAt5: expectedTotal ? matches / expectedTotal : null,
           falseInjectionRate: injected ? irrelevant / injected : 0,
@@ -114,6 +129,7 @@ async function main() {
           p95Ms: timings[Math.ceil(timings.length * 0.95) - 1],
           timeouts,
           warmupMs,
+          initialEmbedderRssBytes: initialEmbedderRss ?? null,
           warmEmbedderRssBytes: store.rss ?? null,
           evalNodeRssBytes: process.memoryUsage.rss(),
           cases,

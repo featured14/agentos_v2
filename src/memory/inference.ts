@@ -1,7 +1,9 @@
 import { pathToFileURL } from "node:url";
 
+const contextSize = 512;
 type Context = {
-  getEmbeddingFor(input: string): Promise<{ vector: readonly number[] }>;
+  model: { tokenize(input: string): number[] };
+  getEmbeddingFor(input: number[]): Promise<{ vector: readonly number[] }>;
 };
 let context: Promise<Context> | undefined;
 async function load(): Promise<Context> {
@@ -10,20 +12,36 @@ async function load(): Promise<Context> {
     ? pathToFileURL(installed).href
     : "node-llama-cpp";
   const { getLlama } = (await import(specifier)) as {
-    getLlama(options: { gpu: "auto"; build: "never" }): Promise<{
-      loadModel(options: { modelPath: string }): Promise<{
+    getLlama(options: { gpu: "auto" | false; build: "never" }): Promise<{
+      loadModel(options: {
+        modelPath: string;
+        useMmap: boolean;
+        useMlock: boolean;
+        gpuLayers?: number;
+      }): Promise<{
         createEmbeddingContext(options: {
           threads: number;
+          batchSize: number;
           contextSize: number;
         }): Promise<Context>;
       }>;
     }>;
   };
-  const llama = await getLlama({ gpu: "auto", build: "never" });
+  const cpu = process.env.AGENTOS_EMBED_CPU === "1";
+  const llama = await getLlama({ gpu: cpu ? false : "auto", build: "never" });
   const modelPath = process.argv[2];
   if (!modelPath) throw new Error("Missing embedding model");
-  const model = await llama.loadModel({ modelPath });
-  return model.createEmbeddingContext({ threads: 4, contextSize: 1024 });
+  const model = await llama.loadModel({
+    modelPath,
+    useMmap: true,
+    useMlock: false,
+    ...(cpu && { gpuLayers: 0 }),
+  });
+  return model.createEmbeddingContext({
+    threads: 4,
+    contextSize,
+    batchSize: contextSize,
+  });
 }
 process.on("message", async (input: unknown) => {
   try {
@@ -38,7 +56,13 @@ process.on("message", async (input: unknown) => {
     for (const text of input)
       vectors.push(
         Array.from(
-          (await embedding.getEmbeddingFor(text.slice(0, 2000))).vector,
+          (
+            await embedding.getEmbeddingFor(
+              embedding.model
+                .tokenize(text.slice(0, 2000))
+                .slice(0, contextSize - 2),
+            )
+          ).vector,
         ),
       );
     process.send?.({ vectors, rss: process.memoryUsage.rss() });

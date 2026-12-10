@@ -332,11 +332,13 @@ export class Store {
     who: Identity,
     input: Input<"memory_search">,
     lexicalOnly = false,
+    deadline = Infinity,
   ) {
     const terms = queryTerms(safeText(input.query));
     if (!terms.length && !who.operator) return [];
     const candidates: Candidate[] = [];
     for (const { key, scope } of this.scopes(who)) {
+      if (performance.now() >= deadline) break;
       if ((input.scope && input.scope !== scope) || !existsSync(this.path(key)))
         continue;
       const db = this.open(key);
@@ -383,7 +385,7 @@ export class Store {
         const episodeAge =
           (Date.now() - Date.parse(memory.valid_from)) / 86_400_000;
         const score =
-          ((lex < 0 ? 0 : 1 / (60 + lex)) + (vec < 0 ? 0 : 1 / (60 + vec))) *
+          ((lex < 0 ? 0 : 1 / (60 + lex)) + (vec < 0 ? 0 : 0.25 / (60 + vec))) *
           (1 + memory.importance * 0.15 + Number(memory.pinned) * 0.1) *
           (stale ? 0.8 : 1) *
           (memory.kind === "episode"
@@ -797,21 +799,35 @@ export class Store {
       .prepare("SELECT data FROM recall_log WHERE session=? AND turn<>?")
       .all(who.session, who.turnId)
       .map((row) => JSON.parse(String(row.data)) as Recall);
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const found = await Promise.race([
-      this.search(who, { query: result.query }, lexicalOnly),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(
-          () => resolve(undefined),
-          Math.max(0, budget - (performance.now() - started)),
-        );
-      }),
-    ]).finally(() => clearTimeout(timer));
-    result.latency = performance.now() - started;
-    if (!found || result.latency >= budget) {
-      result.timedOut = true;
-      this.log(who, result);
-      return result;
+    const lexical = await this.search(who, { query: result.query }, true);
+    let found = lexical;
+    if (!lexicalOnly && this.embed) {
+      // Leave room to assemble and log the lexical fallback before the host deadline.
+      const deadline = started + budget - 20;
+      const remaining = deadline - performance.now();
+      if (remaining > 0) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const hybrid = await Promise.race([
+          this.search(who, { query: result.query }, false, deadline),
+          new Promise<undefined>((resolve) => {
+            timer = setTimeout(() => resolve(undefined), remaining);
+          }),
+        ]).finally(() => clearTimeout(timer));
+        if (hybrid && performance.now() < deadline) {
+          const lexicalIds = new Set(lexical.map(({ memory }) => memory.id));
+          const semantics = new Map(
+            hybrid.map(({ memory, semantic }) => [memory.id, semantic]),
+          );
+          // Keep the FTS-only recall order. Vectors can fill unused slots.
+          found = [
+            ...lexical.map((hit) => ({
+              ...hit,
+              semantic: semantics.get(hit.memory.id),
+            })),
+            ...hybrid.filter(({ memory }) => !lexicalIds.has(memory.id)),
+          ];
+        } else result.timedOut = true;
+      } else result.timedOut = true;
     }
     const seen = new Set(
       previous.flatMap((log) =>
@@ -858,6 +874,7 @@ export class Store {
         }) +
         "\n</agentos_memories>\n\n";
     result.tokens = result.prompt ? estimatedTokens(result.prompt) : 0;
+    result.latency = performance.now() - started;
     this.log(who, result);
     return result;
   }

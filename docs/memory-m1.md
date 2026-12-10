@@ -62,8 +62,12 @@ explicit-save detection, nightly maintenance and import are later milestones.
 ## Embedding and evaluation
 
 The embedder runs in an isolated host child with four inference threads and
-exits after two idle minutes. The worker stops the helper if a measurement
-exceeds 700 MB. No model or binary is downloaded at inference time. The
+exits after two idle minutes. It uses an embedding-only context and a
+512-token context and batch, compared with the original 1024-token context.
+Model weights are memory-mapped without locking pages. GPU selection is
+automatic by default. Set `AGENTOS_EMBED_CPU=1` for the app or pass `--cpu`
+to the harness to disable Metal and offload. CPU mode requires a CPU-capable
+prebuilt binding. No model or binary is downloaded at inference time. The
 default model discovery checks the existing cached EmbeddingGemma-300M Q8_0
 file. Set `AGENTOS_EMBED_MODEL` to an alternate local path to the same model if
 needed. The host needs a compatible prebuilt `node-llama-cpp` installation
@@ -71,13 +75,38 @@ resolvable from the app, or `AGENTOS_LLAMA_MODULE` pointing to its absolute
 JavaScript entry. The app does not bundle this optional native dependency.
 The engine caches vectors lazily by memory revision and engine version.
 
-Build with `npm run build`, then run `npm run eval:memory -- --fts` for the
-lexical baseline or `npm run eval:memory` with the native binding configured
-for hybrid. Use `--require-hybrid` to fail on fallback. The harness reports the engine that actually ran. Compare
-Recall@5, irrelevant injections as a share of all injections, unexpected
-injections on zero-expected turns, estimated tokens per turn, warm p95
-latency, timeouts, eval-process RSS and embedder RSS. The first hybrid warmup
-is reported separately. Use the same gold file for both runs.
+The helper guard uses process RSS because it is available without a platform
+tool. RSS includes resident mapped pages and is not macOS physical footprint.
+The previous helper measured 734,183,424 bytes of warm RSS on the host. The
+new 900,000,000-byte RSS guard leaves about 166 MB of headroom against that
+old measurement and disables embeddings for the worker lifetime if exceeded.
+It's checked after inference responses, not a hard peak-memory cap. Measure
+the new context on the host before treating that prior RSS as steady state.
+
+Recall keeps FTS ordering and only uses semantic-only matches with cosine
+similarity of at least 0.72 to fill remaining slots. That threshold stays
+conservative pending host calibration. Manual search gives vector rank a
+quarter of the lexical rank weight. If a cold start, index fill or warm query
+uses up the semantic budget, recall still injects its FTS results and records
+the timeout. The harness warms the model and index outside the timed queries.
+
+Run from the worktree using the same fixture for each run. Omit the CPU run
+if the installed binding has no CPU binary.
+
+```sh
+npm run build
+npm run eval:memory -- --fts
+export AGENTOS_LLAMA_MODULE=/absolute/path/to/node-llama-cpp/dist/index.js
+OMP_NUM_THREADS=4 nice -n 10 npm run eval:memory -- --require-hybrid
+OMP_NUM_THREADS=4 nice -n 10 npm run eval:memory -- --cpu --require-hybrid
+```
+
+`--require-hybrid` fails if the model cannot warm up. Compare Recall@5,
+irrelevant injections as a share of all injections, unexpected injections on
+zero-expected turns, estimated tokens per turn, warm p95 latency, semantic
+timeouts, eval-process RSS and embedder RSS after warmup and at the end of the
+run. Per-query diagnostics include category, timeout, latency and cosine
+scores for retrieved candidates.
 
 The default fixture is [memory-gold.json](../eval/memory-gold.json). Add atomic,
 sanitized memories under short stable labels and real user queries under
