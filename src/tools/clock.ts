@@ -72,6 +72,7 @@ export const clockTools = (clock: () => Date = () => new Date()) => [
     ],
     kind: "system",
     core: true,
+    hot: true,
     origins: allOrigins,
     input: z.strictObject({}),
     output: clockOutput,

@@ -104,7 +104,7 @@ if (/\btools-contract$/.test(prompt)) {
     const servers = args.filter((arg) => arg.startsWith("mcp_servers."));
     assert.equal(servers.length, 1);
     const match =
-      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=(\[[^\]]*\]),env_vars=(\[[^\]]*\])\}$/.exec(
+      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=(\[[^\]]*\]),env_vars=(\[[^\]]*\]),omit_tools_from=\["deferred"\]\}$/.exec(
         servers[0],
       );
     assert(match);
@@ -140,6 +140,10 @@ if (/\btools-contract$/.test(prompt)) {
   if (process.env.AGENTOS_EXPECT_TOOLS !== undefined)
     assert.deepEqual(names, process.env.AGENTOS_EXPECT_TOOLS.split(","));
   assert(names.includes("now"));
+  // Hot tools ask Claude to load them up front (Codex: per server, above).
+  assert.deepEqual(list.tools.find((tool) => tool.name === "now")._meta, {
+    "anthropic/alwaysLoad": true,
+  });
   const call = (name, args) => {
     const [, result] = rpc([
       { method: "initialize", params: { protocolVersion: "2024-11-05" } },

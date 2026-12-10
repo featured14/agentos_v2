@@ -32,6 +32,7 @@ const echo = (overrides: Partial<Parameters<typeof defineTool>[0]> = {}) =>
     description: "Echo a word.",
     kind: "system",
     core: false,
+    hot: false,
     origins: ["user"],
     input: z.strictObject({ word: z.string().max(8) }),
     run: ({ word }) => ({ word }),
@@ -240,6 +241,32 @@ describe("memory family", () => {
     expect(
       names(tools.list({ who: who("untrusted"), families: memory })),
     ).toEqual(["memory_search", "memory_get"]);
+  });
+
+  it("loads the clock and memory search and get up front, the rest on demand", () => {
+    const tools = new ToolCatalogue()
+      .register(clockTools())
+      .register(memoryTools({ call: vi.fn() }, async () => []));
+    const hot = tools
+      .list({ who: who(), families: memory })
+      .filter((tool) => "_meta" in tool);
+    expect(names(hot)).toEqual(["now", "memory_search", "memory_get"]);
+    for (const tool of hot)
+      expect(tool._meta).toEqual({ "anthropic/alwaysLoad": true });
+  });
+
+  it("keeps the tool list and preamble byte-stable across turns", () => {
+    // Two turns, different identities and clocks: nothing per-turn may leak
+    // into what the runtimes cache.
+    const turn = (at: number, origin: Origin = "user") => {
+      const tools = new ToolCatalogue()
+        .register(clockTools(() => new Date(at)))
+        .register(memoryTools({ call: vi.fn() }, async () => []));
+      const context = { who: who(origin), families: memory };
+      return JSON.stringify([tools.list(context), tools.preamble(context)]);
+    };
+    expect(turn(0)).toBe(turn(Date.now()));
+    expect(turn(0, "system")).toBe(turn(1, "system"));
   });
 
   it("forwards validated input to the memory engine with the host identity", async () => {

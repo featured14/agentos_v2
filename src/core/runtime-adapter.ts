@@ -168,9 +168,12 @@ export function runtimeAdapter(
             ...(mcp
               ? [
                   "-c",
+                  // Codex can only stop deferring per server, not per tool:
+                  // keep agentos tools out of its tool search so hot tools are
+                  // declared up front (the agentos set is small).
                   "mcp_servers.agentos={command=" +
                     JSON.stringify(mcp.command) +
-                    ',args=[],env_vars=["AGENTOS_TOOLS_URL","AGENTOS_TOOLS_TOKEN"]}',
+                    ',args=[],env_vars=["AGENTOS_TOOLS_URL","AGENTOS_TOOLS_TOKEN"],omit_tools_from=["deferred"]}',
                 ]
               : []),
             "--model",

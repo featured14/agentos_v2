@@ -26,6 +26,9 @@ export type ToolSpec<
   kind: "system" | "connector";
   /** Every agent has a core tool on every turn, with no grant. */
   core: boolean;
+  /** Loaded up front on every turn where it is visible, never deferred
+   *  behind a runtime's tool search: core tools and the most used families. */
+  hot: boolean;
   origins: readonly Origin[];
   input: I;
   output?: O;
@@ -68,10 +71,16 @@ export class ToolCatalogue {
   }
 
   list(context: ToolContext) {
-    return this.specs(context).map(({ name, description, input }) => ({
+    // Registration order and static text only: the list stays byte-stable
+    // across turns so the runtimes' prompt caches hit.
+    return this.specs(context).map(({ name, description, input, hot }) => ({
       name,
       description,
       inputSchema: z.toJSONSchema(input, { io: "input" }),
+      // Claude Code defers MCP tools behind its tool search unless a tool
+      // asks to load up front. Codex only has a per-server switch, which its
+      // runtime adapter sets, and ignores this.
+      ...(hot && { _meta: { "anthropic/alwaysLoad": true } }),
     }));
   }
 

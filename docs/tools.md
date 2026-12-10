@@ -15,6 +15,7 @@ A tool is a `ToolSpec` (`src/tools/catalogue.ts`):
 | `preferOver`                    | Optional shell commands or habits the tool replaces (`now`: running `date`). They feed the tool-use preamble.                                  |
 | `kind`                          | `system` (no outside credential) or `connector` (an account).                                                                                  |
 | `core`                          | Every agent has it on every turn, with no grant or toggle.                                                                                     |
+| `hot`                           | Loaded up front whenever visible, never deferred behind a runtime's tool search: `now`, `memory_search`, `memory_get`.                         |
 | `origins`                       | Which turn origins (`user`, `system`, `untrusted`) may call it.                                                                                |
 | `input`, `output`               | zod schemas. The input is a `strictObject`; discovery sends its JSON schema. A declared output is checked before the result leaves the bridge. |
 | `allowed`                       | Optional extra rule on the parsed input (memory: a system turn may only list proposals).                                                       |
@@ -51,6 +52,32 @@ the model often sees only tool names until it looks one up. The preamble is
 what makes it look: without it, real turns answered "what time is it?" with
 `date`, a web search or the date in their own system prompt.
 
+## Hot tools and prompt caching
+
+Both CLIs defer MCP tools by default: Claude Code lists them behind its
+`ToolSearch` step, and Codex (code mode) leaves them out of its `exec` tool
+declaration, so the model first searches `ALL_TOOLS` and calls in a second
+step. Hot tools skip that step:
+
+- Claude: `tools/list` marks each hot tool with
+  `_meta: {"anthropic/alwaysLoad": true}` (per tool; non-hot tools stay
+  deferred). Checked on Claude Code 2.1.322.
+- Codex: the adapter adds `omit_tools_from=["deferred"]` to the `agentos`
+  server. Codex 0.167 has no per-tool switch, so every agentos tool is declared
+  up front there; the set is small. Splitting cold tools onto a second server
+  is the way out if it grows.
+
+The tool list and the preamble hold only static text in registration order
+(clock, then memory), so they are byte-identical from turn to turn and the
+runtimes' prompt caches hit; per-turn data (recall, the message) follows them.
+A unit test checks two turns with different identities and clocks.
+
+Measured 2026-12-10 ("What time is it?", time from turn start to the `now`
+call, outside Seatbelt, `npm run canary:tools` with and without
+`AGENTOS_CANARY_DEFERRED=1`): Claude Sonnet 5.5 hot median 1.39 s (no
+`ToolSearch` in 6 of 6) vs deferred 2.61 s (`ToolSearch` in 4 of 6); Codex
+gpt-5.6-luna hot median 4.02 s vs deferred 6.16 s (3 runs each).
+
 ## Bridge
 
 Unchanged from the memory bridge it replaces: a loopback listener per turn
@@ -77,6 +104,10 @@ Tool calls show in the reply trace as `mcp__agentos__<tool>` on every runtime
   `runTurn` with the bridge, outside Seatbelt, and asserts each turn called
   `mcp__agentos__now` and no shell. It uses the CLIs' own logins (`HOME`,
   `CODEX_HOME`) and the network, a temporary workspace and no AgentOS data.
+  It logs the time to the first `now` call; `AGENTOS_CANARY_DEFERRED=1` drops
+  the hot-tool switches to measure the deferred path. A shell command Codex
+  runs inside its `exec` tool does not always show in its JSON stream, so the
+  no-shell check can miss one there.
   Models: `AGENTOS_CANARY_CLAUDE_MODEL`, `AGENTOS_CANARY_CODEX_MODEL`. It is
   not a `test:*` script, so unit runs and the merge queue never start it.
 - `e2e/tools.spec.ts`: a Codex and a Claude turn through the fake CLI that call
