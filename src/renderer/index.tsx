@@ -171,6 +171,7 @@ function App() {
     const index = list.findIndex((entry) => entry.id === id);
     const next = list[index + 1] ?? list[index - 1];
     setAgents(list.filter((entry) => entry.id !== id));
+    agentAvatars.forget(id, { quiet: true });
     // Focus moves to the neighbouring card, or to Add agent.
     requestAnimationFrame(() =>
       document

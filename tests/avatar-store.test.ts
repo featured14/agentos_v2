@@ -118,3 +118,31 @@ it("falls back after a failed read, and keeps a shown image when a reload fails"
   await avatars.reload("mira");
   expect(avatars.get("mira")).toBe("blob:1");
 });
+
+it("keeps the shown image when a new one can't be converted", async () => {
+  const read = vi.fn(async () => png(1));
+  const toUrl = vi
+    .fn<(file: AvatarAsset) => Promise<string>>()
+    .mockRejectedValueOnce(new Error("undecodable"))
+    .mockResolvedValueOnce("blob:1")
+    .mockRejectedValueOnce(new Error("undecodable"));
+  const revoked: string[] = [];
+  const avatars = createAvatarStore(read, toUrl, (url) => revoked.push(url));
+  await avatars.reload("mira");
+  expect(avatars.get("mira")).toBeNull();
+  await avatars.reload("mira");
+  await avatars.reload("mira");
+  expect(avatars.get("mira")).toBe("blob:1");
+  expect(revoked).toEqual([]);
+});
+
+it("frees a deleted agent's image without redrawing the leaving avatars", async () => {
+  const { avatars, revoked, changes } = store(async () => png(1));
+  avatars.load("mira");
+  await settle();
+  changes.mockClear();
+  avatars.forget("mira", { quiet: true });
+  expect(changes).not.toHaveBeenCalled();
+  expect(revoked).toEqual(["blob:1"]);
+  expect(avatars.get("mira")).toBeUndefined();
+});

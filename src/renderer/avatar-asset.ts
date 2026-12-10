@@ -42,12 +42,17 @@ export function useAvatarAsset(
 }
 
 // Decoded before it replaces an image on screen, so the avatar never shows
-// its fallback in between.
+// its fallback in between. An image that can't be decoded is refused.
 async function decodedUrl(file: AvatarAsset) {
   const url = assetUrl(file);
   const image = new Image();
   image.src = url;
-  await image.decode().catch(() => undefined);
+  try {
+    await image.decode();
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
   return url;
 }
 

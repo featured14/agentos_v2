@@ -17,9 +17,8 @@ import type { Shell } from "../src/shared/shell";
 
 const coverage = { tag: ["@renderer"] };
 
-/** A 48×48 RGB PNG in two colours, so the screenshots show a real image. */
-function portrait(top: number[], bottom: number[]) {
-  const size = 48;
+/** A square RGB PNG in two colours, so the screenshots show a real image. */
+function portrait(top: number[], bottom: number[], size = 48) {
   const rows = Buffer.alloc(size * (1 + size * 3));
   for (let y = 0; y < size; y++) {
     const colour = y < size / 2 ? top : bottom;
@@ -89,7 +88,8 @@ async function capture(app: ElectronApplication, info: TestInfo, name: string) {
   }
 }
 
-/** Mira with a saved avatar and Nico without one, through the app's own IPC. */
+/** Mira and Ada with a saved avatar and Nico without one, through the app's
+ *  own IPC. */
 async function seed(page: Page, image: Buffer) {
   const shell = await page.evaluateHandle(
     () => (window as unknown as { shell: Shell }).shell,
@@ -132,15 +132,19 @@ async function seed(page: Page, image: Buffer) {
         if ("error" in result) throw new Error(result.error);
         return result.agent.id;
       };
-      const staged = await shell.avatarStage({
-        state: "static",
-        ext: "png",
-        bytes: new Uint8Array(bytes).buffer,
-      });
-      if (!staged) throw new Error("Avatar not staged");
+      const stage = async () => {
+        const staged = await shell.avatarStage({
+          state: "static",
+          ext: "png",
+          bytes: new Uint8Array(bytes).buffer,
+        });
+        if (!staged) throw new Error("Avatar not staged");
+        return staged;
+      };
       return {
-        mira: await agent("Mira", "Teal", staged),
+        mira: await agent("Mira", "Teal", await stage()),
         nico: await agent("Nico", "Violet"),
+        ada: await agent("Ada", "Teal", await stage()),
       };
     },
     [...image],
@@ -176,14 +180,14 @@ const image = (avatar: Locator) => avatar.locator('[data-slot="avatar-image"]');
 const fallback = (avatar: Locator) =>
   avatar.locator('[data-slot="avatar-fallback"]');
 
-async function expectImage(avatar: Locator) {
+async function expectImage(avatar: Locator, width = 48) {
   await expect(image(avatar)).toBeVisible();
   await expect(image(avatar)).toHaveJSProperty("complete", true);
   expect(
     await image(avatar).evaluate(
       (element: HTMLImageElement) => element.naturalWidth,
     ),
-  ).toBe(48);
+  ).toBe(width);
   await expect(image(avatar)).toHaveAttribute("src", /^blob:/);
   await expect(fallback(avatar)).toHaveCount(0);
 }
@@ -294,21 +298,43 @@ test(
         await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
       });
 
-      await test.step("a saved avatar shows everywhere at once", async () => {
+      await test.step("an empty chat shows the avatar too", async () => {
+        const openAda = sidebar.getByRole("button", { name: "Open Ada" });
+        await openAda.click();
+        await expect(
+          header.getByRole("heading", { name: "Ada", level: 1 }),
+        ).toBeVisible();
+        const empty = page
+          .getByRole("heading", { name: "No messages yet" })
+          .locator("..");
+        await expect(empty).toBeVisible();
+        await expectImage(avatarIn(empty));
+        await capture(app!, info, "05-empty-chat");
+      });
+
+      /** Saves a new static image for the agent from its Edit dialog. */
+      async function saveAvatar(name: string, buffer: Buffer) {
         await sidebar
           .getByRole("button", { name: "Agents", exact: true })
           .click();
-        const card = page.getByRole("region", { name: "Nico", exact: true });
+        const card = page.getByRole("region", { name, exact: true });
         await card.getByRole("button", { name: "Edit", exact: true }).click();
-        const dialog = page.getByRole("dialog", { name: "Edit Nico" });
+        const dialog = page.getByRole("dialog", { name: `Edit ${name}` });
         await dialog
           .getByRole("navigation", { name: "Agent settings" })
           .getByRole("button", { name: "Avatar", exact: true })
           .click();
+        const remove = dialog.getByRole("button", {
+          name: "Remove Static image",
+        });
+        await expect(
+          dialog.getByText("Static image", { exact: true }),
+        ).toBeVisible();
+        if (await remove.isVisible()) await remove.click();
         await page.getByLabel("Static image", { exact: true }).setInputFiles({
-          name: "nico.png",
+          name: "portrait.png",
           mimeType: "image/png",
-          buffer: portrait([178, 153, 255], [240, 240, 240]),
+          buffer,
         });
         await expect(
           page.getByRole("img", { name: "Static image preview" }),
@@ -317,6 +343,14 @@ test(
           .getByRole("button", { name: "Save changes", exact: true })
           .click();
         await expect(dialog).toHaveCount(0);
+        return card;
+      }
+
+      await test.step("a first saved avatar shows everywhere at once", async () => {
+        const card = await saveAvatar(
+          "Nico",
+          portrait([178, 153, 255], [240, 240, 240]),
+        );
         await expectImage(avatarIn(openNico));
         await expectImage(card.locator('[data-slot="avatar"]'));
         await openNico.click();
@@ -324,7 +358,25 @@ test(
         await expectImage(avatarIn(reply("Nico")));
         // Mira's image is untouched.
         await expectImage(avatarIn(openMira));
-        await capture(app!, info, "05-nico-saved");
+        await capture(app!, info, "06-nico-saved");
+      });
+
+      await test.step("a replaced avatar replaces the old one everywhere", async () => {
+        const before = await image(avatarIn(openMira)).getAttribute("src");
+        const card = await saveAvatar(
+          "Mira",
+          portrait([234, 188, 105], [30, 60, 90], 32),
+        );
+        await expectImage(avatarIn(openMira), 32);
+        await expect(image(avatarIn(openMira))).not.toHaveAttribute(
+          "src",
+          before!,
+        );
+        await expectImage(card.locator('[data-slot="avatar"]'), 32);
+        await openMira.click();
+        await expectImage(avatarIn(header), 32);
+        await expectImage(avatarIn(reply("Mira")), 32);
+        await capture(app!, info, "07-mira-replaced");
       });
       expect(cspErrors).toEqual([]);
     } finally {

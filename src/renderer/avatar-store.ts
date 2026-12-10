@@ -26,17 +26,19 @@ export function createAvatarStore(
   function fetch(agentId: string) {
     const current = ++reads;
     latest.set(agentId, current);
-    return read(agentId).then(
-      async (file) => {
-        const url = file && (await toUrl(file));
-        if (latest.get(agentId) === current) set(agentId, url);
-        else if (url) revoke(url);
-      },
-      () => {
-        if (latest.get(agentId) === current && !urls.has(agentId))
-          set(agentId, null);
-      },
-    );
+    return read(agentId)
+      .then((file) => file && toUrl(file))
+      .then(
+        (url) => {
+          if (latest.get(agentId) === current) set(agentId, url);
+          else if (url) revoke(url);
+        },
+        // A failed read or conversion keeps the image on screen, if any.
+        () => {
+          if (latest.get(agentId) === current && !urls.has(agentId))
+            set(agentId, null);
+        },
+      );
   }
 
   return {
@@ -52,10 +54,13 @@ export function createAvatarStore(
     },
     /** Reads it again; the old image stays on screen until the new one is in. */
     reload: (agentId: string) => fetch(agentId),
-    forget(agentId: string) {
+    /** Drops the agent's image. `quiet` (for a deleted agent) leaves the
+     *  avatars still on screen as they are, so a leaving card keeps its image
+     *  while it animates out. */
+    forget(agentId: string, { quiet = false } = {}) {
       latest.delete(agentId);
       const previous = urls.get(agentId);
-      if (urls.delete(agentId)) notify();
+      if (urls.delete(agentId) && !quiet) notify();
       if (previous) revoke(previous);
     },
   };
