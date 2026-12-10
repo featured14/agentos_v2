@@ -55,6 +55,7 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
       create: vi.fn(),
       list: vi.fn(),
       activate: vi.fn(),
+      delete: vi.fn(),
     },
     runtimes: { write, list: vi.fn() },
     chatSession,
@@ -68,7 +69,7 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
       env: { AGENTOS_EXPECT_SANDBOX: "1" },
     });
   const authorize = shellAuthorization(window, frame.url);
-  installChatIpc(
+  const control = installChatIpc(
     authorize,
     storage,
     { chatLaunch },
@@ -168,6 +169,29 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     await pending;
   }
 
+  // Deleting the agent stops its running turn and refuses new ones.
+  const doomed = { ...request, turnId: randomUUID(), prompt: "interrupt" };
+  const running = send(event, doomed);
+  await vi.waitFor(() =>
+    expect(frame.send).toHaveBeenCalledWith(
+      channels.chatEvent,
+      expect.objectContaining({ turnId: doomed.turnId, type: "delta" }),
+    ),
+  );
+  const release = await control.hold(agentId);
+  await running;
+  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
+    agentId,
+    turnId: doomed.turnId,
+    type: "interrupted",
+  });
+  await expect(
+    send(event, { ...request, turnId: randomUUID() }),
+  ).rejects.toThrow("cannot accept another turn");
+  release();
+  write.mockClear();
+  write.mockResolvedValue(true);
+
   const beforeStart = { ...request, turnId: randomUUID() };
   const canceled = send(event, beforeStart);
   await interrupt(event, agentId, beforeStart.turnId);
@@ -200,7 +224,7 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     code: "runtime-disconnected",
     message: "Connect a runtime account to start chatting.",
   });
-  expect(write).toHaveBeenCalledTimes(3);
+  expect(write).not.toHaveBeenCalled();
 });
 
 it("reports a launcher setup failure without starting the runtime", async () => {
@@ -238,6 +262,7 @@ it("reports a launcher setup failure without starting the runtime", async () => 
           create: vi.fn(),
           list: vi.fn(),
           activate: vi.fn(),
+          delete: vi.fn(),
         },
         runtimes: { write, list: vi.fn() },
         chatSession: vi.fn().mockResolvedValue(null),
@@ -335,6 +360,7 @@ it("runs overlapping turns of two active agents in their own workspaces, session
         create: vi.fn(),
         list: vi.fn(),
         activate: vi.fn(),
+        delete: vi.fn(),
       },
       runtimes: { write, list: vi.fn() },
       chatSession,

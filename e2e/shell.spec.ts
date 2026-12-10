@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { Page } from "@playwright/test";
 import type { Shell } from "../src/shared/shell";
 
@@ -1163,7 +1164,37 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(page.locator("style")).toHaveCount(0);
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expectBackground(app);
+    // Atlas gets a saved chat (live chat is off in this fixture) and a home
+    // folder, which deleting it later must remove.
+    const atlasId = (
+      await page.evaluate(() =>
+        (window as unknown as { shell: Shell }).shell.agents(),
+      )
+    ).find(({ name }) => name === "Atlas")!.id;
     await app.close();
+    const database = new DatabaseSync(join(directory, "agentos.db"));
+    try {
+      database.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+        crypto.randomUUID(),
+        atlasId,
+        JSON.stringify({
+          turnId: crypto.randomUUID(),
+          prompt: "Remember this",
+          text: "Noted",
+          sentAt: 1,
+          repliedAt: 2,
+          activities: [],
+        }),
+      );
+      database
+        .prepare("INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)")
+        .run(atlasId, "binding", crypto.randomUUID());
+    } finally {
+      database.close();
+    }
+    const atlasHome = join(directory, "agent-workspaces", atlasId);
+    await mkdir(atlasHome, { recursive: true });
+    await writeFile(join(atlasHome, "notes.md"), "Atlas notes");
     app = await launch(directory);
     const reopened = await app.firstWindow();
     await expectBackground(app);
@@ -1297,6 +1328,143 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(cards).toHaveCount(3);
       await expectAgentsLayout(reopened.getByRole("main"));
       await capture("13-agents-3-sidebar", app!);
+    });
+    await test.step("deletes agents from the card menu and the edit dialog", async () => {
+      // A fresh start: the real agents list again.
+      await app!.close();
+      app = await launch(directory);
+      const view = await app.firstWindow();
+      view.on("console", (message) => {
+        if (
+          message.type() === "error" &&
+          /content.security.policy/i.test(message.text())
+        )
+          cspErrors.push(message.text());
+      });
+      await view.emulateMedia({ reducedMotion: "no-preference" });
+      const history = (id: string) =>
+        view.evaluate(
+          (id) => (window as unknown as { shell: Shell }).shell.chatHistory(id),
+          id,
+        );
+      const main = view.getByRole("main");
+      const cards = main.getByRole("region", { name: /./ });
+      await expect(cards).toHaveText([/Mira/, /Atlas/, /Nova/]);
+      expect(await history(atlasId)).toHaveLength(1);
+      const atlas = main.getByRole("region", { name: "Atlas", exact: true });
+      const menu = atlas.getByRole("button", { name: "Actions for Atlas" });
+      await menu.click();
+      await view.getByRole("menuitem", { name: "Delete" }).click();
+      const confirm = view.getByRole("alertdialog", { name: "Delete Atlas?" });
+      await expect(confirm).toHaveAccessibleDescription(
+        "This removes its chat history.",
+      );
+      await expect(
+        confirm.getByRole("button", { name: "Cancel" }),
+      ).toBeFocused();
+      await expect(
+        view.locator('[data-slot="sidebar-wrapper"]'),
+      ).toHaveAttribute("inert", "");
+      await capture("14-delete-confirm", app);
+      // Escape cancels: nothing is deleted and focus goes back to the menu.
+      await view.keyboard.press("Escape");
+      await expect(confirm).toHaveCount(0);
+      await expect(menu).toBeFocused();
+      await expect(cards).toHaveCount(3);
+      await menu.click();
+      await view.getByRole("menuitem", { name: "Delete" }).click();
+      await captureSequence(
+        "seq-delete-card",
+        app,
+        () => confirm.getByRole("button", { name: "Delete" }).click(),
+        600,
+      );
+      await expect(atlas).toHaveCount(0);
+      await expect(cards).toHaveText([/Mira/, /Nova/]);
+      await expect(
+        view.getByRole("button", { name: "Open Atlas" }),
+      ).toHaveCount(0);
+      // The home folder went to the (fixture) Trash; granted folders stay.
+      await expect(readFile(join(atlasHome, "notes.md"))).rejects.toThrow();
+      expect(
+        await readFile(join(directory, "trash", atlasId, "notes.md"), "utf8"),
+      ).toBe("Atlas notes");
+      await realpath(join(directory, "workspace"));
+      expect(await history(atlasId)).toEqual([]);
+
+      const nova = main.getByRole("region", { name: "Nova", exact: true });
+      const novaId = await nova.getAttribute("data-agent-id");
+      await nova.getByRole("button", { name: "Edit", exact: true }).click();
+      const edit = view.getByRole("dialog", { name: "Edit agent" });
+      await expect(edit).toBeVisible();
+      await edit.getByRole("button", { name: "Delete agent" }).click();
+      const confirmNova = view.getByRole("alertdialog", {
+        name: "Delete Nova?",
+      });
+      // The edit dialog behind the confirmation is out of reach.
+      await expect(edit.locator("..")).toHaveAttribute("inert", "");
+      await confirmNova.getByRole("button", { name: "Cancel" }).click();
+      await expect(confirmNova).toHaveCount(0);
+      await expect(
+        edit.getByRole("button", { name: "Delete agent" }),
+      ).toBeFocused();
+      await edit.getByRole("button", { name: "Delete agent" }).click();
+      await captureSequence(
+        "seq-delete-dialog",
+        app,
+        () => confirmNova.getByRole("button", { name: "Delete" }).click(),
+        900,
+      );
+      await expect(edit).toHaveCount(0);
+      await expect(nova).toHaveCount(0);
+      await expect(cards).toHaveText([/Mira/]);
+      await expect(
+        main.getByRole("button", { name: "Add agent" }),
+      ).toBeFocused();
+      expect(cspErrors).toEqual([]);
+      await expect(view.locator("style")).toHaveCount(0);
+      await capture("15-deleted", app);
+
+      // After a restart the agents and their chats are gone for good.
+      await app.close();
+      const database = new DatabaseSync(join(directory, "agentos.db"));
+      try {
+        for (const table of [
+          "agents",
+          "runtime_chat_turns",
+          "runtime_chat_sessions",
+        ])
+          expect(
+            database
+              .prepare(
+                `SELECT count(*) AS total FROM ${table} WHERE ${table === "agents" ? "id" : "agent_id"} IN (?, ?)`,
+              )
+              .get(atlasId, novaId),
+          ).toEqual({ total: 0 });
+        expect(
+          database
+            .prepare(
+              "SELECT count(*) AS total FROM agent_revisions WHERE agent_id IN (?, ?)",
+            )
+            .get(atlasId, novaId),
+        ).toEqual({ total: 0 });
+      } finally {
+        database.close();
+      }
+      app = await launch(directory);
+      const restarted = await app.firstWindow();
+      await expect(
+        restarted.getByRole("button", { name: "Open Mira" }),
+      ).toBeVisible();
+      await expect(
+        restarted.getByRole("button", { name: /^Open (Atlas|Nova)$/ }),
+      ).toHaveCount(0);
+      expect(
+        await restarted.evaluate(
+          (id) => (window as unknown as { shell: Shell }).shell.chatHistory(id),
+          atlasId,
+        ),
+      ).toEqual([]);
     });
   } finally {
     try {

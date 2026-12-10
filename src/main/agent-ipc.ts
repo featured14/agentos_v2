@@ -8,7 +8,8 @@ import { z } from "zod";
 import { avatarUpload, type Avatars } from "./avatars";
 import type { Runtimes } from "../runtimes/module";
 import { randomUUID } from "node:crypto";
-import { realpath, stat } from "node:fs/promises";
+import { lstat, realpath, rm, stat } from "node:fs/promises";
+import { agentFolders, inside } from "../core/seatbelt";
 import { isDeepStrictEqual } from "node:util";
 import type { loadStorage } from "../storage/module";
 import { avatarState, draft, type Draft } from "../shared/draft";
@@ -17,6 +18,7 @@ import {
   type Activation,
   type AgentEdit,
   type ChatAgent,
+  type Deletion,
   type Folder,
 } from "../shared/shell";
 
@@ -43,12 +45,21 @@ export function installAgentIpc(
   ready: () => boolean,
   runtimes: Pick<Runtimes, "eligible" | "withBinding">,
   clips: Avatars,
+  removal: {
+    /** The app data folder that holds agent homes and runtime state. */
+    data: string;
+    /** Stops the agent's running turn and refuses new ones until released. */
+    hold(agentId: string): Promise<() => void>;
+    /** Moves a folder to the macOS Trash. */
+    trash(path: string): Promise<void>;
+  },
 ) {
   const picked = new Map<string, string>();
   let editFolders: { revision: string; paths: Map<string, string> } | undefined;
   let picking = false;
   let activating = false;
   let uploading = false;
+  let deleting = false;
   let completed: Draft | undefined;
   ipcMain.handle(channels.avatarStage, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
@@ -177,7 +188,7 @@ export function installAgentIpc(
       const parsed = draft.safeParse(args[0]);
       if (!parsed.success)
         return { error: "Review the agent settings and try again." };
-      if (activating || uploading)
+      if (activating || uploading || deleting)
         return { error: "An activation is already in progress." };
       if (!ready())
         return {
@@ -312,6 +323,83 @@ export function installAgentIpc(
         };
       } finally {
         activating = false;
+      }
+    },
+  );
+
+  ipcMain.handle(
+    channels.agentDelete,
+    async (event, ...args: unknown[]): Promise<Deletion> => {
+      authorize(event, args, 1);
+      const parsed = z.uuid().safeParse(args[0]);
+      if (!parsed.success) return { error: "This agent could not be found." };
+      const agentId = parsed.data;
+      if (activating || uploading || deleting)
+        return { error: "Wait for the current save to finish, then retry." };
+      deleting = true;
+      let release: (() => void) | undefined;
+      try {
+        if (!(await registry.get(agentId)))
+          return { error: "This agent could not be found." };
+        release = await removal.hold(agentId);
+        // Folders other agents were granted stay untouched too.
+        const others: string[] = [];
+        let after: string | undefined;
+        while (true) {
+          const page = await registry.list(after);
+          for (const { id } of page) {
+            if (id === agentId) continue;
+            const config = (await registry.get(id))?.revision?.definition
+              .config;
+            others.push(...(config?.folders.map(({ path }) => path) ?? []));
+          }
+          if (page.length < 100) break;
+          after = page.at(-1)?.id;
+        }
+        // The agent, its revisions, chat sessions and turns: one transaction.
+        const { revisions, folders } = await registry.delete(agentId);
+        if (editFolders && revisions.includes(editFolders.revision))
+          editFolders = undefined;
+        const granted = [...folders, ...others];
+        // Never inside a granted folder's tree: a folder granted inside the
+        // agent's own folder keeps that folder where it is.
+        const untouched = (path: string) =>
+          !granted.some((grant) => inside(grant, path));
+        const { home, state } = agentFolders(removal.data, agentId);
+        await Promise.all([
+          ...revisions.map((revision) => clips.remove(revision)),
+          // Runtime state holds a copy of account credentials: deleted, not
+          // trashed.
+          untouched(state) && rm(state, { recursive: true, force: true }),
+        ]).catch((error: unknown) =>
+          console.error(
+            "Could not delete the agent's files:",
+            error instanceof Error ? error.message : "Unknown error",
+          ),
+        );
+        const folder = await lstat(home).catch(() => null);
+        if (!folder) return { deleted: true };
+        if (!folder.isDirectory() || !untouched(home))
+          return {
+            deleted: true,
+            warning: `The agent was deleted. Its folder stays at ${home}.`,
+          };
+        try {
+          await removal.trash(home);
+          return { deleted: true };
+        } catch {
+          return {
+            deleted: true,
+            warning: `The agent was deleted, but its folder could not be moved to the Trash. It stays at ${home}.`,
+          };
+        }
+      } catch {
+        return {
+          error: "The agent could not be deleted. Check storage and try again.",
+        };
+      } finally {
+        release?.();
+        deleting = false;
       }
     },
   );

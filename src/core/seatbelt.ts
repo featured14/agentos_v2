@@ -200,7 +200,8 @@ export function seatbeltAvailable() {
   );
 }
 
-function inside(path: string, root: string) {
+/** Whether `path` is `root` or inside it. */
+export function inside(path: string, root: string) {
   const rel = relative(root, path);
   return (
     rel === "" ||
@@ -345,6 +346,15 @@ async function seedCredential(source: string, target: string) {
   }
 }
 
+/** An agent's app-created folders: its home (the default workspace) and its
+ *  runtime state (HOME, CODEX_HOME or CLAUDE_CONFIG_DIR per account). */
+export function agentFolders(data: string, agentId: string) {
+  return {
+    home: join(data, "agent-workspaces", agentId),
+    state: join(data, "runtime-turns", agentId),
+  };
+}
+
 export function seatbeltLauncher(
   dataPath: string,
   hostHome: string,
@@ -378,8 +388,11 @@ export function seatbeltLauncher(
         return grant;
       }),
     );
-    const agentHome = join(data, "agent-workspaces", turn.agentId);
-    const state = join(data, "runtime-turns", turn.agentId, turn.accountId);
+    const { home: agentHome, state: agentState } = agentFolders(
+      data,
+      turn.agentId,
+    );
+    const state = join(agentState, turn.accountId);
     // A separate temp folder: Codex refuses to place helper links in a
     // CODEX_HOME that is (inside) TMPDIR.
     const temp = join(state, "tmp");

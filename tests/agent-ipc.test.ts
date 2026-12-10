@@ -1,16 +1,18 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { randomUUID } from "node:crypto";
 import {
+  mkdir,
   mkdtemp,
   readdir,
   readFile,
   realpath,
   rm,
   stat,
+  writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installAgentIpc, shellAuthorization } from "../src/main/agent-ipc";
 import { avatars } from "../src/main/avatars";
 import type { Draft } from "../src/shared/draft";
@@ -18,6 +20,7 @@ import {
   channels,
   type Activation,
   type AgentEdit,
+  type Deletion,
   type Folder,
 } from "../src/shared/shell";
 
@@ -51,6 +54,15 @@ function setup(clips = avatars(tmpdir())) {
       .fn<Parameters<typeof installAgentIpc>[2]["list"]>()
       .mockResolvedValue([]),
     activate: vi.fn<Parameters<typeof installAgentIpc>[2]["activate"]>(),
+    delete: vi
+      .fn<Parameters<typeof installAgentIpc>[2]["delete"]>()
+      .mockResolvedValue({ revisions: [], folders: [] }),
+  };
+  const release = vi.fn();
+  const removal = {
+    data: tmpdir(),
+    hold: vi.fn(async () => release),
+    trash: vi.fn(async () => undefined),
   };
   const ready = vi.fn().mockReturnValue(true);
   const eligible = vi.fn().mockResolvedValue(true);
@@ -66,6 +78,7 @@ function setup(clips = avatars(tmpdir())) {
         (await binding()) ? run() : undefined,
     },
     clips,
+    removal,
   );
 
   const draft: Draft = {
@@ -109,6 +122,8 @@ function setup(clips = avatars(tmpdir())) {
   }
   return {
     registry,
+    removal,
+    release,
     ready,
     eligible,
     binding,
@@ -392,4 +407,151 @@ it("prefills settings and saves an edit as a separate revision of the same agent
     await clips.stop();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+it("refuses agent deletion from other senders and with invalid IDs", async () => {
+  const { registry, removal } = setup();
+  const handler = handlers.get(channels.agentDelete);
+  const id = randomUUID();
+  await expect(handler?.(event, id, id)).rejects.toThrow("Unauthorized");
+  await expect(
+    handler?.({ ...event, sender: {} as IpcMainInvokeEvent["sender"] }, id),
+  ).rejects.toThrow("Unauthorized");
+  await expect(handler?.({ ...event, senderFrame: null }, id)).rejects.toThrow(
+    "Unauthorized",
+  );
+  expect(await handler?.(event, "../../etc")).toHaveProperty("error");
+  expect(await handler?.(event, id)).toMatchObject({
+    error: expect.stringContaining("could not be found"),
+  });
+  expect(registry.delete).not.toHaveBeenCalled();
+  expect(removal.hold).not.toHaveBeenCalled();
+  expect(removal.trash).not.toHaveBeenCalled();
+});
+
+describe("agent deletion", () => {
+  let data: string;
+  beforeEach(async () => {
+    data = await realpath(await mkdtemp(join(tmpdir(), "agentos-delete-")));
+  });
+  afterEach(() => rm(data, { recursive: true, force: true }));
+
+  async function deletion(grants: (home: string) => string[]) {
+    const clips = avatars(data);
+    const context = setup(clips);
+    context.removal.data = data;
+    const agentId = randomUUID();
+    const otherId = randomUUID();
+    const revisions = [randomUUID(), randomUUID()];
+    const home = join(data, "agent-workspaces", agentId);
+    const state = join(data, "runtime-turns", agentId, randomUUID());
+    const [own = [], other = []] = [
+      grants(home).slice(0, 1),
+      grants(home).slice(1),
+    ];
+    for (const path of [home, state, ...own, ...other])
+      await mkdir(path, { recursive: true });
+    await writeFile(join(state, "auth.json"), "{}");
+    await writeFile(join(home, "notes.md"), "kept in the Trash");
+    for (const revision of [...revisions, "other-revision"]) {
+      await mkdir(join(data, "avatars", revision), { recursive: true });
+      await writeFile(join(data, "avatars", revision, "static.png"), "png");
+    }
+    const otherHome = join(data, "agent-workspaces", otherId);
+    await mkdir(otherHome, { recursive: true });
+    context.registry.list.mockResolvedValue([
+      { id: agentId, enabled: true, activeRevisionId: revisions[1]! },
+      { id: otherId, enabled: true, activeRevisionId: randomUUID() },
+    ]);
+    context.registry.get.mockImplementation(async (id) =>
+      id === agentId || id === otherId
+        ? ({
+            agent: { id, enabled: true, activeRevisionId: null },
+            revision: {
+              definition: {
+                name: "Agent",
+                kind: "main",
+                config: {
+                  folders:
+                    id === otherId
+                      ? other.map((path) => ({ path, mode: "read" }))
+                      : [],
+                },
+              },
+            },
+          } as unknown as Awaited<
+            ReturnType<Parameters<typeof installAgentIpc>[2]["get"]>
+          >)
+        : null,
+    );
+    context.registry.delete.mockImplementation(async () => {
+      expect(context.removal.hold).toHaveBeenCalledWith(agentId);
+      return { revisions, folders: own };
+    });
+    const result = (await handlers.get(channels.agentDelete)?.(
+      event,
+      agentId,
+    )) as Deletion;
+    await clips.stop();
+    return { ...context, result, agentId, home, state, own, other, otherHome };
+  }
+
+  it("deletes the records, avatars and runtime state, and trashes only the home folder", async () => {
+    const project = join(data, "projects", "granted");
+    const {
+      result,
+      registry,
+      removal,
+      release,
+      agentId,
+      home,
+      state,
+      otherHome,
+    } = await deletion(() => [project]);
+    expect(result).toEqual({ deleted: true });
+    expect(registry.delete).toHaveBeenCalledWith(agentId);
+    expect(release).toHaveBeenCalledTimes(1);
+    expect(removal.trash).toHaveBeenCalledTimes(1);
+    expect(removal.trash).toHaveBeenCalledWith(home);
+    await expect(stat(join(state, "auth.json"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+    expect(await readdir(join(data, "avatars"))).toEqual(["other-revision"]);
+    expect((await stat(project)).isDirectory()).toBe(true);
+    expect((await stat(otherHome)).isDirectory()).toBe(true);
+  });
+
+  it("never trashes a folder that holds a granted folder", async () => {
+    const { result, removal, own, other } = await deletion((home) => [
+      join(home, "granted"),
+      join(home, "shared"),
+    ]);
+    expect(result).toMatchObject({
+      deleted: true,
+      warning: expect.stringContaining("stays at"),
+    });
+    expect(removal.trash).not.toHaveBeenCalled();
+    for (const path of [...own, ...other])
+      expect((await stat(path)).isDirectory()).toBe(true);
+  });
+
+  it("still deletes the agent when the Trash step fails", async () => {
+    const clips = avatars(data);
+    const { activate, removal, registry, recordSaved } = setup(clips);
+    removal.data = data;
+    removal.trash.mockRejectedValueOnce(new Error("Trash unavailable"));
+    const saved = await activate();
+    expect(saved).toHaveProperty("agent");
+    recordSaved(true);
+    const id = (saved as { agent: { id: string } }).agent.id;
+    await mkdir(join(data, "agent-workspaces", id), { recursive: true });
+    expect(await handlers.get(channels.agentDelete)?.(event, id)).toMatchObject(
+      {
+        deleted: true,
+        warning: expect.stringContaining("could not be moved to the Trash"),
+      },
+    );
+    expect(registry.delete).toHaveBeenCalledWith(id);
+    await clips.stop();
+  });
 });

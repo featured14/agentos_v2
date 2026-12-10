@@ -94,6 +94,12 @@ export function loadStorage(workerPath: string, databasePath: string) {
           registryReplies["registry.activate"],
           null,
         ),
+      delete: (agentId: string) =>
+        call(
+          { type: "registry.delete", agentId },
+          registryReplies["registry.delete"],
+          null,
+        ),
     },
     snapshot: () => call({ type: "storage.snapshot" }, snapshotReply, null),
     get failure() {

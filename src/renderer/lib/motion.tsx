@@ -114,7 +114,11 @@ export const stagger: Variants = {
 export const staggerItem: Variants = {
   hidden: { opacity: 0, y: 8 },
   show: { opacity: 1, y: 0 },
-  exit: { opacity: 0, scale: 0.97, transition: quickExit },
+  exit: {
+    opacity: 0,
+    scale: 0.9,
+    transition: { duration: duration.fast, ease },
+  },
 };
 
 /** Direction-aware step change: +1 slides in from the right, -1 from the left. */

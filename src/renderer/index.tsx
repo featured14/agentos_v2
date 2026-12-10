@@ -21,6 +21,7 @@ import { EmptyState, Notice } from "./ui/feedback";
 import { AgentsGrid, type Morph } from "./agents-grid";
 import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
+import { DeleteAgent } from "./delete-agent";
 import { trackHover } from "./lib/track-hover";
 import {
   fade,
@@ -135,6 +136,32 @@ function App() {
     returnFocus.current = null;
     if (target?.isConnected) target.focus({ preventScroll: true });
   }, [dialog, focusAgent]);
+  // Deleting an agent asks first. From the edit dialog, the dialog closes
+  // (back into the card) before the card leaves and the others glide over.
+  const [removal, setRemoval] = useState<{
+    agent: ChatAgent;
+    from: "card" | "dialog";
+  }>();
+  const removeAfterDialog = useRef<string>(undefined);
+  const [removalWarning, setRemovalWarning] = useState<string>();
+  const agentList = useRef(agents);
+  agentList.current = agents;
+  function removeAgent(id: string) {
+    const list = agentList.current;
+    const index = list.findIndex((entry) => entry.id === id);
+    const next = list[index + 1] ?? list[index - 1];
+    setAgents(list.filter((entry) => entry.id !== id));
+    // Focus moves to the neighbouring card, or to Add agent.
+    requestAnimationFrame(() =>
+      document
+        .querySelector<HTMLElement>(
+          next
+            ? `[data-agent-id="${next.id}"] [data-chat]`
+            : "[data-add-agent]",
+        )
+        ?.focus({ preventScroll: true }),
+    );
+  }
   const openSettings = () => {
     chat.clearUnavailable();
     setScreen("settings");
@@ -260,8 +287,8 @@ function App() {
     <SidebarProvider
       className="h-svh"
       defaultOpen={!agent || !smallWindow}
-      // The dialog is modal: everything behind it is out of reach.
-      inert={!!dialog}
+      // The dialogs are modal: everything behind them is out of reach.
+      inert={!!dialog || !!removal}
     >
       <AppSidebar
         agents={agents}
@@ -333,6 +360,23 @@ function App() {
                         </Notice>
                       </div>
                     </Reveal>
+                    <Reveal show={!!removalWarning}>
+                      <div className="m-4">
+                        <Notice icon={<TriangleAlert />} tone="warning" alert>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="min-w-0 break-words">
+                              {removalWarning}
+                            </p>
+                            <Button
+                              variant="outline"
+                              onClick={() => setRemovalWarning(undefined)}
+                            >
+                              Dismiss
+                            </Button>
+                          </div>
+                        </Notice>
+                      </div>
+                    </Reveal>
                     <div className={cn(stack, "flex-1")}>
                       <AnimatePresence initial={false}>
                         {listStatus === "loading" ? (
@@ -355,6 +399,9 @@ function App() {
                                 : undefined
                             }
                             edit={({ id }) => openDialog({ kind: "edit", id })}
+                            remove={(entry) =>
+                              setRemoval({ agent: entry, from: "card" })
+                            }
                             chat={setScreen}
                           />
                         ) : (
@@ -390,13 +437,20 @@ function App() {
           </Presence>
         </AnimatePresence>
       </div>
-      <AnimatePresence>
+      <AnimatePresence
+        onExitComplete={() => {
+          const id = removeAfterDialog.current;
+          removeAfterDialog.current = undefined;
+          if (id) removeAgent(id);
+        }}
+      >
         {dialog && (
           <AgentDialog
             key={dialog.kind === "add" ? "add" : dialog.id}
             layoutId={layoutIdOf(dialog.kind === "add" ? "add" : dialog.id)}
             dirty={dirty}
             locked={working}
+            covered={!!removal}
             close={closeDialog}
           >
             {(request) =>
@@ -423,6 +477,18 @@ function App() {
                 <Wizard
                   edit={form ?? undefined}
                   blocked={blocked}
+                  remove={
+                    editId && form
+                      ? () =>
+                          setRemoval({
+                            agent: agents.find(({ id }) => id === editId) ?? {
+                              id: editId,
+                              name: form.draft.name,
+                            },
+                            from: "dialog",
+                          })
+                      : undefined
+                  }
                   runtimeState={runtimeState}
                   setWorking={setWorking}
                   setDirty={setDirty}
@@ -449,6 +515,31 @@ function App() {
               )
             }
           </AgentDialog>
+        )}
+      </AnimatePresence>
+      <AnimatePresence>
+        {removal && (
+          <DeleteAgent
+            key={removal.agent.id}
+            agent={removal.agent}
+            returnTo={() =>
+              document.querySelector<HTMLElement>(
+                removal.from === "dialog"
+                  ? "[data-delete-agent]"
+                  : `[data-agent-id="${removal.agent.id}"] [data-agent-menu]`,
+              )
+            }
+            cancel={() => setRemoval(undefined)}
+            deleted={(warning) => {
+              const { id } = removal.agent;
+              setRemoval(undefined);
+              setRemovalWarning(warning);
+              if (dialog?.kind === "edit" && dialog.id === id) {
+                removeAfterDialog.current = id;
+                closeDialog();
+              } else removeAgent(id);
+            }}
+          />
         )}
       </AnimatePresence>
     </SidebarProvider>

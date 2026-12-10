@@ -360,6 +360,99 @@ describe("storage worker bus", () => {
     }
   });
 
+  it("deletes an agent with its revisions, chat sessions and turns in one go", async () => {
+    const agentId = randomUUID();
+    const otherId = randomUUID();
+    const folders = [{ path: "/granted/project", mode: "write" as const }];
+    const config = {
+      preset: "blank" as const,
+      color: "Teal" as const,
+      persona: "",
+      runtime: "claude" as const,
+      model: "sonnet",
+      effort: null,
+      fullAccess: false,
+      folders,
+    };
+    const turn = {
+      turnId: randomUUID(),
+      prompt: "Hello",
+      text: "Hello back",
+      sentAt: 1,
+      repliedAt: 2,
+      activities: [],
+    };
+    const storage = open();
+    try {
+      await storage.start();
+      const first = await storage.registry.create({
+        ...draft,
+        agentId,
+        revisionId: randomUUID(),
+        definition: { name: "Doomed", kind: "main", config },
+      });
+      const second = await storage.registry.create({
+        ...draft,
+        agentId,
+        revisionId: randomUUID(),
+        definition: {
+          name: "Doomed",
+          kind: "main",
+          config: { ...config, folders: [] },
+        },
+      });
+      await storage.registry.activate(agentId, second.id, true);
+      const kept = await storage.registry.create({
+        ...draft,
+        agentId: otherId,
+        revisionId: randomUUID(),
+      });
+      await storage.registry.activate(otherId, kept.id, true);
+      for (const id of [agentId, otherId])
+        await storage.runtimes.write({
+          type: "runtime.chat.save",
+          agentId: id,
+          binding: "binding",
+          sessionId: randomUUID(),
+          turn: { ...turn, turnId: randomUUID() },
+        });
+
+      const deleted = await storage.registry.delete(agentId);
+      expect(new Set(deleted.revisions)).toEqual(
+        new Set([first.id, second.id]),
+      );
+      expect(deleted.folders).toEqual(["/granted/project"]);
+      expect(await storage.registry.get(agentId)).toBeNull();
+      expect(await storage.registry.list()).toEqual([
+        { id: otherId, enabled: true, activeRevisionId: kept.id },
+      ]);
+      expect(await storage.chatHistory(agentId)).toEqual([]);
+      expect(await storage.chatSession(agentId, "binding")).toBeNull();
+      expect(await storage.chatHistory(otherId)).toHaveLength(1);
+      expect(await storage.registry.delete(agentId)).toEqual({
+        revisions: [],
+        folders: [],
+      });
+      const { path: backupPath } = await storage.snapshot();
+      const backup = new DatabaseSync(backupPath);
+      try {
+        // Outside a deletion, revisions stay immutable.
+        expect(() =>
+          backup
+            .prepare("DELETE FROM agent_revisions WHERE id = ?")
+            .run(kept.id),
+        ).toThrow("Agent revisions are immutable");
+        expect(
+          backup.prepare("SELECT count(*) AS total FROM agent_deletions").get(),
+        ).toEqual({ total: 0 });
+      } finally {
+        backup.close();
+      }
+    } finally {
+      await storage.stop();
+    }
+  });
+
   it("serializes concurrent callers, and snapshots live state", async () => {
     const storage = open();
     try {

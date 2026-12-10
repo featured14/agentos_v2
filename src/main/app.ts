@@ -5,6 +5,7 @@ import {
   safeStorage,
   screen,
   session,
+  shell,
 } from "electron";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -250,7 +251,7 @@ export function startApp(
         app.getAppPath(),
         { executableDirs: searchPaths(), tempDir: tmpdir() },
       );
-      stopChat = installChatIpc(
+      const chatControl = installChatIpc(
         authorize,
         storage,
         runtimes,
@@ -263,6 +264,7 @@ export function startApp(
             ? seatbelt
             : undefined,
       );
+      stopChat = chatControl.stop;
       installAgentIpc(
         window,
         authorize,
@@ -270,6 +272,11 @@ export function startApp(
         ready,
         runtimes,
         clips,
+        {
+          data: app.getPath("userData"),
+          hold: chatControl.hold,
+          trash: (path) => shell.trashItem(path),
+        },
       );
       await window.loadFile(page);
     })

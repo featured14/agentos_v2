@@ -111,6 +111,18 @@ with different inputs is rejected. SQLite triggers reject updates and deletes
 to revisions. Activation selects a revision of the same agent and updates its
 enabled flag.
 
+Deleting an agent (the card menu or Delete agent in the edit dialog, after an
+in-app confirmation) stops its running turn and refuses new ones, then removes
+the agent, all its revisions, chat sessions and turns in one transaction. The
+revision delete trigger allows it only while the agent is listed in
+`agent_deletions` inside that transaction. Afterwards the main process deletes
+the revisions' avatar files and the agent's runtime state
+(`runtime-turns/<agent>`, which holds the Codex credential copy) and moves its
+app-created home folder (`agent-workspaces/<agent>`) to the macOS Trash. A
+folder that contains a folder granted to any agent is never touched. If the
+Trash step fails, the agent is still deleted and the app shows where the folder
+stayed.
+
 Writes and snapshot requests have no bus deadline. They wait for a reply or
 worker disconnect. A disconnect does not tell the caller whether work committed
 before the reply was lost. After storage restarts, retry a create with the

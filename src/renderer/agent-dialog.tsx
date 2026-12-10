@@ -67,12 +67,15 @@ export function AgentDialog({
   layoutId,
   dirty,
   locked,
+  covered,
   close,
   children,
 }: {
   layoutId?: string;
   dirty: boolean;
   locked: boolean;
+  /** Another dialog (the delete confirmation) is over this one. */
+  covered?: boolean;
   close(): void;
   children(request: () => void): ReactNode;
 }) {
@@ -119,7 +122,7 @@ export function AgentDialog({
   return createPortal(
     <div
       className="fixed inset-0 z-50 grid place-items-center p-8 max-[840px]:p-4"
-      inert={!present}
+      inert={!present || covered}
     >
       <motion.div
         aria-hidden="true"

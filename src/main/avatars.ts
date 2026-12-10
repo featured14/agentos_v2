@@ -93,6 +93,9 @@ export function avatars(data: string) {
     ext: Upload["ext"],
   ) => join(data, "avatars", revision, `${state}.${ext}`);
   return {
+    /** Deletes a revision's saved avatar files. */
+    remove: (revision: string) =>
+      rm(join(data, "avatars", revision), { recursive: true, force: true }),
     async read(revision: string, state: Upload["state"], ext: Upload["ext"]) {
       const file = await open(savedPath(revision, state, ext), "r").catch(
         () => null,

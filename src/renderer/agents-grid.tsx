@@ -1,11 +1,17 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { MessageSquare, Plus } from "lucide-react";
+import { EllipsisVertical, MessageSquare, Plus } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { runtimes } from "../shared/runtimes";
 import type { ChatAgent } from "../shared/shell";
 import { useAvatarAsset } from "./avatar-asset";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "./components/ui/dropdown-menu";
 import { Skeleton } from "./components/ui/skeleton";
 import {
   glide,
@@ -56,13 +62,18 @@ function AgentCard({
   morph,
   edit,
   chat,
+  remove,
 }: {
   agent: ChatAgent;
   morph: Morph;
   edit(): void;
   chat(): void;
+  remove(): void;
 }) {
   const cardMotion = useCardMotion(morph);
+  // Delete opens a confirmation that takes focus: the menu doesn't hand it
+  // back to its trigger then.
+  const removing = useRef(false);
   const avatar = useAvatarAsset(
     agent.staticAvatar ? agent.id : undefined,
     "static",
@@ -75,7 +86,39 @@ function AgentCard({
       className="relative min-w-0 items-center gap-4 p-4 text-center"
       {...cardMotion}
     >
-      {/* Out of flow, so the avatar sits where it would without the badge. */}
+      {/* Out of flow, so the avatar sits where it would without the menu
+          and the badge. */}
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            className="absolute top-2 left-2"
+            aria-label={`Actions for ${agent.name}`}
+            data-agent-menu
+          >
+            <EllipsisVertical />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          onCloseAutoFocus={(event) => {
+            if (removing.current) event.preventDefault();
+            removing.current = false;
+          }}
+        >
+          <DropdownMenuItem
+            variant="destructive"
+            onSelect={() => {
+              removing.current = true;
+              remove();
+            }}
+          >
+            Delete
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Badge variant="success" className="absolute top-3 right-3">
         Active
       </Badge>
@@ -130,6 +173,7 @@ function AddCardBody({ add, morph }: { add(): void; morph: Morph }) {
         variant="ghost"
         className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-[inherit] p-4 text-muted-foreground whitespace-normal hover:text-foreground"
         onClick={add}
+        data-add-agent
       >
         <span
           className="grid size-20 shrink-0 place-items-center rounded-full border border-dashed bg-muted/40"
@@ -197,6 +241,7 @@ export function AgentsGrid({
   add,
   edit,
   chat,
+  remove,
 }: {
   agents: ChatAgent[];
   /** The morph settings of an agent's card, or of the add card ("add"). */
@@ -204,6 +249,7 @@ export function AgentsGrid({
   add?: () => void;
   edit(agent: ChatAgent): void;
   chat(agent: ChatAgent): void;
+  remove(agent: ChatAgent): void;
 }) {
   const items = agents.length + (add ? 1 : 0);
   const [container, count] = useColumns();
@@ -229,6 +275,7 @@ export function AgentsGrid({
                 morph={morph(agent.id)}
                 edit={() => edit(agent)}
                 chat={() => chat(agent)}
+                remove={() => remove(agent)}
               />
             ))}
             {add && <AddCard key="add" add={add} morph={morph("add")} />}

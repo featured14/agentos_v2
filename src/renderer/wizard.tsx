@@ -44,6 +44,7 @@ const steps = [
 export function Wizard({
   edit,
   blocked,
+  remove,
   runtimeState,
   cancel,
   activated,
@@ -52,6 +53,8 @@ export function Wizard({
 }: {
   edit?: AgentEdit;
   blocked?: string;
+  /** Asks to delete the agent being edited. */
+  remove?: () => void;
   runtimeState?: RuntimeState;
   cancel(): void;
   activated(agent: ChatAgent): void;
@@ -357,10 +360,31 @@ export function Wizard({
           </motion.div>
         </div>
         <footer className="wizard-footer row spread">
-          <Button variant="ghost" disabled={busy || picking} onClick={cancel}>
-            Cancel
-          </Button>
+          {remove ? (
+            <Button
+              variant="destructive"
+              size="sm"
+              disabled={busy || picking}
+              onClick={remove}
+              data-delete-agent
+            >
+              Delete agent
+            </Button>
+          ) : (
+            <Button variant="ghost" disabled={busy || picking} onClick={cancel}>
+              Cancel
+            </Button>
+          )}
           <div className="row">
+            {remove && (
+              <Button
+                variant="ghost"
+                disabled={busy || picking}
+                onClick={cancel}
+              >
+                Cancel
+              </Button>
+            )}
             {step > 0 && (
               <Button
                 variant="outline"
