@@ -105,6 +105,20 @@ it("streams through the launcher, saves and resumes the session, records an inte
     // The fixture CLI asserts the launcher's env and command were used.
     env: { AGENTOS_EXPECT_SANDBOX: "1" },
   });
+  // Standing instructions open a new session; a resumed one already has them.
+  services.launch
+    .mockResolvedValueOnce({
+      bin: cli,
+      env: {
+        AGENTOS_EXPECT_SANDBOX: "1",
+        AGENTOS_EXPECT_PROMPT:
+          "You may use emojis (Unicode or :shortcodes:) sparingly.\n\nhello",
+      },
+    })
+    .mockResolvedValueOnce({
+      bin: cli,
+      env: { AGENTOS_EXPECT_SANDBOX: "1", AGENTOS_EXPECT_PROMPT: "resume" },
+    });
   const titled: SandboxPrepare = async (input) => {
     const prepared = await sandbox(input);
     return {

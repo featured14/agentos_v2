@@ -8,7 +8,7 @@ const emojiFor = (name: string) =>
 // and fences also protect everything after the opening delimiter.
 function protectedRanges(text: string) {
   return text.matchAll(
-    /^ {0,3}(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^ {0,3}\1[`~]*[ \t]*(?=\n|$)|[\s\S]*$)|^(?: {4}|\t)[^\n]*|(?<![\\`])(`+)(?!`)(?:[\s\S]*?(?<!`)\2(?!`)|[\s\S]*$)|(?:[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>`]+/gim,
+    /^ {0,3}(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^ {0,3}\1[`~]*[ \t]*(?=\n|$)|[\s\S]*$)|^(?: {4}|\t)[^\n]*|(?<![\\`])(`+)(?!`)(?:[\s\S]*?(?<!`)\2(?!`)|[\s\S]*$)|(?:(?<![a-z\d+.-])[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>`]+/gim,
   );
 }
 
@@ -23,7 +23,9 @@ function isProtected(text: string, start: number) {
 export function replaceShortcodes(text: string) {
   const convert = (plain: string) =>
     plain.replace(
-      /(?<!\\):([a-z0-9_+-]+):/gi,
+      // Like Slack, a shortcode starts at the text start or after a non-word
+      // character, so "1:100:2" stays as written.
+      /(?<![\w\\]):([a-z0-9_+-]+):/gi,
       (whole, name: string) => emojiFor(name.toLowerCase()) ?? whole,
     );
   if (!text.includes(":")) return text;

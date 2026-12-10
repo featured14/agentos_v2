@@ -3,9 +3,10 @@ import {
   expect,
   test,
   type Page,
+  type TestInfo,
 } from "@playwright/test";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -65,13 +66,26 @@ async function seed(page: Page) {
   });
 }
 
-const art =
-  "/Users/bogdan/Agentos/workspace/personal/AgentOS_v2/artifacts/823-chat-emoji";
+/** Saves a screenshot with the test output and, when set, the artifact folder. */
+async function capture(page: Page, info: TestInfo, name: string) {
+  const png = await page.screenshot();
+  const path = info.outputPath(`chat-emoji-${name}.png`);
+  await writeFile(path, png);
+  await info.attach(name, { path, contentType: "image/png" });
+  const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
+  const output =
+    process.env.AGENTOS_SCREENSHOT_DIR ??
+    (artifacts && join(artifacts, "screenshots"));
+  if (output) {
+    await mkdir(output, { recursive: true });
+    await writeFile(join(output, `chat-emoji-${name}.png`), png);
+  }
+}
 
 test(
   "emoji shortcodes render in sent and agent messages, not in code; composer edge cases",
   coverage,
-  async () => {
+  async ({}, info) => {
     test.setTimeout(90_000);
     const directory = await mkdtemp(join(tmpdir(), "agentos-emoji2-"));
     let app = await launch(directory);
@@ -112,7 +126,7 @@ test(
       const pre = chat.locator("pre");
       await expect(pre).toContainText(":tada: code");
       await expect(chat.locator("p code")).toContainText(":joy:");
-      await page.screenshot({ path: `${art}/03-04-converted-messages.png` });
+      await capture(page, info, "03-04-converted-messages");
 
       const input = chat.getByRole("textbox", { name: "Message Mira" });
       const list = chat.getByRole("listbox", { name: "Emoji suggestions" });
@@ -141,7 +155,7 @@ test(
       await expect(
         list.getByRole("option", { name: ":rofl:", exact: true }),
       ).toBeVisible();
-      await page.screenshot({ path: `${art}/02-popup-open.png` });
+      await capture(page, info, "02-popup-open");
       await input.pressSequentially("lling");
       await expect(
         list.getByRole("option", {

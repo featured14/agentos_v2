@@ -71,3 +71,18 @@ it("finds the shortcode at the caret and puts prefix matches before substring ma
     mixed.indexOf("face_with_rolling_eyes"),
   );
 });
+
+it("needs a non-word character or the start before a shortcode, like Slack", () => {
+  expect(replaceShortcodes("1:100:2 a:tada: (:tada:) :tada:")).toBe(
+    "1:100:2 a:tada: (🎉) 🎉",
+  );
+});
+
+it("scans a long unbroken token in linear time", () => {
+  const token = "a".repeat(64 * 1024) + ":";
+  const started = performance.now();
+  replaceShortcodes(token);
+  emojiQuery(token + " :ro", token.length + 4);
+  typedEmoji(token + " :tada:", token.length + 7, ":");
+  expect(performance.now() - started).toBeLessThan(50);
+});
