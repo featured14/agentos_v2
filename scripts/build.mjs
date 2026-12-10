@@ -111,10 +111,13 @@ if (process.platform === "darwin") {
     "-o",
     "out/core/runtime-pty",
   ]);
-  // The agentos MCP stdio helper the runtime CLIs launch.
-  await mkdir("out/tools", { recursive: true });
-  await promisify(execFile)("/usr/bin/xcrun", [
-    "clang",
+}
+// The agentos MCP stdio helper the runtime CLIs launch (portable POSIX C).
+await mkdir("out/tools", { recursive: true });
+await promisify(execFile)(
+  process.platform === "darwin" ? "/usr/bin/xcrun" : "cc",
+  [
+    ...(process.platform === "darwin" ? ["clang"] : []),
     "-O2",
     "-Wall",
     "-Wextra",
@@ -122,5 +125,5 @@ if (process.platform === "darwin") {
     "src/native/tool-bridge.c",
     "-o",
     "out/tools/agentos-mcp",
-  ]);
-}
+  ],
+);

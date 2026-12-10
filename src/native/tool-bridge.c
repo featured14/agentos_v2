@@ -36,7 +36,7 @@ static int post(int port, const char *token, const char *line, size_t size,
   struct sockaddr_in address = {0};
   address.sin_family = AF_INET;
   address.sin_port = htons((unsigned short)port);
-  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  address.sin_addr.s_addr = htonl(0x7f000001); // 127.0.0.1
   char head[512];
   // HTTP/1.0: the reply is delimited by the connection closing.
   int head_size = snprintf(head, sizeof(head),
@@ -88,16 +88,22 @@ int main(void) {
       url[end] != '\0' || port <= 0 || port > 65535 || !token ||
       strlen(token) != 64 || strspn(token, "0123456789abcdef") != 64)
     return 1;
-  char *line = NULL;
-  size_t capacity = 0;
-  ssize_t size;
-  while ((size = getline(&line, &capacity, stdin)) > 0) {
-    if (line[size - 1] == '\n') line[--size] = '\0';
-    if (size && line[size - 1] == '\r') line[--size] = '\0';
+  // One line plus its "\r\n": a longer line ends the session as soon as
+  // it crosses the limit, without buffering the rest.
+  static char line[MAX_LINE + 2];
+  for (;;) {
+    size_t size = 0;
+    int c;
+    while ((c = getchar()) != EOF && c != '\n') {
+      if (size == sizeof(line)) return 0;
+      line[size++] = (char)c;
+    }
+    if (c == EOF && size == 0) break;
+    if (size && line[size - 1] == '\r') size--;
     if (size > MAX_LINE) break;
     char *body = NULL;
     size_t body_size = 0;
-    int status = post(port, token, line, (size_t)size, &body, &body_size);
+    int status = post(port, token, line, size, &body, &body_size);
     if (status == 200) {
       int failed = fwrite(body, 1, body_size, stdout) != body_size ||
                    fputc('\n', stdout) == EOF || fflush(stdout);
@@ -107,6 +113,5 @@ int main(void) {
       break;
     }
   }
-  free(line);
   return 0;
 }

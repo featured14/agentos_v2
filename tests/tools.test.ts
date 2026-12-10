@@ -269,7 +269,8 @@ describe("agentos MCP stdio helper", () => {
   const line = (method: string) =>
     JSON.stringify({ jsonrpc: "2.0", id: 1, method }) + "\n";
   // Async: the bridge under test runs in this process's event loop.
-  const run = (env: Record<string, string>, input: string) =>
+  // `open` leaves stdin open after the input, as a CLI would.
+  const run = (env: Record<string, string>, input: string, open = false) =>
     new Promise<{ status: number | null; stdout: string }>((done, fail) => {
       const child = spawn(helper, [], { env });
       let stdout = "";
@@ -277,53 +278,54 @@ describe("agentos MCP stdio helper", () => {
       child.on("error", fail);
       child.on("close", (status) => done({ status, stdout }));
       child.stdin.on("error", () => {});
-      child.stdin.end(input);
+      if (open) child.stdin.write(input);
+      else child.stdin.end(input);
     });
 
-  it.runIf(process.platform === "darwin")(
-    "forwards lines with the turn token and refuses a bad setup, token or size",
-    async () => {
-      const broker = await bridge(new ToolCatalogue().register(clockTools()), {
-        who: who(),
-        families: new Set(),
-      });
-      try {
-        const ok = await run(broker.env, line("ping") + line("tools/list"));
-        expect(ok.status).toBe(0);
-        expect(
-          ok.stdout
-            .trim()
-            .split("\n")
-            .map((reply) => JSON.parse(reply).result),
-        ).toEqual([{}, { tools: [expect.objectContaining({ name: "now" })] }]);
-        // Bad or missing setup: exits before reading anything.
-        for (const env of [
-          {},
-          { ...broker.env, AGENTOS_TOOLS_URL: "http://example.com:80/mcp" },
-          { ...broker.env, AGENTOS_TOOLS_TOKEN: "short" },
-        ])
-          expect((await run(env, line("ping"))).status).toBe(1);
-        // A wrong token is refused by the bridge; the helper stops quietly.
-        const wrong = await run(
-          { ...broker.env, AGENTOS_TOOLS_TOKEN: "0".repeat(64) },
-          line("ping") + line("ping"),
-        );
-        expect([wrong.status, wrong.stdout]).toEqual([0, ""]);
-        // An oversized line ends the session without forwarding it.
-        const big = await run(
-          broker.env,
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: 1,
-            method: "x".repeat(70_000),
-          }) +
-            "\n" +
-            line("ping"),
-        );
-        expect([big.status, big.stdout]).toEqual([0, ""]);
-      } finally {
-        broker.close();
-      }
-    },
-  );
+  it("forwards lines with the turn token and refuses a bad setup, token or size", async () => {
+    const broker = await bridge(new ToolCatalogue().register(clockTools()), {
+      who: who(),
+      families: new Set(),
+    });
+    try {
+      const ok = await run(broker.env, line("ping") + line("tools/list"));
+      expect(ok.status).toBe(0);
+      expect(
+        ok.stdout
+          .trim()
+          .split("\n")
+          .map((reply) => JSON.parse(reply).result),
+      ).toEqual([{}, { tools: [expect.objectContaining({ name: "now" })] }]);
+      // Bad or missing setup: exits before reading anything.
+      for (const env of [
+        {},
+        { ...broker.env, AGENTOS_TOOLS_URL: "http://example.com:80/mcp" },
+        { ...broker.env, AGENTOS_TOOLS_TOKEN: "short" },
+      ])
+        expect((await run(env, line("ping"))).status).toBe(1);
+      // A wrong token is refused by the bridge; the helper stops quietly.
+      const wrong = await run(
+        { ...broker.env, AGENTOS_TOOLS_TOKEN: "0".repeat(64) },
+        line("ping") + line("ping"),
+      );
+      expect([wrong.status, wrong.stdout]).toEqual([0, ""]);
+      // An oversized line ends the session without forwarding it, as
+      // soon as it crosses the limit, even with no newline and stdin open.
+      const big = await run(
+        broker.env,
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "x".repeat(70_000),
+        }) +
+          "\n" +
+          line("ping"),
+      );
+      expect([big.status, big.stdout]).toEqual([0, ""]);
+      const endless = await run(broker.env, "x".repeat(70_000), true);
+      expect([endless.status, endless.stdout]).toEqual([0, ""]);
+    } finally {
+      broker.close();
+    }
+  });
 });
