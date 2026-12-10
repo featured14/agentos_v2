@@ -178,10 +178,13 @@ export function RuntimeSettings({
                   }
                 />
                 <div className="row spread">
-                  <h4>Accounts</h4>
+                  <h4 className="font-normal text-muted-foreground">
+                    Accounts
+                  </h4>
                   <Button
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
+                    className="text-muted-foreground"
                     disabled={!detected?.version || locked || !!adding}
                     onClick={() => {
                       setLabel("");
@@ -272,7 +275,7 @@ export function RuntimeSettings({
                   <div key={entry.id} className="runtime-account">
                     <div className="row">
                       <div className="min-w-0 flex-1 truncate">
-                        <strong>{entry.label}</strong>
+                        <span>{entry.label}</span>
                         {(entry.identity || entry.plan) && (
                           <span className="ml-2 caption muted">
                             {[entry.identity, entry.plan]

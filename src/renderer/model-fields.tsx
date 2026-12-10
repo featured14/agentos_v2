@@ -33,13 +33,18 @@ export function Choice({
         >
           <SelectTrigger
             id={id}
-            className={inline ? "min-w-0 w-full gap-1 px-2" : undefined}
+            size={inline ? "sm" : undefined}
+            className={inline ? "min-w-0 w-full gap-1 px-2 text-xs" : undefined}
           >
             <SelectValue placeholder="Unavailable" />
           </SelectTrigger>
           <SelectContent>
             {options.map((option) => (
-              <SelectItem key={option.id} value={option.id}>
+              <SelectItem
+                key={option.id}
+                value={option.id}
+                className={inline ? "text-xs" : undefined}
+              >
                 {option.label}
               </SelectItem>
             ))}

@@ -47,7 +47,12 @@ export function Field({
           : "flex min-w-0 flex-1 flex-col gap-2"
       }
     >
-      <Label htmlFor={id}>{label}</Label>
+      <Label
+        htmlFor={id}
+        className={inline ? "font-normal text-muted-foreground" : undefined}
+      >
+        {label}
+      </Label>
       {children(id, help ? `${id}-help` : undefined)}
       {help && (
         <p id={`${id}-help`} className="caption muted col-span-full">
