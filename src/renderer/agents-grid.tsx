@@ -62,11 +62,13 @@ function AgentCard({
   );
 }
 
+// Four columns only from 55rem, so cards stay at least 13rem wide and the
+// Active badge clears the avatar.
 const columns = [
   "grid-cols-[minmax(0,16rem)]",
   "@md:grid-cols-[repeat(2,minmax(0,16rem))]",
   "@2xl:grid-cols-[repeat(3,minmax(0,16rem))]",
-  "@3xl:grid-cols-[repeat(4,minmax(0,16rem))]",
+  "@min-[55rem]:grid-cols-[repeat(4,minmax(0,16rem))]",
 ];
 
 export function AgentsGrid({

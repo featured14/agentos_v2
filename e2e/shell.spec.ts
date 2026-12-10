@@ -52,7 +52,8 @@ async function expectBackground(app: ElectronApplication) {
 }
 
 // The agent cards sit centred in the main area, and the Active badge is out of
-// flow: every card's avatar starts at the card's own top border and padding.
+// flow: every avatar starts level with the add card's placeholder circle and
+// the badge never touches it.
 async function expectAgentsLayout(main: Locator) {
   const grid = main.locator('[data-slot="card"]').first().locator("..");
   await expect
@@ -71,30 +72,46 @@ async function expectAgentsLayout(main: Locator) {
       }),
     )
     .toBeLessThanOrEqual(1);
-  const offsets = await main
-    .getByRole("region", { name: /./ })
-    .evaluateAll((cards) =>
-      cards.map((card) => {
-        const avatar = card.querySelector('[data-slot="avatar"]')!;
-        const badge = card.querySelector('[data-slot="badge"]') as HTMLElement;
-        const style = getComputedStyle(card);
-        const top = () =>
-          avatar.getBoundingClientRect().top - card.getBoundingClientRect().top;
-        const withBadge = top();
-        badge.style.display = "none";
-        const withoutBadge = top();
-        badge.style.display = "";
-        return {
-          withBadge,
-          withoutBadge,
-          expected:
-            parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
-        };
-      }),
+  // The add card's placeholder circle is the reference: no badge there.
+  const placeholder = await grid.evaluate((element) => {
+    const card = element.lastElementChild!;
+    const circle = card.querySelector("button > span")!;
+    return (
+      circle.getBoundingClientRect().top - card.getBoundingClientRect().top
     );
+  });
+  const cards = main.getByRole("region", { name: /./ });
+  for (const card of await cards.all()) {
+    await expect(card.getByText("Active", { exact: true })).toBeVisible();
+  }
+  const offsets = await cards.evaluateAll((cards) =>
+    cards.map((card) => {
+      const avatar = card.querySelector('[data-slot="avatar"]')!;
+      const badge = card.querySelector('[data-slot="badge"]') as HTMLElement;
+      const top = () =>
+        avatar.getBoundingClientRect().top - card.getBoundingClientRect().top;
+      const withBadge = top();
+      badge.style.display = "none";
+      const withoutBadge = top();
+      badge.style.display = "";
+      // Distance from the avatar circle's centre to the badge rectangle.
+      const circle = avatar.getBoundingClientRect();
+      const rect = badge.getBoundingClientRect();
+      const x = circle.left + circle.width / 2;
+      const y = circle.top + circle.height / 2;
+      const dx = Math.max(rect.left - x, 0, x - rect.right);
+      const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+      return {
+        withBadge,
+        withoutBadge,
+        clearance: Math.hypot(dx, dy) - circle.width / 2,
+      };
+    }),
+  );
   for (const offset of offsets) {
     expect(offset.withBadge).toBe(offset.withoutBadge);
-    expect(offset.withBadge).toBeCloseTo(offset.expected, 1);
+    expect(offset.withBadge).toBeCloseTo(placeholder, 1);
+    expect(offset.clearance).toBeGreaterThan(0);
   }
 }
 
@@ -796,6 +813,27 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(cards).toHaveCount(5);
       await expectAgentsLayout(reopened.getByRole("main"));
       await capture("11-agents-5", app!);
+      await test.step("keeps the badge clear of the avatar at the narrowest four columns", async () => {
+        async function resize(width: number) {
+          await app!.evaluate(({ BrowserWindow }, width) => {
+            const window = BrowserWindow.getAllWindows()[0];
+            if (!window) throw new Error("Electron window missing");
+            window.setContentSize(width, window.getContentBounds().height);
+          }, width);
+          await expect
+            .poll(() => reopened.evaluate(() => innerWidth))
+            .toBe(width);
+        }
+        // Rail and padding leave just over 55rem for the grid.
+        await resize(980);
+        await expect(cards.first().locator("..")).toHaveCSS(
+          "grid-template-columns",
+          /^(?:[\d.]+px ){3}[\d.]+px$/,
+        );
+        await expectAgentsLayout(reopened.getByRole("main"));
+        await capture("11b-agents-5-narrow", app!);
+        await resize(1200);
+      });
       await reopened
         .getByRole("complementary", { name: "AgentOS sidebar" })
         .getByRole("button", { name: "Expand sidebar" })
