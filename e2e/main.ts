@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog } from "electron";
 import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { startApp } from "../src/main/app";
 import { sandboxCheck } from "../src/main/runtime-checks";
@@ -51,8 +52,19 @@ startApp(
       ],
     };
     return {
-      detect: (runtime) =>
-        Promise.resolve({ path: "/fixture/" + runtime, version: "1.2.3" }),
+      async detect(runtime) {
+        const path = "/fixture/" + runtime;
+        if (runtime !== "codex") return { path, version: "1.2.3" };
+        const version = await readFile(
+          join(directory, "codex-version"),
+          "utf8",
+        ).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return "1.2.3";
+        });
+        if (version === "error") throw new Error("Fixture detection failed");
+        return { path, version };
+      },
       signIn: async (_profile, _bin, login) => {
         login.verifying();
         return checked;

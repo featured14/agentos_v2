@@ -43,7 +43,7 @@ export function Field({
     <div
       className={
         inline
-          ? "grid min-w-0 grid-cols-[7rem_minmax(0,1fr)] items-center gap-3"
+          ? "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 whitespace-nowrap"
           : "flex min-w-0 flex-1 flex-col gap-2"
       }
     >

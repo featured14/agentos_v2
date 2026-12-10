@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Bot, EllipsisVertical, KeyRound, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { EllipsisVertical, KeyRound, Plus } from "lucide-react";
 import {
   connectedAccounts,
   initialSelection,
@@ -16,6 +16,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui/dropdown-menu";
+import { Skeleton } from "./components/ui/skeleton";
 import {
   Tooltip,
   TooltipContent,
@@ -35,12 +36,12 @@ const statusText = {
 export function RuntimeSettings({
   state,
   load,
-  exit,
 }: {
   state?: RuntimeState;
-  load(): Promise<void>;
-  exit(): void;
+  load(): Promise<boolean>;
 }) {
+  const [scan, setScan] = useState<"loading" | "ready" | "error">("loading");
+  const [scanAttempt, setScanAttempt] = useState(0);
   const [adding, setAdding] = useState<RuntimeId>();
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,7 +52,25 @@ export function RuntimeSettings({
   }>();
   const accounts = connectedAccounts(state);
   const login = state?.login;
-  const locked = busy || (!!login && login.phase !== "error");
+  const locked =
+    scan === "loading" || busy || (!!login && login.phase !== "error");
+
+  useEffect(() => {
+    let live = true;
+    async function detect() {
+      try {
+        const result = await window.shell.runtimeAction({ type: "detect" });
+        const ready = !result.error && (await load());
+        if (live) setScan(ready ? "ready" : "error");
+      } catch {
+        if (live) setScan("error");
+      }
+    }
+    void detect();
+    return () => {
+      live = false;
+    };
+  }, [load, scanAttempt]);
 
   async function action(input: RuntimeAction) {
     setError("");
@@ -81,10 +100,9 @@ export function RuntimeSettings({
             key={entry}
             disabled={i > 0}
             aria-current={i === 0 ? "page" : undefined}
-            className="justify-between"
+            className="justify-start"
           >
             {entry}
-            {i > 0 && <span className="caption muted">Later</span>}
           </Button>
         ))}
       </nav>
@@ -98,13 +116,31 @@ export function RuntimeSettings({
             {error}
           </p>
         )}
-        {!state && (
-          <p className="muted" role="status">
-            Runtime settings are not available yet.{" "}
-            <Button variant="outline" onClick={() => void load()}>
-              Try again
+        {scan === "loading" && (
+          <div className="row small muted" role="status">
+            <Skeleton aria-hidden="true" className="size-4 rounded-full" />
+            Detecting available runtimes…
+          </div>
+        )}
+        {scan !== "loading" && (scan === "error" || !state) && (
+          <div className="row small">
+            <p className="fail" role="alert">
+              {scan === "error"
+                ? "Could not detect available runtimes."
+                : "Runtime settings are unavailable."}
+            </p>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={locked}
+              onClick={() => {
+                setScan("loading");
+                setScanAttempt((current) => current + 1);
+              }}
+            >
+              Retry
             </Button>
-          </p>
+          </div>
         )}
         {state &&
           (Object.keys(runtimes) as RuntimeId[]).map((runtime) => {
@@ -121,21 +157,31 @@ export function RuntimeSettings({
                 key={runtime}
                 aria-label={title}
               >
-                <div className="row spread runtime-card-head">
-                  <div className="stack">
-                    <h3>{title}</h3>
-                    <p className="muted caption runtime-path">
-                      {detected?.path ?? "CLI not found on PATH"}
-                    </p>
-                  </div>
+                <div className="row justify-center">
+                  <h3>{title}</h3>
                   <Badge tone={detected?.version ? "pass" : "warning"}>
                     {detected?.version ? `v${detected.version}` : "Unavailable"}
                   </Badge>
                 </div>
+                <ModelFields
+                  inline
+                  prefix="Default "
+                  models={preferred?.models ?? []}
+                  choice={
+                    preferred
+                      ? initialSelection(preferred, state.defaults[runtime])
+                      : { model: "", effort: null }
+                  }
+                  disabled={locked}
+                  change={(selection) =>
+                    void action({ type: "selection", runtime, selection })
+                  }
+                />
                 <div className="row spread">
                   <h4>Accounts</h4>
                   <Button
                     variant="outline"
+                    size="sm"
                     disabled={!detected?.version || locked || !!adding}
                     onClick={() => {
                       setLabel("");
@@ -377,41 +423,9 @@ export function RuntimeSettings({
                     )}
                   </div>
                 ))}
-                {preferred && (
-                  <div className="runtime-model-defaults">
-                    <ModelFields
-                      inline
-                      prefix="Default "
-                      models={preferred.models}
-                      choice={initialSelection(
-                        preferred,
-                        state.defaults[runtime],
-                      )}
-                      disabled={locked}
-                      change={(selection) =>
-                        void action({ type: "selection", runtime, selection })
-                      }
-                    />
-                  </div>
-                )}
               </Card>
             );
           })}
-        <div className="row runtime-actions">
-          <Button
-            variant="outline"
-            disabled={!state || locked}
-            onClick={() => void action({ type: "detect" })}
-          >
-            Detect CLIs again
-          </Button>
-          {accounts.length > 0 && (
-            <Button onClick={exit}>
-              <Bot /> Continue to Agents
-            </Button>
-          )}
-        </div>
-        <p className="caption muted">Gemini and Grok are coming later.</p>
       </div>
     </div>
   );

@@ -141,18 +141,46 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(card).toHaveAttribute("data-slot", "card");
       await expect(card).toHaveCSS("padding-top", "16px");
       await expect(card).toHaveCSS("row-gap", "12px");
+      await expect(card.getByText("/fixture/", { exact: false })).toHaveCount(
+        0,
+      );
+      await expect
+        .poll(async () => {
+          const [bounds, title, version] = await Promise.all([
+            card.boundingBox(),
+            card.getByRole("heading", { level: 3 }).boundingBox(),
+            card.getByText("v1.2.3").boundingBox(),
+          ]);
+          return (
+            bounds !== null &&
+            title !== null &&
+            version !== null &&
+            Math.abs(
+              title.y + title.height / 2 - (version.y + version.height / 2),
+            ) <= 1 &&
+            Math.abs(
+              (title.x + version.x + version.width) / 2 -
+                (bounds.x + bounds.width / 2),
+            ) <= 1
+          );
+        })
+        .toBe(true);
     }
-    await expect(
-      codex.getByRole("combobox", { name: "Default Model" }),
-    ).toHaveCount(0);
-    await codex.getByRole("button", { name: "Add account" }).click();
+    const defaultModel = codex.getByRole("combobox", { name: "Default Model" });
+    const defaultEffort = codex.getByRole("combobox", {
+      name: "Default Effort",
+    });
+    const addAccount = codex.getByRole("button", { name: "Add account" });
+    await expect(defaultModel).toBeDisabled();
+    await expect(defaultEffort).toBeDisabled();
+    await expect(addAccount).toHaveAttribute("data-size", "sm");
+    await addAccount.click();
     await codex.getByRole("textbox", { name: "Account label" }).fill("Work");
     await codex.getByRole("button", { name: "Sign in", exact: true }).click();
     const connected = codex.getByText("Connected", { exact: true });
     await expect(connected).toBeVisible();
     await expect(connected).toHaveAttribute("data-variant", "success");
     await expect(connected).toHaveCSS("color", "rgb(85, 217, 226)");
-    const defaultModel = codex.getByRole("combobox", { name: "Default Model" });
     await expect(defaultModel).toHaveText("Fixture live model");
     for (const name of ["Default Model", "Default Effort"]) {
       const label = codex.locator("label").filter({ hasText: name });
@@ -175,6 +203,26 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         )
         .toBe(true);
     }
+    await expect
+      .poll(async () => {
+        const [title, model, effort, list] = await Promise.all([
+          codex.getByRole("heading", { name: "Codex" }).boundingBox(),
+          defaultModel.boundingBox(),
+          defaultEffort.boundingBox(),
+          codex.getByRole("heading", { name: "Accounts" }).boundingBox(),
+        ]);
+        return (
+          title !== null &&
+          model !== null &&
+          effort !== null &&
+          list !== null &&
+          model.x + model.width <= effort.x &&
+          Math.abs(model.y - effort.y) <= 1 &&
+          title.y + title.height <= model.y &&
+          model.y + model.height <= list.y
+        );
+      })
+      .toBe(true);
     await expect(
       page
         .getByRole("navigation", { name: "Settings sections" })
@@ -216,11 +264,43 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(confirmRemoval).toBeHidden();
     await expect(connected).toBeVisible();
     await capture("03b-settings", app);
-    await page.getByRole("button", { name: "Continue to Agents" }).click();
+    await expect(
+      page.getByRole("button", { name: "Continue to Agents" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Detect CLIs again" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Gemini and Grok", { exact: false }),
+    ).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "No agents yet" }),
     ).toBeVisible();
     await expect(addAgent).toHaveCount(1);
+    const versionFile = join(directory, "codex-version");
+    await writeFile(versionFile, "error");
+    await sidebar
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Could not detect available runtimes.",
+    );
+    await expect(codex.getByText("v1.2.3")).toBeVisible();
+    await expect(connected).toBeVisible();
+    await writeFile(versionFile, "1.2.4");
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(codex.getByText("v1.2.4")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await writeFile(versionFile, "1.2.5");
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await sidebar
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await expect(codex.getByText("v1.2.5")).toBeVisible();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await capture("03c-no-agents", app);
     await addAgent.click();
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();

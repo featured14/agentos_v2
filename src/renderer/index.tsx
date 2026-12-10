@@ -106,8 +106,10 @@ function App() {
   const loadRuntimes = useCallback(async () => {
     try {
       setRuntimeState(await window.shell.runtimes());
+      return true;
     } catch {
       setRuntimeState(undefined);
+      return false;
     }
   }, []);
   useEffect(() => {
@@ -197,11 +199,7 @@ function App() {
             </div>
           </header>
           {settings ? (
-            <RuntimeSettings
-              state={runtimeState}
-              load={loadRuntimes}
-              exit={() => setScreen("agents")}
-            />
+            <RuntimeSettings state={runtimeState} load={loadRuntimes} />
           ) : adding ? (
             <Wizard
               blocked={blocked}

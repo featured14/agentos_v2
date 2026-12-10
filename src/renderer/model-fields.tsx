@@ -33,7 +33,7 @@ export function Choice({
         >
           <SelectTrigger
             id={id}
-            className={inline ? "min-w-0 w-full" : undefined}
+            className={inline ? "min-w-0 w-full gap-1 px-2" : undefined}
           >
             <SelectValue placeholder="Unavailable" />
           </SelectTrigger>
@@ -67,7 +67,7 @@ export function ModelFields({
 }) {
   const efforts = models.find(({ id }) => id === choice.model)?.efforts ?? [];
   return (
-    <div className={inline ? "grid gap-2" : "fields"}>
+    <div className={inline ? "grid grid-cols-2 gap-3" : "fields"}>
       <Choice
         label={prefix + "Model"}
         value={choice.model}

@@ -50,6 +50,39 @@ const connected: Checked = {
 };
 const choice = { model: "fixture-model", effort: "medium" };
 
+it("keeps the previous CLI detections visible until a successful rescan", async () => {
+  const detect = vi.fn<RuntimeProvider["detect"]>(async (id) => ({
+    path: `/fixture/${id}`,
+    version: "1.2.3",
+  }));
+  const runtimes = loadRuntimes(
+    { list: async () => ({ accounts: [], defaults: {} }), write: vi.fn() },
+    { detect, signIn: vi.fn(), check: vi.fn(), clear: vi.fn() },
+  );
+  await runtimes.action({ type: "detect" });
+  const initial = (await runtimes.state()).detection;
+  expect(initial).toMatchObject({
+    claude: { version: "1.2.3" },
+    codex: { version: "1.2.3" },
+  });
+
+  let failScan!: () => void;
+  const codex = new Promise<null>((_resolve, reject) => {
+    failScan = () => reject(new Error("Fixture scan failure"));
+  });
+  const claude = { path: "/fixture/claude", version: "1.2.4" };
+  detect.mockResolvedValueOnce(claude).mockReturnValueOnce(codex);
+  const scan = runtimes.action({ type: "detect" });
+  expect((await runtimes.state()).detection).toEqual(initial);
+  failScan();
+  await expect(scan).rejects.toThrow("Fixture scan failure");
+  expect((await runtimes.state()).detection).toEqual(initial);
+
+  detect.mockResolvedValueOnce(claude).mockResolvedValueOnce(null);
+  await runtimes.action({ type: "detect" });
+  expect((await runtimes.state()).detection).toEqual({ claude, codex: null });
+});
+
 it("verifies and isolates multiple accounts, caches models, and never substitutes another binding", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentos-runtimes-"));
   const slots = new Set<string>();

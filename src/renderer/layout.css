@@ -334,13 +334,6 @@
     max-width: 760px;
     justify-self: center;
   }
-  .runtime-card-head,
-  .runtime-actions {
-    flex-wrap: wrap;
-  }
-  .runtime-path {
-    overflow-wrap: anywhere;
-  }
   .runtime-defaults {
     gap: 0.6rem;
     padding: 0.8rem;
@@ -351,11 +344,8 @@
     padding-block: 0.4rem;
     border-block-start: 1px solid var(--border);
   }
-  .runtime-model-defaults {
-    border-block-start: 1px solid var(--border);
-    padding-block-start: 0.75rem;
-  }
   .runtime-actions {
+    flex-wrap: wrap;
     margin-top: 0.25rem;
   }
 
