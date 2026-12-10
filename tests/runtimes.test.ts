@@ -491,12 +491,15 @@ if (args[0] === "setup-token") {
     console.log("\\x1b[32m" + token + "\\x1b[0m\\nStore this token securely");
   });
 } else {
-  if (!envMatches({...base, CLAUDE_CODE_OAUTH_TOKEN:token}) || !args.includes("--print")) process.exit(5);
-  if (args.includes("--input-format")) {
+  if (!envMatches({...base, CLAUDE_CODE_OAUTH_TOKEN:token})) process.exit(5);
+  if (args.join(" ") === "auth status --json") {
+    console.log(fs.readFileSync("auth-status-fixture", "utf8"));
+  } else if (!args.includes("--print")) {
+    process.exit(5);
+  } else if (args.includes("--input-format")) {
     const query = JSON.parse(fs.readFileSync(0, "utf8"));
     if (query.request?.subtype !== "initialize") process.exit(6);
     emit({type:"control_response", response:{subtype:"success", request_id:"models", response:{
-      account:{email:"fixture@example.test"},
       models:[{value:"live-fixture", displayName:"Live fixture", supportedEffortLevels:["medium","high"]}]
     }}});
   } else {
@@ -518,6 +521,12 @@ if (args[0] === "setup-token") {
         void submit();
       });
       const verifying = vi.fn();
+      await mkdir(home, { recursive: true, mode: 0o700 });
+      const authStatus = join(home, "auth-status-fixture");
+      await writeFile(
+        authStatus,
+        '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty","email":"fixture@example.test","subscriptionType":"max"}',
+      );
       const result = await runtime.signIn(profile, bin, {
         signal: AbortSignal.timeout(4000),
         waitForCode,
@@ -533,9 +542,26 @@ if (args[0] === "setup-token") {
       expect(result).toMatchObject({
         status: "connected",
         identity: "fixture@example.test",
+        plan: "max",
         models: [{ id: "live-fixture", efforts: ["medium", "high"] }],
       });
       expect(await runtime.check(profile, bin)).toEqual(result);
+      for (const [output, plan] of [
+        [
+          '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}',
+          null,
+        ],
+        ['{"loggedIn":true,"email":[],"subscriptionType":"max"}', "max"],
+        ['{"loggedIn":false,"email":"other@example.test"}', null],
+        ["not JSON", null],
+      ] as const) {
+        await writeFile(authStatus, output);
+        expect(await runtime.check(profile, bin)).toEqual({
+          ...result,
+          identity: null,
+          plan,
+        });
+      }
       await runtime.clear(profile);
       await expect(stat(credential)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await runtime.check(profile, bin)).toMatchObject({

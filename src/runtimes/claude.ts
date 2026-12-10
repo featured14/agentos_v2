@@ -1,4 +1,5 @@
 import { stripVTControlCharacters } from "node:util";
+import { z } from "zod";
 import { browserCode } from "./dialog";
 import { claudeCatalog, jsonLines } from "./models";
 import { command, session, type ProcessOptions } from "./process";
@@ -10,6 +11,16 @@ const disconnected: Checked = {
   identity: null,
   plan: null,
 };
+
+const authStatus = z.object({
+  loggedIn: z.literal(true),
+  email: z.string().email().max(254).nullish().catch(null),
+  subscriptionType: z
+    .string()
+    .regex(/^[\w -]{1,80}$/)
+    .nullish()
+    .catch(null),
+});
 
 const claudeFlags = [
   "--print",
@@ -88,6 +99,24 @@ export async function checkClaude(
       })(catalog.output + "\n");
   } catch {
     /* The account is verified even when its model catalog is unavailable. */
+  }
+  if (!checked.identity || !checked.plan) {
+    try {
+      const status = await command(
+        bin,
+        ["auth", "status", "--json"],
+        authorized,
+      );
+      if (status.code === 0) {
+        const info = authStatus.safeParse(JSON.parse(status.output));
+        if (info.success) {
+          checked.identity ??= info.data.email ?? null;
+          checked.plan ??= info.data.subscriptionType ?? null;
+        }
+      }
+    } catch {
+      /* Auth status is optional metadata, not proof that the token works. */
+    }
   }
   return checked;
 }
