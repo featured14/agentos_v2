@@ -168,6 +168,19 @@ function App() {
     setBoot(true);
   }
 
+  // One key per main view: AnimatePresence fades the old view out, then the
+  // new one in. Each visit gets its own key, so coming back to a view that is
+  // still fading out mounts it afresh instead of reviving the old one.
+  const view = agent
+    ? `agent:${agent.id}`
+    : editId
+      ? `edit:${editId}`
+      : typeof screen === "string"
+        ? screen
+        : "agents";
+  const [visit, setVisit] = useState({ view, count: 0 });
+  if (visit.view !== view) setVisit({ view, count: visit.count + 1 });
+
   if (boot)
     return (
       <Splash
@@ -186,15 +199,6 @@ function App() {
   const settings = screen === "settings";
   const form = editResult?.id === editId ? editResult?.form : undefined;
   const editing = !!editId;
-  // One key per main view: AnimatePresence fades the old view out, then the
-  // new one in.
-  const view = agent
-    ? `agent:${agent.id}`
-    : editId
-      ? `edit:${editId}`
-      : typeof screen === "string"
-        ? screen
-        : "agents";
   const blocked =
     limited || listStatus !== "ready"
       ? "Resolve startup or registry failures before activating."
@@ -215,7 +219,7 @@ function App() {
       />
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
-          key={view}
+          key={`${view}#${visit.count}`}
           data-view={view}
           className="flex min-h-0 min-w-0 flex-1"
           {...rise}
