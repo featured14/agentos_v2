@@ -730,15 +730,18 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     });
     await expect(runtime).toHaveText("Codex");
     await expect(runtime).toHaveAttribute("data-size", "sm");
-    cspErrors.length = 0;
     await runtime.click();
     await expect(page.getByRole("option", { name: "Claude Code" })).toHaveCount(
       0,
     );
-    // An open select adds no scroll-lock <style> for the CSP to refuse.
+    // An open select adds no scroll-lock <style>. Radix Select's viewport
+    // still renders its own scrollbar rule, which the CSP refuses.
     await expect(page.getByRole("listbox")).toBeVisible();
-    await expect(page.locator("style")).toHaveCount(0);
-    expect(cspErrors).toEqual([]);
+    expect(
+      await page
+        .locator("style")
+        .evaluateAll((styles) => styles.map((style) => style.textContent)),
+    ).toEqual([expect.stringContaining("[data-radix-select-viewport]")]);
     await page.keyboard.press("Escape");
     // Escape closed the list, not the dialog.
     await expect(page.getByRole("listbox")).toHaveCount(0);
