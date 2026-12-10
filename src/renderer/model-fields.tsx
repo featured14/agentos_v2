@@ -21,7 +21,7 @@ export function Choice({
   options: { id: string; label: string }[];
   change(value: string): void;
   disabled?: boolean;
-  inline?: boolean;
+  inline?: boolean | "cells";
 }) {
   return (
     <Field label={label} inline={inline}>
@@ -34,7 +34,13 @@ export function Choice({
           <SelectTrigger
             id={id}
             size={inline ? "sm" : undefined}
-            className={inline ? "min-w-0 w-full gap-1 px-2 text-xs" : undefined}
+            className={
+              inline === "cells"
+                ? "w-full min-w-0"
+                : inline
+                  ? "min-w-0 w-full gap-1 px-2 text-xs"
+                  : undefined
+            }
           >
             <SelectValue placeholder="Unavailable" />
           </SelectTrigger>
@@ -43,7 +49,7 @@ export function Choice({
               <SelectItem
                 key={option.id}
                 value={option.id}
-                className={inline ? "text-xs" : undefined}
+                className={inline === true ? "text-xs" : undefined}
               >
                 {option.label}
               </SelectItem>
@@ -68,12 +74,18 @@ export function ModelFields({
   change(next: Selection): void;
   prefix?: string;
   disabled?: boolean;
-  inline?: boolean;
+  inline?: boolean | "cells";
 }) {
   const efforts = models.find(({ id }) => id === choice.model)?.efforts ?? [];
   return (
     <div
-      className={inline ? "grid grid-cols-2 gap-3" : "flex items-start gap-4"}
+      className={
+        inline === "cells"
+          ? "contents"
+          : inline
+            ? "grid grid-cols-2 gap-3"
+            : "flex items-start gap-4"
+      }
     >
       <Choice
         label={prefix + "Model"}

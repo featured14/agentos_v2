@@ -11,10 +11,11 @@ import { randomUUID } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import type { loadStorage } from "../storage/module";
-import { draft, type Draft } from "../shared/draft";
+import { avatarState, draft, type Draft } from "../shared/draft";
 import {
   channels,
   type Activation,
+  type AgentEdit,
   type ChatAgent,
   type Folder,
 } from "../shared/shell";
@@ -50,6 +51,7 @@ export function installAgentIpc(
   clips: Avatars,
 ) {
   const picked = new Map<string, string>();
+  let editFolders: { revision: string; paths: Map<string, string> } | undefined;
   let picking = false;
   let activating = false;
   let uploading = false;
@@ -90,6 +92,8 @@ export function installAgentIpc(
               name: definition.name,
               color: definition.config?.color,
               runtime: definition.config?.runtime,
+              effort: definition.config?.effort,
+              staticAvatar: !!definition.config?.avatars?.static,
             });
         }
         if (page.length < 100) return agents;
@@ -97,6 +101,50 @@ export function installAgentIpc(
       }
     },
   );
+
+  ipcMain.handle(
+    channels.agentEdit,
+    async (event, ...args: unknown[]): Promise<AgentEdit | null> => {
+      authorize(event, args, 1);
+      const agentId = z.uuid().parse(args[0]);
+      const entry = await registry.get(agentId);
+      const revision = entry?.revision;
+      const cfg = revision?.definition.config;
+      if (!entry?.agent.enabled || revision?.definition.kind !== "main" || !cfg)
+        return null;
+      const { folders: grants, avatars, ...settings } = cfg;
+      const folders = grants.map((grant) => ({ ...grant, id: randomUUID() }));
+      editFolders = {
+        revision: revision.id,
+        paths: new Map(folders.map(({ id, path }) => [id, path])),
+      };
+      return {
+        folders,
+        draft: {
+          ...settings,
+          accountId: settings.accountId ?? "",
+          name: revision.definition.name,
+          edit: { agentId, baseRevisionId: revision.id },
+          folders: folders.map(({ id, mode }) => ({ id, mode })),
+          avatars: Object.fromEntries(
+            Object.keys(avatars ?? {}).map((state) => [state, revision.id]),
+          ),
+        },
+      };
+    },
+  );
+
+  ipcMain.handle(channels.avatarRead, async (event, ...args: unknown[]) => {
+    authorize(event, args, 2);
+    const id = z.uuid().parse(args[0]);
+    const state = avatarState.parse(args[1]);
+    const entry = await registry.get(id);
+    const revision = entry?.revision;
+    const ext = revision?.definition.config?.avatars?.[state];
+    if (!entry?.agent.enabled || revision?.definition.kind !== "main" || !ext)
+      return null;
+    return clips.read(revision.id, state, ext);
+  });
 
   ipcMain.handle(
     channels.folder,
@@ -147,18 +195,21 @@ export function installAgentIpc(
         };
       activating = true;
       try {
-        const { name, revisionId, folders, avatars, ...settings } = parsed.data;
+        const { name, revisionId, folders, avatars, edit, ...settings } =
+          parsed.data;
         if (!(await runtimes.eligible(settings)))
           return {
             error:
               "Connect a runtime account and choose one of its supported models first.",
           };
-        const id = revisionId;
+        const id = edit?.agentId ?? revisionId;
         const agent = {
           id,
           name,
           color: settings.color,
           runtime: settings.runtime,
+          effort: settings.effort,
+          staticAvatar: !!avatars?.static,
         };
         const existing = await registry.get(id, revisionId);
         if (
@@ -167,10 +218,32 @@ export function installAgentIpc(
           isDeepStrictEqual(completed, parsed.data)
         )
           return { agent };
-        const media = clips.resolve(avatars);
+        const base = edit ? await registry.get(id) : undefined;
+        if (
+          edit &&
+          (revisionId === edit.baseRevisionId ||
+            !base?.agent.enabled ||
+            base.revision?.id !== edit.baseRevisionId ||
+            base.revision.definition.kind !== "main" ||
+            !base.revision.definition.config)
+        )
+          return {
+            error: "The active revision changed. Reopen Edit and try again.",
+          };
+        const media = clips.resolve(
+          avatars,
+          edit && {
+            revision: edit.baseRevisionId,
+            refs: base?.revision?.definition.config?.avatars ?? {},
+          },
+        );
         const grants = [];
         for (const { id, mode } of folders) {
-          const path = picked.get(id);
+          const path =
+            picked.get(id) ??
+            (edit && editFolders?.revision === edit.baseRevisionId
+              ? editFolders?.paths.get(id)
+              : undefined);
           if (!path)
             return {
               error: "Select each workspace folder using the folder picker.",
@@ -183,8 +256,8 @@ export function installAgentIpc(
           config: { ...settings, folders: grants, avatars: media.refs },
         };
         if (
-          existing &&
-          !isDeepStrictEqual(existing.revision?.definition, definition)
+          existing?.revision &&
+          !isDeepStrictEqual(existing.revision.definition, definition)
         )
           return {
             error:
@@ -231,16 +304,18 @@ export function installAgentIpc(
           (await runtimes.withBinding(
             settings,
             async (): Promise<Activation> => {
-              if (!existing) {
+              if (!existing?.revision) {
                 await registry.create({
                   agentId: id,
                   revisionId,
                   author: "local-user",
-                  reason: "Added from AgentOS setup",
+                  reason: edit
+                    ? "Edited from AgentOS setup"
+                    : "Added from AgentOS setup",
                   definition,
                 });
               }
-              await media.save(id);
+              await media.save(revisionId);
               try {
                 await registry.activate(id, revisionId, true);
               } catch {

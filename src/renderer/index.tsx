@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { Bot, Plus, TriangleAlert } from "lucide-react";
+import { Bot, TriangleAlert } from "lucide-react";
 import { createRoot } from "react-dom/client";
 import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
 import { RuntimeSettings } from "./runtime-settings";
-import type { ChatAgent, Shell, StartupStatus } from "../shared/shell";
+import type {
+  AgentEdit,
+  ChatAgent,
+  Shell,
+  StartupStatus,
+} from "../shared/shell";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { ChatLayout } from "./chat-layout";
 import { ChatPanel } from "./chat-panel";
@@ -11,7 +16,8 @@ import { useChat } from "./use-chat";
 import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
 import { Button } from "./ui/controls";
-import { Avatar, Badge, EmptyState, Notice } from "./ui/feedback";
+import { EmptyState, Notice } from "./ui/feedback";
+import { AgentsGrid } from "./agents-grid";
 import { Wizard } from "./wizard";
 import { trackHover } from "./lib/track-hover";
 
@@ -33,10 +39,34 @@ function App() {
     "loading",
   );
   const [screen, setScreen] = useState<
-    "agents" | "settings" | "wizard" | ChatAgent
+    "agents" | "settings" | "wizard" | ChatAgent | { editId: string }
   >("agents");
   const [working, setWorking] = useState(false);
-  const agent = typeof screen === "object" ? screen : undefined;
+  const agent =
+    typeof screen === "object" && "id" in screen ? screen : undefined;
+  const editId =
+    typeof screen === "object" && "editId" in screen
+      ? screen.editId
+      : undefined;
+  const [editResult, setEditResult] = useState<{
+    id: string;
+    form: AgentEdit | null;
+  }>();
+  useEffect(() => {
+    if (!editId) return;
+    let live = true;
+    void window.shell.agentEdit(editId).then(
+      (form) => {
+        if (live) setEditResult({ id: editId, form });
+      },
+      () => {
+        if (live) setEditResult({ id: editId, form: null });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [editId]);
   const chat = useChat(agent?.id);
   const [smallWindow, setSmallWindow] = useState(
     () => matchMedia("(width < 800px)").matches,
@@ -152,11 +182,8 @@ function App() {
   const adding = screen === "wizard";
   const readyAccount = connectedAccounts(runtimeState).length > 0;
   const settings = screen === "settings";
-  const add = (
-    <Button onClick={() => setScreen("wizard")}>
-      <Plus /> Add agent
-    </Button>
-  );
+  const form = editResult?.id === editId ? editResult?.form : undefined;
+  const editing = !!editId;
   const blocked =
     limited || listStatus !== "ready"
       ? "Resolve startup or registry failures before activating."
@@ -188,27 +215,59 @@ function App() {
         <SidebarInset className="min-w-0 overflow-hidden">
           <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
             <div className="flex min-w-0 flex-col gap-1">
-              <h1>{adding ? "Add agent" : settings ? "Settings" : "Agents"}</h1>
+              <h1>
+                {editing
+                  ? "Edit agent"
+                  : adding
+                    ? "Add agent"
+                    : settings
+                      ? "Settings"
+                      : "Agents"}
+              </h1>
               <p className="small muted">
-                {adding
-                  ? "Set up a local chat agent."
-                  : settings
-                    ? "Manage this installation."
-                    : "Create and open local chat agents."}
+                {editing
+                  ? "Update this agent’s configuration."
+                  : adding
+                    ? "Set up a local chat agent."
+                    : settings
+                      ? "Manage this installation."
+                      : "Create and open local chat agents."}
               </p>
             </div>
           </header>
           {settings ? (
             <RuntimeSettings state={runtimeState} load={loadRuntimes} />
-          ) : adding ? (
+          ) : editing && !form ? (
+            <div className="p-4">
+              {form === null ? (
+                <div className="flex items-center gap-3" role="alert">
+                  This agent could not be loaded for editing.
+                  <Button variant="outline" onClick={() => setScreen("agents")}>
+                    Back to Agents
+                  </Button>
+                </div>
+              ) : (
+                <p role="status">Loading agent settings…</p>
+              )}
+            </div>
+          ) : adding || editing ? (
             <Wizard
+              key={editId ?? "new"}
+              edit={form ?? undefined}
               blocked={blocked}
               runtimeState={runtimeState}
               setWorking={setWorking}
               cancel={() => setScreen("agents")}
               activated={(entry) => {
-                setAgents((current) => [...current, entry]);
-                setScreen(entry);
+                setAgents((current) =>
+                  editing
+                    ? current.map((agent) =>
+                        agent.id === entry.id ? entry : agent,
+                      )
+                    : [...current, entry],
+                );
+                setEditResult(undefined);
+                setScreen(editing ? "agents" : entry);
               }}
             />
           ) : (
@@ -233,47 +292,30 @@ function App() {
                 <p className="m-4 text-muted-foreground" role="status">
                   Loading agents…
                 </p>
-              ) : agents.length > 0 ? (
-                <div className="flex w-full max-w-xl flex-col gap-3 p-8">
-                  {agents.map((entry) => (
-                    <Button
-                      key={entry.id}
-                      variant="outline"
-                      className="h-auto justify-start py-2"
-                      onClick={() => setScreen(entry)}
-                    >
-                      <Avatar color={entry.color} />
-                      <span className="flex-1 truncate text-left">
-                        {entry.name}
-                      </span>
-                      <Badge tone="pass">Active</Badge>
-                    </Button>
-                  ))}
-                  {readyAccount && <div>{add}</div>}
-                </div>
+              ) : agents.length > 0 || readyAccount ? (
+                <AgentsGrid
+                  agents={agents}
+                  add={readyAccount ? () => setScreen("wizard") : undefined}
+                  edit={({ id }) => {
+                    setEditResult(undefined);
+                    setScreen({ editId: id });
+                  }}
+                  chat={setScreen}
+                />
               ) : (
                 <EmptyState
-                  title={
-                    readyAccount ? "No agents yet" : "Connect a runtime first"
-                  }
+                  title="Connect a runtime first"
                   icon={
                     <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
                       <Bot aria-hidden="true" className="size-6" />
                     </span>
                   }
                   action={
-                    readyAccount ? (
-                      add
-                    ) : (
-                      <Button onClick={() => setScreen("settings")}>
-                        Connect a runtime
-                      </Button>
-                    )
+                    <Button onClick={openSettings}>Connect a runtime</Button>
                   }
                 >
-                  {readyAccount
-                    ? "Add a local chat agent and choose its runtime and workspace access."
-                    : "Connect and verify an account in Settings before adding your first agent."}
+                  Connect and verify an account in Settings before adding your
+                  first agent.
                 </EmptyState>
               )}
             </div>

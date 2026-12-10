@@ -1,92 +1,19 @@
 import { Lock } from "lucide-react";
-import { useId, useState } from "react";
-import { colors, hex, runtimes, type Draft } from "../shared/draft";
-import { Button, Field, Input, Textarea } from "./ui/controls";
+import { runtimes, type Draft } from "../shared/draft";
+import { Field, Input } from "./ui/controls";
 import { Choice, ModelFields } from "./model-fields";
 import {
   initialSelection,
   type Account,
   type RuntimeState,
 } from "../shared/runtimes";
-import { Avatar, Notice } from "./ui/feedback";
+import { AgentAvatar, Notice, agentColour } from "./ui/feedback";
 import type { PickedFolder } from "./access-step";
+import { ColourPicker } from "./colour-picker";
+import { PersonaEditor } from "./persona-editor";
+import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 
 type Update = (patch: Partial<Draft>) => void;
-function ColourPicker({
-  value,
-  change,
-}: {
-  value: Draft["color"];
-  change(color: Draft["color"]): void;
-}) {
-  const id = useId();
-  const actual = colors[value as keyof typeof colors] ?? value;
-  const [custom, setCustom] = useState<string>(actual);
-  return (
-    <fieldset className="colour-field stack">
-      <legend>Agent colour</legend>
-      <div className="row">
-        {Object.entries(colors).map(([label, color]) => (
-          <Button
-            variant="outline"
-            size="icon-sm"
-            key={label}
-            aria-label={label}
-            aria-pressed={value === color || value === label}
-            className="aria-pressed:border-ring aria-pressed:ring-[3px] aria-pressed:ring-ring/50"
-            onClick={() => {
-              change(color);
-              setCustom(color);
-            }}
-          >
-            <span
-              className="block size-3.5 rounded-full"
-              style={{ backgroundColor: color }}
-            />
-          </Button>
-        ))}
-        <Button
-          variant="outline"
-          popoverTarget={id}
-          onClick={() => setCustom(actual)}
-        >
-          Custom
-        </Button>
-      </div>
-      <div id={id} popover="auto" className="colour-popover stack">
-        <Field label="Choose a colour">
-          {(field) => (
-            <input
-              id={field}
-              type="color"
-              value={hex.safeParse(custom).success ? custom : actual}
-              onChange={(event) => setCustom(event.currentTarget.value)}
-            />
-          )}
-        </Field>
-        <Field label="Hex colour">
-          {(field) => (
-            <Input
-              id={field}
-              value={custom}
-              maxLength={7}
-              onChange={(event) => setCustom(event.currentTarget.value)}
-            />
-          )}
-        </Field>
-        <Button
-          popoverTarget={id}
-          popoverTargetAction="hide"
-          disabled={!hex.safeParse(custom).success}
-          onClick={() => change(custom.toLowerCase())}
-        >
-          Apply colour
-        </Button>
-      </div>
-    </fieldset>
-  );
-}
-
 export function IdentityStep({
   draft,
   update,
@@ -97,40 +24,45 @@ export function IdentityStep({
   invalid: boolean;
 }) {
   return (
-    <div className="stack">
-      <div className="fields">
-        <Field label="Name">
-          {(id) => (
-            <Input
-              id={id}
-              name="agent-name"
-              maxLength={100}
-              value={draft.name}
-              aria-invalid={invalid || undefined}
-              aria-describedby={invalid ? "setup-error" : undefined}
-              onChange={(e) => update({ name: e.currentTarget.value })}
-              placeholder="e.g. Mira"
-            />
-          )}
-        </Field>
-        <ColourPicker
-          value={draft.color}
-          change={(color) => update({ color })}
+    <div className="flex flex-col gap-6">
+      <div className="flex items-center gap-6">
+        <AgentAvatar
+          name={draft.name}
+          color={draft.color}
+          className="size-24 text-3xl"
         />
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
+          <Field label="Name">
+            {(id) => (
+              <Input
+                id={id}
+                name="agent-name"
+                maxLength={100}
+                className="max-w-sm"
+                value={draft.name}
+                aria-invalid={invalid || undefined}
+                aria-describedby={invalid ? "setup-error" : undefined}
+                onChange={(e) => update({ name: e.currentTarget.value })}
+                placeholder="e.g. Mira"
+              />
+            )}
+          </Field>
+          <ColourPicker
+            value={draft.color}
+            change={(color) => update({ color })}
+          />
+        </div>
       </div>
       <Field
         label="Persona prompt (optional)"
         help="The persona shapes behaviour. It cannot grant permissions."
       >
         {(id, help) => (
-          <Textarea
+          <PersonaEditor
             id={id}
-            aria-describedby={help}
-            maxLength={8000}
-            rows={3}
+            help={help}
             value={draft.persona}
-            placeholder="Describe how this agent should work."
-            onChange={(e) => update({ persona: e.currentTarget.value })}
+            change={(persona) => update({ persona })}
           />
         )}
       </Field>
@@ -160,9 +92,10 @@ export function RuntimeStep({
       });
   }
   return (
-    <div className="stack">
-      <div className="fields">
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-[5rem_minmax(0,1fr)_5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-4">
         <Choice
+          inline="cells"
           label="Runtime"
           value={draft.runtime}
           options={Object.entries(runtimes)
@@ -174,19 +107,21 @@ export function RuntimeStep({
           }}
         />
         <Choice
+          inline="cells"
           label="Account"
           value={current?.id ?? ""}
           options={candidates.map((a) => ({ id: a.id, label: a.label }))}
           change={(id) => choose(candidates.find((a) => a.id === id))}
         />
+        <ModelFields
+          inline="cells"
+          models={current?.models ?? []}
+          choice={draft}
+          change={update}
+        />
       </div>
-      <ModelFields
-        models={current?.models ?? []}
-        choice={draft}
-        change={update}
-      />
       {(!current || current.modelError) && (
-        <p className="small muted">
+        <p className="text-sm text-muted-foreground">
           {current?.models.length
             ? "Showing the last known models. Refresh the catalog in Settings."
             : "Connect an account with an available model catalog in Settings to continue."}
@@ -208,21 +143,37 @@ export function ReviewStep({
   account?: Account;
 }) {
   return (
-    <div className="stack">
-      <dl className="summary">
+    <div className="flex flex-col gap-4">
+      <dl className="divide-y rounded-lg border text-sm">
         {[
           [
             "Identity",
-            <span className="row">
-              <Avatar color={draft.color} />
-              <strong>{draft.name}</strong> · {draft.color}
+            <span className="flex h-6 items-center gap-2">
+              <AgentAvatar
+                name={draft.name}
+                color={draft.color}
+                className="size-6 text-xs"
+              />
+              <span className="font-medium">{draft.name}</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {agentColour(draft.color)}
+              </span>
             </span>,
           ],
           [
             "Persona",
-            <span className="persona">
-              {draft.persona || "No custom persona"}
-            </span>,
+            draft.persona ? (
+              <div
+                className={`${markdownStyles} max-h-64 min-w-0 overflow-y-auto rounded-md border bg-muted/30 px-3 py-2 break-words`}
+                aria-label="Persona preview"
+                role="region"
+                tabIndex={0}
+              >
+                <SafeMarkdown breaks>{draft.persona}</SafeMarkdown>
+              </div>
+            ) : (
+              <span className="text-muted-foreground">No custom persona</span>
+            ),
           ],
           [
             "Runtime",
@@ -234,21 +185,26 @@ export function ReviewStep({
           ],
           [
             "File access",
-            <>
-              {draft.fullAccess ? "Full access" : "Workspace only"} · Agent home
-              (read &amp; write)
+            <div className="flex flex-col gap-1">
+              <span>
+                {draft.fullAccess ? "Full access" : "Workspace only"} · Agent
+                home (read &amp; write)
+              </span>
               {folders.map(({ id, path, mode }) => (
-                <p key={id}>
+                <span key={id} className="font-mono text-xs break-all">
                   {path} ({mode === "read" ? "read only" : "read & write"})
-                </p>
+                </span>
               ))}
-            </>,
+            </div>,
           ],
           ["Network", "Always-on public web access"],
         ].map(([label, value], index) => (
-          <div className="summary-row" key={index}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
+          <div
+            className="grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-4 px-4 py-3 leading-6"
+            key={index}
+          >
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0">{value}</dd>
           </div>
         ))}
       </dl>

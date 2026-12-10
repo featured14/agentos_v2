@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "../components/ui/alert";
 import {
   Avatar as ShadcnAvatar,
   AvatarFallback,
+  AvatarImage,
 } from "../components/ui/avatar";
 import { Badge as ShadcnBadge } from "../components/ui/badge";
 import { cn } from "../lib/utils";
@@ -57,6 +58,39 @@ export function Avatar({
         style={{ color: agentColour(color) }}
       >
         <Bot className={large ? "size-5" : "size-4"} />
+      </AvatarFallback>
+    </ShadcnAvatar>
+  );
+}
+
+/** The agent's round avatar: its static image, else its initial on its colour.
+ *  Decorative (hidden from assistive tech) unless `alt` is given. */
+export function AgentAvatar({
+  name,
+  color,
+  src,
+  alt = "",
+  className,
+}: {
+  name: string;
+  color?: Draft["color"];
+  src?: string;
+  alt?: string;
+  className?: string;
+}) {
+  const initial = Array.from(name.trim())[0]?.toLocaleUpperCase();
+  return (
+    <ShadcnAvatar
+      className={cn("size-20 text-2xl", className)}
+      aria-hidden={!alt}
+    >
+      {src && <AvatarImage src={src} alt={alt} className="object-cover" />}
+      <AvatarFallback
+        aria-hidden="true"
+        className="text-[length:inherit] font-semibold text-background"
+        style={{ backgroundColor: agentColour(color) }}
+      >
+        {initial ?? <Bot className="size-1/3" />}
       </AvatarFallback>
     </ShadcnAvatar>
   );

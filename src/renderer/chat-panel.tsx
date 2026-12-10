@@ -10,7 +10,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
-import Markdown from "react-markdown";
+import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 import type { ChatAgent } from "../shared/shell";
 import { Button } from "./components/ui/button";
 import {
@@ -107,22 +107,8 @@ const ChatTurn = memo(function ChatTurn({
         <div className="flex min-w-0 max-w-full flex-col items-start">
           <Stamp name={name} at={turn.repliedAt} />
           {turn.text && (
-            <div
-              className={`${bubble} space-y-2 [&_code]:rounded [&_code]:bg-secondary [&_code]:font-mono [&_ol]:list-decimal [&_ol]:pl-5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-secondary [&_pre]:p-2 [&_ul]:list-disc [&_ul]:pl-5`}
-            >
-              <Markdown
-                skipHtml
-                components={{
-                  img: ({ alt }) => alt ?? "",
-                  a: ({ children, href }) => (
-                    <span className="underline" title={href}>
-                      {children}
-                    </span>
-                  ),
-                }}
-              >
-                {turn.text}
-              </Markdown>
+            <div className={`${bubble} ${markdownStyles}`}>
+              <SafeMarkdown>{turn.text}</SafeMarkdown>
             </div>
           )}
           {!!turn.activities.length && (

@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   readdir,
+  open,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -11,6 +12,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   avatarExt,
+  avatarMatches,
   avatarState,
   avatarStates,
   maxAvatarBytes,
@@ -23,6 +25,7 @@ export const avatarUpload = z.strictObject({
   bytes: z.instanceof(ArrayBuffer),
 });
 type Upload = z.infer<typeof avatarUpload>;
+type StoredAvatar = Pick<Upload, "state" | "ext"> & { path: string };
 
 export function videoHeader(ext: Upload["ext"], bytes: Buffer) {
   if (bytes.length < 16 || bytes.length > maxAvatarBytes) return false;
@@ -38,6 +41,26 @@ export function videoHeader(ext: Upload["ext"], bytes: Buffer) {
     : ["isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "iso5", "iso6"].includes(
         brand,
       );
+}
+
+function imageHeader(ext: Upload["ext"], bytes: Buffer) {
+  if (bytes.length < 16 || bytes.length > maxAvatarBytes) return false;
+  switch (ext) {
+    case "png":
+      return (
+        bytes.subarray(0, 8).equals(Buffer.from("89504e470d0a1a0a", "hex")) &&
+        bytes.toString("ascii", 12, 16) === "IHDR"
+      );
+    case "jpg":
+      return bytes.subarray(0, 3).equals(Buffer.from("ffd8ff", "hex"));
+    case "webp":
+      return (
+        bytes.toString("ascii", 0, 4) === "RIFF" &&
+        bytes.toString("ascii", 8, 12) === "WEBP"
+      );
+    default:
+      return false;
+  }
 }
 
 export async function cleanAvatarDrafts(data: string) {
@@ -57,23 +80,46 @@ export async function cleanAvatarDrafts(data: string) {
 export function avatars(data: string) {
   let directory: Promise<string> | undefined;
   let cleanup: Promise<void> | undefined;
-  const staged = new Map<
-    string,
-    { state: Upload["state"]; ext: Upload["ext"]; path: string }
-  >();
+  const staged = new Map<string, StoredAvatar>();
   async function discard(id: string) {
     const entry = staged.get(id);
     if (!entry) return;
     await rm(entry.path, { force: true });
     staged.delete(id);
   }
+  const savedPath = (
+    revision: string,
+    state: Upload["state"],
+    ext: Upload["ext"],
+  ) => join(data, "avatars", revision, `${state}.${ext}`);
   return {
+    async read(revision: string, state: Upload["state"], ext: Upload["ext"]) {
+      const file = await open(savedPath(revision, state, ext), "r").catch(
+        () => null,
+      );
+      if (!file) return null;
+      try {
+        const { size } = await file.stat();
+        if (!size || size > maxAvatarBytes) return null;
+        const bytes = new Uint8Array(size);
+        const { bytesRead } = await file.read(bytes);
+        return bytesRead === size ? { bytes, ext } : null;
+      } finally {
+        await file.close();
+      }
+    },
     cleanAbandonedDrafts() {
       cleanup ??= cleanAvatarDrafts(data);
     },
     async stage({ state, ext, bytes }: Upload) {
-      if (!videoHeader(ext, Buffer.from(bytes)))
-        throw new Error("Unsupported video.");
+      if (
+        !avatarMatches(state, ext) ||
+        !(state === "static" ? imageHeader : videoHeader)(
+          ext,
+          Buffer.from(bytes),
+        )
+      )
+        throw new Error("Unsupported avatar file.");
       // Wait before staging so the startup sweep cannot remove a new draft.
       await cleanup;
       if (staged.size >= 15) throw new Error("Too many staged clips.");
@@ -94,15 +140,35 @@ export function avatars(data: string) {
       return id;
     },
     discard,
-    resolve(input: Draft["avatars"]) {
-      const files = avatarStates.flatMap((state) => {
-        const id = input?.[state];
-        if (!id) return [];
-        const entry = staged.get(id);
-        if (!entry || entry.state !== state)
-          throw new Error("Select the clip again.");
-        return [{ ...entry, id }];
-      });
+    resolve(
+      input: Draft["avatars"],
+      previous?: {
+        revision: string;
+        refs: Partial<Record<Upload["state"], Upload["ext"]>>;
+      },
+    ) {
+      const files = avatarStates.flatMap<StoredAvatar & { id?: string }>(
+        (state) => {
+          const id = input?.[state];
+          if (!id) return [];
+          if (previous && id === previous.revision) {
+            const ext = previous.refs[state];
+            if (!ext) throw new Error("No saved avatar for this slot.");
+            return [
+              {
+                state,
+                ext,
+                path: savedPath(previous.revision, state, ext),
+                id: undefined,
+              },
+            ];
+          }
+          const entry = staged.get(id);
+          if (!entry || entry.state !== state)
+            throw new Error("Select the clip again.");
+          return [{ ...entry, id }];
+        },
+      );
       return {
         refs: Object.fromEntries(files.map(({ state, ext }) => [state, ext])),
         async save(id: string) {
@@ -118,7 +184,9 @@ export function avatars(data: string) {
           }
         },
         async discardStaged() {
-          await Promise.allSettled(files.map(({ id }) => discard(id)));
+          await Promise.allSettled(
+            files.flatMap(({ id }) => (id ? [discard(id)] : [])),
+          );
         },
       };
     },

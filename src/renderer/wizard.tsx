@@ -8,7 +8,7 @@ import {
   type RuntimeState,
 } from "../shared/runtimes";
 import { AvatarStep, uploadAvatar, type AvatarSlots } from "./avatar-step";
-import type { ChatAgent } from "../shared/shell";
+import type { AgentEdit, ChatAgent } from "../shared/shell";
 import { AccessStep, type PickedFolder } from "./access-step";
 import { IdentityStep, ReviewStep, RuntimeStep } from "./setup-fields";
 import { Button } from "./ui/controls";
@@ -20,11 +20,7 @@ const steps = [
     "Set the identity",
     "Name your agent and decide how it should work.",
   ],
-  [
-    "Avatar",
-    "Choose avatar videos",
-    "Add optional clips for each activity state.",
-  ],
+  ["Avatar", "Choose an avatar", "Add an optional image or activity clips."],
   [
     "Runtime",
     "Choose a runtime",
@@ -43,12 +39,14 @@ const steps = [
 ] as const;
 
 export function Wizard({
+  edit,
   blocked,
   runtimeState,
   cancel,
   activated,
   setWorking,
 }: {
+  edit?: AgentEdit;
   blocked?: string;
   runtimeState?: RuntimeState;
   cancel(): void;
@@ -57,6 +55,7 @@ export function Wizard({
 }) {
   const accounts = connectedAccounts(runtimeState);
   const [draft, setDraft] = useState<Draft>(() => {
+    if (edit) return { ...edit.draft, revisionId: crypto.randomUUID() };
     const first = accounts.find((a) => a.isDefault) ?? accounts[0];
     return {
       name: "",
@@ -75,18 +74,27 @@ export function Wizard({
   });
   const account = accounts.find((a) => a.id === draft.accountId);
   const bindingReady = !!account && accepts(account, draft);
-  const slots = useRef<AvatarSlots>({});
+  const [initialSlots] = useState<AvatarSlots>(() =>
+    Object.fromEntries(
+      Object.entries(edit?.draft.avatars ?? {}).map(([state, id]) => [
+        state,
+        { id },
+      ]),
+    ),
+  );
+  const slots = useRef<AvatarSlots>(initialSlots);
   const [, renderSlots] = useState<AvatarSlots>({});
   useEffect(
     () => () => {
       for (const clip of Object.values(slots.current)) {
+        if (!clip.url) continue;
         URL.revokeObjectURL(clip.url);
         void window.shell.avatarDiscard(clip.id).catch(() => undefined);
       }
     },
     [],
   );
-  const [folders, setFolders] = useState<PickedFolder[]>([]);
+  const [folders, setFolders] = useState<PickedFolder[]>(edit?.folders ?? []);
   const [step, setStep] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -128,7 +136,7 @@ export function Wizard({
     try {
       const before = slots.current[state];
       const next = file ? await uploadAvatar(state, file) : undefined;
-      if (before) {
+      if (before?.url) {
         URL.revokeObjectURL(before.url);
         void window.shell.avatarDiscard(before.id).catch(() => undefined);
       }
@@ -141,7 +149,7 @@ export function Wizard({
       setError(
         error instanceof Error
           ? error.message
-          : "The video could not be uploaded.",
+          : "The avatar could not be uploaded.",
       );
     } finally {
       setPicking(false);
@@ -153,6 +161,10 @@ export function Wizard({
     if (step === 0 && !name.safeParse(draft.name).success) {
       setError("Enter a name for your agent.");
       document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
+      return;
+    }
+    if (step === 0 && draft.persona.length > 8000) {
+      setError("Shorten the persona to 8,000 characters or fewer.");
       return;
     }
     setError("");
@@ -238,15 +250,21 @@ export function Wizard({
             <div className="form-page">
               <header className="form-head stack">
                 <h2 id="step-title" ref={heading} tabIndex={-1}>
-                  {current[1]}
+                  {edit && step === 4 ? "Review and save" : current[1]}
                 </h2>
                 <p className="muted">{current[2]}</p>
               </header>
               {step === 0 && (
-                <IdentityStep draft={draft} update={update} invalid={!!error} />
+                <IdentityStep
+                  draft={draft}
+                  update={update}
+                  invalid={!!error && !name.safeParse(draft.name).success}
+                />
               )}
               {step === 1 && (
                 <AvatarStep
+                  agentId={draft.edit?.agentId}
+                  name={draft.name}
                   slots={slots.current}
                   color={draft.color}
                   busy={picking}
@@ -323,7 +341,7 @@ export function Wizard({
               >
                 {step === 4 ? (
                   <>
-                    {busy ? "Confirming…" : "Activate"}
+                    {busy ? "Confirming…" : edit ? "Save changes" : "Activate"}
                     <Lock />
                   </>
                 ) : (

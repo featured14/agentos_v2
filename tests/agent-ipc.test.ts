@@ -14,7 +14,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { installAgentIpc, shellAuthorization } from "../src/main/agent-ipc";
 import { avatars } from "../src/main/avatars";
 import type { Draft } from "../src/shared/draft";
-import { channels, type Activation, type Folder } from "../src/shared/shell";
+import {
+  channels,
+  type Activation,
+  type AgentEdit,
+  type Folder,
+} from "../src/shared/shell";
 
 const { handlers, showOpenDialog } = vi.hoisted(() => ({
   handlers: new Map<
@@ -292,6 +297,117 @@ it("copies avatar clips after creating the revision and clears staging only afte
     expect(await activate(input)).toHaveProperty("agent");
     expect(registry.create).toHaveBeenCalledTimes(2);
     expect(registry.activate).toHaveBeenCalledTimes(2);
+  } finally {
+    await clips.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("prefills settings and saves an edit as a separate revision of the same agent", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "agentos-agent-edit-"));
+  const clips = avatars(dir);
+  const { activate, registry, draft, recordSaved, confirmation } = setup(clips);
+  const png = Uint8Array.from(
+    Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIurEXAANnAegN//rlAAAAAElFTkSuQmCC",
+      "base64",
+    ),
+  );
+  const persona = "## Role\n\nWork **carefully**.";
+  try {
+    const stage = handlers.get(channels.avatarStage);
+    expect(
+      await stage?.(event, { state: "working", ext: "png", bytes: png.buffer }),
+    ).toBeNull();
+    expect(
+      await stage?.(event, {
+        state: "static",
+        ext: "png",
+        bytes: new ArrayBuffer(16),
+      }),
+    ).toBeNull();
+    expect(
+      await stage?.(event, {
+        state: "static",
+        ext: "png",
+        bytes: new ArrayBuffer(20 * 1024 * 1024 + 1),
+      }),
+    ).toBeNull();
+    const image = await stage?.(event, {
+      state: "static",
+      ext: "png",
+      bytes: png.buffer,
+    });
+    expect(typeof image).toBe("string");
+    const path = await realpath(dir);
+    showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [path] });
+    const picked = (await handlers.get(channels.folder)?.(event)) as Folder;
+    expect(
+      await activate({
+        persona,
+        avatars: { static: String(image) },
+        folders: [{ id: picked.id, mode: "write" }],
+      }),
+    ).toHaveProperty("agent.staticAvatar", true);
+    recordSaved(true);
+    const original = await registry.get(draft.revisionId);
+    registry.get.mockImplementation(async (_id, revision) =>
+      revision && revision !== draft.revisionId
+        ? original && { ...original, revision: null }
+        : original,
+    );
+    const load = handlers.get(channels.agentEdit);
+    const form = (await load?.(event, draft.revisionId)) as AgentEdit;
+    expect(form).toMatchObject({
+      draft: { name: "Mira", persona, avatars: { static: draft.revisionId } },
+      folders: [{ path, mode: "write" }],
+    });
+    expect(
+      await handlers.get(channels.avatarRead)?.(
+        event,
+        draft.revisionId,
+        "static",
+      ),
+    ).toEqual({ ext: "png", bytes: png });
+    const revisionId = randomUUID();
+    expect(
+      await activate({ ...form.draft, revisionId, name: "Edited" }),
+    ).toMatchObject({
+      agent: { id: draft.revisionId, name: "Edited", staticAvatar: true },
+    });
+    expect(confirmation.confirm).toHaveBeenCalledTimes(2);
+    expect(registry.create).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        agentId: draft.revisionId,
+        revisionId,
+        definition: expect.objectContaining({
+          config: expect.objectContaining({
+            persona,
+            folders: [{ path, mode: "write" }],
+          }),
+        }),
+      }),
+    );
+    expect(registry.activate).toHaveBeenLastCalledWith(
+      draft.revisionId,
+      revisionId,
+      true,
+    );
+    for (const id of [draft.revisionId, revisionId])
+      expect(await readFile(join(dir, "avatars", id, "static.png"))).toEqual(
+        Buffer.from(png),
+      );
+
+    expect(
+      await activate({
+        ...form.draft,
+        revisionId: randomUUID(),
+        edit: { agentId: draft.revisionId, baseRevisionId: randomUUID() },
+      }),
+    ).toMatchObject({
+      error: expect.stringContaining("active revision changed"),
+    });
+    expect(confirmation.confirm).toHaveBeenCalledTimes(2);
   } finally {
     await clips.stop();
     await rm(dir, { recursive: true, force: true });

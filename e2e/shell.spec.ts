@@ -3,6 +3,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
 } from "@playwright/test";
 import {
   mkdir,
@@ -15,6 +16,12 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Shell } from "../src/shared/shell";
+
+const avatarImage = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIurEXAANnAegN//rlAAAAAElFTkSuQmCC",
+  "base64",
+);
 
 // Two generated 16×16 VP8 frames. No external video asset is needed by QA.
 const avatarClip = Buffer.from(
@@ -42,6 +49,70 @@ async function expectBackground(app: ElectronApplication) {
     windows: [{ visible: false, focused: false }],
     dockVisible: false,
   });
+}
+
+// The agent cards sit centred in the main area, and the Active badge is out of
+// flow: every avatar starts level with the add card's placeholder circle and
+// the badge never touches it.
+async function expectAgentsLayout(main: Locator) {
+  const grid = main.locator('[data-slot="card"]').first().locator("..");
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        const left = box.left + parseFloat(style.paddingLeft);
+        const right = box.right - parseFloat(style.paddingRight);
+        const cards = Array.from(element.children, (child) =>
+          child.getBoundingClientRect(),
+        );
+        const start = Math.min(...cards.map((card) => card.left));
+        const end = Math.max(...cards.map((card) => card.right));
+        return Math.round(Math.abs(start - left - (right - end)));
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+  // The add card's placeholder circle is the reference: no badge there.
+  const placeholder = await grid.evaluate((element) => {
+    const card = element.lastElementChild!;
+    const circle = card.querySelector("button > span")!;
+    return (
+      circle.getBoundingClientRect().top - card.getBoundingClientRect().top
+    );
+  });
+  const cards = main.getByRole("region", { name: /./ });
+  for (const card of await cards.all()) {
+    await expect(card.getByText("Active", { exact: true })).toBeVisible();
+  }
+  const offsets = await cards.evaluateAll((cards) =>
+    cards.map((card) => {
+      const avatar = card.querySelector('[data-slot="avatar"]')!;
+      const badge = card.querySelector('[data-slot="badge"]') as HTMLElement;
+      const top = () =>
+        avatar.getBoundingClientRect().top - card.getBoundingClientRect().top;
+      const withBadge = top();
+      badge.style.display = "none";
+      const withoutBadge = top();
+      badge.style.display = "";
+      // Distance from the avatar circle's centre to the badge rectangle.
+      const circle = avatar.getBoundingClientRect();
+      const rect = badge.getBoundingClientRect();
+      const x = circle.left + circle.width / 2;
+      const y = circle.top + circle.height / 2;
+      const dx = Math.max(rect.left - x, 0, x - rect.right);
+      const dy = Math.max(rect.top - y, 0, y - rect.bottom);
+      return {
+        withBadge,
+        withoutBadge,
+        clearance: Math.hypot(dx, dy) - circle.width / 2,
+      };
+    }),
+  );
+  for (const offset of offsets) {
+    expect(offset.withBadge).toBe(offset.withoutBadge);
+    expect(offset.withBadge).toBeCloseTo(placeholder, 1);
+    expect(offset.clearance).toBeGreaterThan(0);
+  }
 }
 
 const coverage = {
@@ -89,6 +160,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
   try {
     app = await launch(directory);
     const page = await app.firstWindow();
+    const cspErrors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        /content.security.policy/i.test(message.text())
+      ) {
+        cspErrors.push(message.text());
+      }
+    });
     await expectBackground(app);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(
@@ -275,9 +355,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     ).toHaveCount(0);
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "No agents yet" }),
-    ).toBeVisible();
+    await expect(addAgent).toBeVisible();
     await expect(addAgent).toHaveCount(1);
     const versionFile = join(directory, "codex-version");
     await writeFile(versionFile, "error");
@@ -306,9 +384,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(
-      page.getByRole("heading", { name: "No agents yet" }),
-    ).toBeVisible();
+    await expect(addAgent).toBeVisible();
+    cspErrors.length = 0;
     await addAgent.click();
     await expect(
       page.getByRole("heading", { name: "Set the identity" }),
@@ -318,9 +395,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .toBe(48);
     await capture("04-identity", app);
     await expect(page.getByText("Step 1 of 5")).toBeVisible();
-    await expect(
-      page.getByRole("textbox", { name: "Persona prompt (optional)" }),
-    ).toHaveValue("");
+    const persona = page.getByRole("textbox", {
+      name: "Persona prompt (optional)",
+    });
+    await expect(persona).toBeEmpty();
+    await expect(page.locator("style[data-tiptap-style]")).toHaveCount(0);
     const next = page.getByRole("button", { name: "Continue", exact: true });
     await next.click();
     await expect(page.getByRole("alert")).toHaveText(
@@ -331,19 +410,113 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByRole("button", { name: "Blue", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Custom", exact: true }).click();
-    await page.getByRole("textbox", { name: "Hex colour" }).fill("#abcdef");
-    await page.getByRole("button", { name: "Apply colour" }).click();
+    const customColour = page.getByRole("button", { name: "Custom colour" });
+    const colourPopover = page.locator('[data-slot="popover-content"]');
+    await expect(colourPopover).toHaveCount(0);
+    await customColour.click();
+    await expect(colourPopover).toBeVisible();
+    await expect
+      .poll(async () => {
+        const [trigger, content] = await Promise.all([
+          customColour.boundingBox(),
+          colourPopover.boundingBox(),
+        ]);
+        return (
+          trigger !== null &&
+          content !== null &&
+          Math.abs(content.x - trigger.x) <= 1 &&
+          content.y >= trigger.y + trigger.height
+        );
+      })
+      .toBe(true);
+    await capture("04b-colour-popover", app);
+    const hexColour = page.getByRole("textbox", { name: "Hex colour" });
+    const saturation = page.getByRole("slider", { name: "Saturation" });
+    const brightness = page.getByRole("slider", { name: "Brightness" });
+    const hue = page.getByRole("slider", { name: "Hue" });
+    await expect(hue).toHaveAttribute("aria-valuenow", "218");
+    await hexColour.fill("#ff0000");
+    await expect(hue).toHaveAttribute("aria-valuenow", "0");
+    await saturation.press("ArrowLeft");
+    await expect(saturation).toHaveAttribute("aria-valuenow", "99");
+    await expect(hexColour).toHaveValue("#ff0303");
+    await brightness.press("ArrowDown");
+    await expect(brightness).toHaveAttribute("aria-valuenow", "99");
+    await hue.press("ArrowRight");
+    await expect(hue).toHaveAttribute("aria-valuenow", "1");
+
+    const area = saturation.locator("..");
+    await area.scrollIntoViewIfNeeded();
+    await expect(area).toHaveCSS("background-image", /linear-gradient/);
+    const box = (await area.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 2, box.y - 2, { steps: 4 });
+    await page.mouse.up();
+    await expect(saturation).toHaveAttribute("aria-valuenow", "100");
+    await expect(brightness).toHaveAttribute("aria-valuenow", "100");
+    // Clicking the area hands keyboard control to its slider.
+    await expect(saturation).toBeFocused();
+    await expect(colourPopover).toBeVisible();
+    await hue.scrollIntoViewIfNeeded();
+    const hueBox = (await hue.boundingBox())!;
+    await page.mouse.move(
+      hueBox.x + hueBox.width / 2,
+      hueBox.y + hueBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(hueBox.x - 2, hueBox.y + hueBox.height / 2, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    await expect(hexColour).toHaveValue("#ff0000");
+    await expect(
+      page.locator('[data-slot="avatar-fallback"]').last(),
+    ).toHaveCSS("background-color", "rgb(255, 0, 0)");
+    await hexColour.fill("#abcdef");
+    await expect(
+      page.locator('[data-slot="avatar-fallback"]').last(),
+    ).toHaveCSS("background-color", "rgb(171, 205, 239)");
+    await page.keyboard.press("Escape");
+    await expect(colourPopover).toHaveCount(0);
+    await expect(customColour).toContainText("#abcdef");
+    await persona.click();
+    const bold = page.getByRole("button", { name: "Bold", exact: true });
+    await bold.click();
+    await page.keyboard.type("Work carefully");
+    await bold.click();
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("## Style");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("- Be concise");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Cite sources");
+    await expect(persona.locator("strong")).toHaveText("Work carefully");
+    await expect(persona.locator("h2")).toHaveText("Style");
+    await expect(persona.locator("li")).toHaveCount(2);
+    await capture("04c-identity-filled", app);
+    expect(cspErrors).toEqual([]);
     await next.click();
+    await capture("04d-avatar-empty", app);
+    await expect(page.getByText("No file chosen")).toHaveCount(0);
     for (const state of [
+      "Static image",
       "Idle",
       "Thinking",
       "Working",
       "Speaking",
       "Listening",
     ])
-      await expect(page.getByLabel(`Upload ${state} video`)).toBeVisible();
-    await page.getByLabel("Upload Listening video").setInputFiles({
+      await expect(page.getByLabel(state, { exact: true })).toBeVisible();
+    await page.getByLabel("Static image", { exact: true }).setInputFiles({
+      name: "avatar.png",
+      mimeType: "image/png",
+      buffer: avatarImage,
+    });
+    await expect(
+      page.getByRole("img", { name: "Static image preview" }),
+    ).toBeVisible();
+    await page.getByLabel("Listening", { exact: true }).setInputFiles({
       name: "listening.webm",
       mimeType: "video/webm",
       buffer: avatarClip,
@@ -351,12 +524,27 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.locator("video[aria-label='Listening preview']"),
     ).toBeVisible();
+    await expect(page.getByText("listening.webm")).toBeVisible();
+    const listeningClip = page.locator("video[aria-label='Listening preview']");
+    const isPaused = () =>
+      listeningClip.evaluate((video: HTMLVideoElement) => video.paused);
+    await page.getByRole("button", { name: "Play Listening clip" }).click();
+    // The preview loops, so the short fixture is still playing here.
+    await expect.poll(isPaused).toBe(false);
+    await page.getByRole("button", { name: "Pause Listening clip" }).click();
+    await expect.poll(isPaused).toBe(true);
+    await expect(
+      page.getByRole("button", { name: "Play Listening clip" }),
+    ).toBeVisible();
+    await expect(page.getByText("avatar.png")).toBeVisible();
+    await capture("04e-avatar-chosen", app);
     await next.click();
     const runtime = page.getByRole("combobox", {
       name: "Runtime",
       exact: true,
     });
     await expect(runtime).toHaveText("Codex");
+    await expect(runtime).toHaveAttribute("data-size", "sm");
     await runtime.click();
     await expect(page.getByRole("option", { name: "Claude Code" })).toHaveCount(
       0,
@@ -368,6 +556,22 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(page.getByRole("combobox", { name: "Account" })).toHaveText(
       "Work",
     );
+    await test.step("aligns the runtime labels and selectors in columns", async () => {
+      const boxes = await Promise.all(
+        ["Runtime", "Account", "Model", "Effort"].map((name) =>
+          page.getByRole("combobox", { name, exact: true }).boundingBox(),
+        ),
+      );
+      const [runtimeBox, accountBox, modelBox, effortBox] = boxes.map(
+        (box) => box!,
+      );
+      expect(runtimeBox!.x).toBe(modelBox!.x);
+      expect(accountBox!.x).toBe(effortBox!.x);
+      expect(runtimeBox!.width).toBe(accountBox!.width);
+      expect(runtimeBox!.y).toBe(accountBox!.y);
+      expect(modelBox!.y).toBe(effortBox!.y);
+    });
+    await capture("04f-runtime", app);
     await next.click();
     await expect(
       page.getByRole("switch", { name: "Full access" }),
@@ -384,18 +588,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await capture("05-access", app);
     await next.click();
     await expect(page.getByText("Step 5 of 5")).toBeVisible();
-    await expect(page.getByText("No custom persona")).toBeVisible();
+    const personaPreview = page.getByRole("region", {
+      name: "Persona preview",
+    });
+    await expect(personaPreview.locator("strong")).toHaveText("Work carefully");
+    await expect(personaPreview.locator("h2")).toHaveText("Style");
+    await expect(personaPreview.locator("li")).toHaveCount(2);
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
-    const cspErrors: string[] = [];
-    page.on("console", (message) => {
-      if (
-        message.type() === "error" &&
-        /content.security.policy/i.test(message.text())
-      ) {
-        cspErrors.push(message.text());
-      }
-    });
+    cspErrors.length = 0;
     await page.getByRole("button", { name: "Activate", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
     await expect(
@@ -407,6 +608,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     expect(
       await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
     ).toEqual(avatarClip);
+    expect(
+      await readFile(join(avatars, agentIds[0] ?? "", "static.png")),
+    ).toEqual(avatarImage);
     const chat = page.getByRole("region", { name: "Conversation with Mira" });
     const divider = page.getByRole("separator", { name: "Resize chat panel" });
     await test.step("shows the headerless right-hand chat and its empty state", async () => {
@@ -449,24 +653,95 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     });
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
-    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(
-      page.getByRole("main").getByRole("button", { name: /Mira/ }),
-    ).toBeVisible();
+    const card = page
+      .getByRole("main")
+      .getByRole("region", { name: "Mira", exact: true });
+    await expect(card).toBeVisible();
+    await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     await expect(addAgent).toHaveCount(1);
+    await test.step("centres two equal-height columns at 1200px with the sidebar open", async () => {
+      await app!.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        if (!window) throw new Error("Electron window missing");
+        window.setContentSize(1200, window.getContentBounds().height);
+      });
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1200);
+      await expect(
+        sidebar.getByRole("button", { name: "Collapse sidebar" }),
+      ).toBeVisible();
+      // One agent and the add card: only two columns, so both stay centred.
+      const grid = card.locator("..");
+      await expect(grid).toHaveCSS(
+        "grid-template-columns",
+        /^[\d.]+px [\d.]+px$/,
+      );
+      await expect
+        .poll(() =>
+          grid.evaluate(
+            (element) =>
+              new Set(
+                Array.from(
+                  element.children,
+                  (child) => child.getBoundingClientRect().height,
+                ),
+              ).size,
+          ),
+        )
+        .toBe(1);
+      await expectAgentsLayout(page.getByRole("main"));
+      await capture("08a-agents-sidebar", app!);
+    });
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.mouse.move(600, 400);
     await expect
       .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
       .toBe(48);
+    await expectAgentsLayout(page.getByRole("main"));
     await capture("08-agents", app);
     await test.step("opens the same chat and width from the Agents list", async () => {
-      await page
-        .getByRole("main")
-        .getByRole("button", { name: /Mira/ })
-        .click();
+      await card.getByRole("button", { name: "Chat", exact: true }).click();
       await expect(chat).toBeVisible();
       await expect(divider).toHaveAttribute("aria-valuenow", "448");
     });
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    cspErrors.length = 0;
+    await card.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Edit agent" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Name", exact: true }),
+    ).toHaveValue("Mira");
+    await expect(customColour).toContainText("#abcdef");
+    await expect(persona.locator("strong")).toHaveText("Work carefully");
+    await capture("09-edit-identity", app);
+    await customColour.click();
+    await expect(hexColour).toHaveValue("#abcdef");
+    await hexColour.fill("#13579b");
+    await page.keyboard.press("Escape");
+    await next.click();
+    await expect(
+      page.getByRole("img", { name: "Static image preview" }),
+    ).toBeVisible();
+    await expect(page.getByText("Saved image")).toBeVisible();
+    await capture("09b-edit-avatar", app);
+    await next.click();
+    await next.click();
+    await expect(permission).toHaveText("Read & write");
+    await next.click();
+    await expect(page.getByText("#13579b", { exact: false })).toBeVisible();
+    await capture("09c-edit-review", app);
+    await expect(
+      page.locator('[aria-label="Persona preview"] strong'),
+    ).toHaveText("Work carefully");
+    await page
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
+    expect(await readdir(avatars)).toHaveLength(2);
+    expect(cspErrors).toEqual([]);
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expectBackground(app);
     await app.close();
     app = await launch(directory);
@@ -487,6 +762,106 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       reopened.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();
+    await test.step("lays out 3 and 5 agent cards", async () => {
+      // This release allows one active agent, so the extra cards come from a
+      // test-only stub of the agents list; the real agent stays first.
+      const [real] = await reopened.evaluate(() =>
+        (window as unknown as { shell: Shell }).shell.agents(),
+      );
+      async function showAgents(names: string[]) {
+        const palette = ["Violet", "Amber", "Teal", "#e5484d"];
+        const extra = names.map((name, index) => ({
+          ...real!,
+          id: crypto.randomUUID(),
+          name,
+          color: palette[index % palette.length],
+          staticAvatar: false,
+          effort: index % 2 ? "high" : real!.effort,
+        }));
+        await app!.evaluate(
+          ({ ipcMain }, agents) => {
+            ipcMain.removeHandler("shell:agents");
+            ipcMain.handle("shell:agents", () => agents);
+          },
+          [real!, ...extra],
+        );
+        await reopened.reload();
+        await expect(
+          reopened.getByRole("button", { name: "Add agent" }),
+        ).toBeVisible();
+      }
+      const cards = reopened
+        .getByRole("main")
+        .getByRole("region", { name: /./ });
+      await showAgents(["Atlas", "Nova"]);
+      await expect(cards).toHaveCount(3);
+      await expectAgentsLayout(reopened.getByRole("main"));
+      await capture("10-agents-3", app!);
+      const widths = await cards.evaluateAll((elements) =>
+        elements.map((element) => element.getBoundingClientRect().width),
+      );
+      for (const width of widths) {
+        expect(width).toBeGreaterThanOrEqual(200);
+        expect(width).toBeLessThanOrEqual(256);
+      }
+      await showAgents([
+        "Atlas",
+        "Nova",
+        "Orion",
+        "Juniper with a very long agent name",
+      ]);
+      await expect(cards).toHaveCount(5);
+      await expectAgentsLayout(reopened.getByRole("main"));
+      await capture("11-agents-5", app!);
+      await test.step("keeps the badge clear of the avatar at the narrowest four columns", async () => {
+        async function resize(width: number) {
+          await app!.evaluate(({ BrowserWindow }, width) => {
+            const window = BrowserWindow.getAllWindows()[0];
+            if (!window) throw new Error("Electron window missing");
+            window.setContentSize(width, window.getContentBounds().height);
+          }, width);
+          await expect
+            .poll(() => reopened.evaluate(() => innerWidth))
+            .toBe(width);
+        }
+        // Rail and padding leave just over 55rem for the grid.
+        await resize(980);
+        await expect(cards.first().locator("..")).toHaveCSS(
+          "grid-template-columns",
+          /^(?:[\d.]+px ){3}[\d.]+px$/,
+        );
+        await expectAgentsLayout(reopened.getByRole("main"));
+        await capture("11b-agents-5-narrow", app!);
+        await resize(1200);
+      });
+      await reopened
+        .getByRole("complementary", { name: "AgentOS sidebar" })
+        .getByRole("button", { name: "Expand sidebar" })
+        .click();
+      await reopened.mouse.move(1000, 700);
+      await expect
+        .poll(async () =>
+          Math.round(
+            (
+              await reopened
+                .getByRole("complementary", { name: "AgentOS sidebar" })
+                .boundingBox()
+            )?.width ?? 0,
+          ),
+        )
+        .toBe(256);
+      await expect.poll(() => reopened.evaluate(() => innerWidth)).toBe(1200);
+      await expect(cards.first().locator("..")).toHaveCSS(
+        "grid-template-columns",
+        /^(?:[\d.]+px ){3}[\d.]+px$/,
+      );
+      await expectAgentsLayout(reopened.getByRole("main"));
+      await capture("12-agents-5-sidebar", app!);
+      await showAgents(["Atlas", "Nova"]);
+      await expect(cards).toHaveCount(3);
+      await expectAgentsLayout(reopened.getByRole("main"));
+      await capture("13-agents-3-sidebar", app!);
+    });
   } finally {
     try {
       await app?.close();
