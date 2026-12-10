@@ -1,4 +1,5 @@
-import { useId } from "react";
+import { useId, useState, type DragEvent } from "react";
+import { Film, ImageUp, X } from "lucide-react";
 import {
   avatarExt,
   avatarMatches,
@@ -6,11 +7,13 @@ import {
   maxAvatarBytes,
   type Draft,
 } from "../shared/draft";
-import { Avatar } from "./ui/feedback";
+import { AgentAvatar } from "./ui/feedback";
 import { useAvatarAsset } from "./avatar-asset";
-import { Button, Input } from "./ui/controls";
+import { IconButton } from "./ui/controls";
+import { cn } from "./lib/utils";
 
-export type AvatarSlot = { id: string; url?: string };
+/** `url` and `name` are set for files chosen in this session, not saved ones. */
+export type AvatarSlot = { id: string; url?: string; name?: string };
 export type AvatarSlots = Partial<
   Record<(typeof avatarStates)[number], AvatarSlot>
 >;
@@ -67,115 +70,169 @@ export async function uploadAvatar(
       throw new Error(
         "The avatar could not be staged. Check the file format and try again.",
       );
-    return { id, url };
+    return { id, url, name: file.name };
   } catch (error) {
     URL.revokeObjectURL(url);
     throw error;
   }
 }
 
-function Preview({
+type State = keyof AvatarSlots;
+
+function label(state: State) {
+  return state === "static"
+    ? "Static image"
+    : state[0]?.toUpperCase() + state.slice(1);
+}
+
+function UploadSlot({
   agentId,
   state,
   slot,
-  label,
+  busy,
+  change,
 }: {
   agentId?: string;
-  state: keyof AvatarSlots;
-  slot: AvatarSlot;
-  label: string;
+  state: State;
+  slot?: AvatarSlot;
+  busy: boolean;
+  change(state: State, file?: File): void;
 }) {
-  const saved = useAvatarAsset(slot.url ? undefined : agentId, state);
-  const src = slot.url ?? saved;
-  if (!src) return null;
-  return state === "static" ? (
-    <img
-      src={src}
-      alt={label + " preview"}
-      className="size-20 rounded-full object-cover"
-    />
-  ) : (
-    <video
-      src={src}
-      muted
-      controls
-      preload="metadata"
-      aria-label={label + " preview"}
-      className="max-h-24 w-full"
-    />
+  const id = useId();
+  const [over, setOver] = useState(false);
+  const image = state === "static";
+  const name = label(state);
+  const saved = useAvatarAsset(slot && !slot.url ? agentId : undefined, state);
+  const src = slot?.url ?? saved;
+  const Icon = image ? ImageUp : Film;
+  function drop(event: DragEvent) {
+    event.preventDefault();
+    setOver(false);
+    const file = event.dataTransfer.files[0];
+    if (file && !busy) change(state, file);
+  }
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      <span id={`${id}-label`} className="text-sm leading-none font-medium">
+        {name}
+      </span>
+      {slot ? (
+        <div className="flex h-14 min-w-0 items-center gap-3 rounded-lg border bg-muted/30 pr-1.5 pl-2">
+          {src && image ? (
+            <img
+              src={src}
+              alt=""
+              className="size-10 shrink-0 rounded-md object-cover"
+            />
+          ) : src ? (
+            <video
+              src={src}
+              muted
+              preload="metadata"
+              aria-label={name + " preview"}
+              className="size-10 shrink-0 rounded-md bg-muted object-cover"
+            />
+          ) : (
+            <span className="grid size-10 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+              <Icon className="size-4" />
+            </span>
+          )}
+          <span className="min-w-0 flex-1 truncate text-sm" title={slot.name}>
+            {slot.name ?? (image ? "Saved image" : "Saved clip")}
+          </span>
+          <IconButton
+            aria-label={`Remove ${name}`}
+            icon={<X />}
+            disabled={busy}
+            onClick={() => change(state)}
+          />
+        </div>
+      ) : (
+        <label
+          htmlFor={id}
+          data-over={over || undefined}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={drop}
+          className={cn(
+            "flex h-14 cursor-pointer items-center gap-3 rounded-lg border border-dashed px-3 text-sm text-muted-foreground transition-colors hover:border-ring/60 hover:bg-accent/40 hover:text-foreground has-[input:focus-visible]:border-ring has-[input:focus-visible]:ring-[3px] has-[input:focus-visible]:ring-ring/50 data-over:border-ring data-over:bg-accent/40",
+            busy && "pointer-events-none opacity-50",
+          )}
+        >
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-muted">
+            <Icon className="size-4" />
+          </span>
+          <span className="min-w-0 flex-1 truncate">
+            {image ? "Upload an image" : "Upload a clip"}
+          </span>
+          <input
+            id={id}
+            type="file"
+            className="sr-only"
+            aria-labelledby={`${id}-label`}
+            accept={image ? ".png,.jpg,.jpeg,.webp" : ".mp4,.webm,.mov"}
+            disabled={busy}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) change(state, file);
+            }}
+          />
+        </label>
+      )}
+    </div>
   );
 }
 
 export function AvatarStep({
   agentId,
+  name,
   color,
   slots,
   busy,
   change,
 }: {
   agentId?: string;
+  name: string;
   color: Draft["color"];
   slots: AvatarSlots;
   busy: boolean;
-  change(state: keyof AvatarSlots, file?: File): void;
+  change(state: State, file?: File): void;
 }) {
-  const id = useId();
+  const still = slots.static;
+  const saved = useAvatarAsset(
+    still && !still.url ? agentId : undefined,
+    "static",
+  );
   return (
-    <div className="flex flex-col gap-3">
-      <Avatar large color={color} />
-      <div className="grid grid-cols-2 gap-3">
-        {avatarStates.map((state) => {
-          const image = state === "static";
-          const label = image
-            ? "Static image"
-            : state[0]?.toUpperCase() + state.slice(1);
-          const slot = slots[state];
-          const control = id + state;
-          return (
-            <div
-              className="flex min-w-0 flex-col items-start gap-2 border-t pt-2"
-              key={state}
-            >
-              <label htmlFor={control} className="text-sm font-medium">
-                {label}
-              </label>
-              <Input
-                id={control}
-                type="file"
-                accept={image ? ".png,.jpg,.jpeg,.webp" : ".mp4,.webm,.mov"}
-                disabled={busy}
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file) change(state, file);
-                }}
-              />
-              {slot && (
-                <>
-                  <Preview
-                    agentId={agentId}
-                    state={state}
-                    slot={slot}
-                    label={label}
-                  />
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => change(state)}
-                  >
-                    Remove {label}
-                  </Button>
-                </>
-              )}
-            </div>
-          );
-        })}
+    <div className="flex flex-col gap-6">
+      <div className="flex items-center gap-6">
+        <AgentAvatar
+          name={name}
+          color={color}
+          src={still && (still.url ?? saved)}
+          alt="Static image preview"
+          className="size-28 text-4xl"
+        />
+        <p className="max-w-xs text-sm text-muted-foreground">
+          Images: PNG, JPEG or WebP. Clips: MP4, WebM or MOV. Up to 20 MB each.
+        </p>
       </div>
-      <p className="text-xs text-muted-foreground">
-        Optional · PNG, JPEG or WebP images · MP4, WebM or MOV videos · up to 20
-        MB each.
-      </p>
+      <div className="grid grid-cols-2 gap-x-4 gap-y-5">
+        {avatarStates.map((state) => (
+          <UploadSlot
+            key={state}
+            agentId={agentId}
+            state={state}
+            slot={slots[state]}
+            busy={busy}
+            change={change}
+          />
+        ))}
+      </div>
     </div>
   );
 }

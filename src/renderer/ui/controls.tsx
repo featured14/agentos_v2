@@ -35,16 +35,19 @@ export function Field({
 }: {
   label: string;
   help?: string;
-  inline?: boolean;
+  /** "cells": label and control are placed directly in the parent grid. */
+  inline?: boolean | "cells";
   children: (id: string, describedBy?: string) => ReactNode;
 }) {
   const id = useId();
   return (
     <div
       className={
-        inline
-          ? "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 whitespace-nowrap"
-          : "flex min-w-0 flex-1 flex-col gap-2"
+        inline === "cells"
+          ? "contents"
+          : inline
+            ? "grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 whitespace-nowrap"
+            : "flex min-w-0 flex-1 flex-col gap-2"
       }
     >
       <Label

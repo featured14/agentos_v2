@@ -1,12 +1,11 @@
-import { Plus } from "lucide-react";
+import { MessageSquare, Pencil, Plus } from "lucide-react";
 import { runtimes } from "../shared/runtimes";
 import type { ChatAgent } from "../shared/shell";
 import { useAvatarAsset } from "./avatar-asset";
-import { Avatar, AvatarFallback, AvatarImage } from "./components/ui/avatar";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
 import { Button } from "./ui/controls";
-import { agentColour } from "./ui/feedback";
+import { AgentAvatar } from "./ui/feedback";
 
 function AgentCard({
   agent,
@@ -25,35 +24,35 @@ function AgentCard({
     <Card
       role="region"
       aria-label={agent.name}
-      className="min-w-0 items-center gap-3 p-4 text-center"
+      className="relative min-w-0 items-center gap-4 px-4 pt-10 pb-4 text-center"
     >
-      <Avatar className="size-20" aria-hidden="true">
-        {avatar && <AvatarImage src={avatar} alt="" className="object-cover" />}
-        <AvatarFallback
-          className="text-2xl font-semibold"
-          style={{ color: agentColour(agent.color) }}
+      <Badge variant="success" className="absolute top-3 right-3">
+        Active
+      </Badge>
+      <AgentAvatar name={agent.name} color={agent.color} src={avatar} />
+      <div className="flex w-full min-w-0 flex-col items-center gap-2">
+        <h2
+          className="w-full truncate text-base leading-tight font-semibold"
+          title={agent.name}
         >
-          {Array.from(agent.name)[0]?.toLocaleUpperCase()}
-        </AvatarFallback>
-      </Avatar>
-      <h2
-        className="w-full truncate text-base font-semibold"
-        title={agent.name}
-      >
-        {agent.name}
-      </h2>
-      <Badge variant="success">Active</Badge>
-      <div className="flex flex-wrap justify-center gap-1">
-        <Badge variant="outline">
-          {agent.runtime ? runtimes[agent.runtime].label : "No runtime"}
-        </Badge>
-        <Badge variant="outline">{agent.effort ?? "Default"} effort</Badge>
+          {agent.name}
+        </h2>
+        <div className="flex flex-wrap justify-center gap-1.5">
+          <Badge variant="secondary">
+            {agent.runtime ? runtimes[agent.runtime].label : "No runtime"}
+          </Badge>
+          <Badge variant="outline" className="capitalize">
+            {agent.effort ?? "Default"} effort
+          </Badge>
+        </div>
       </div>
-      <div className="mt-auto flex flex-wrap justify-center gap-2 pt-2">
-        <Button size="sm" variant="outline" onClick={edit}>
+      <div className="mt-auto grid w-full grid-cols-2 gap-2 pt-2">
+        <Button size="sm" variant="secondary" onClick={edit}>
+          <Pencil />
           Edit
         </Button>
         <Button size="sm" onClick={chat}>
+          <MessageSquare />
           Chat
         </Button>
       </div>
@@ -73,8 +72,9 @@ export function AgentsGrid({
   chat(agent: ChatAgent): void;
 }) {
   return (
-    <div className="@container p-4 sm:p-8">
-      <div className="grid auto-rows-fr grid-cols-1 gap-4 @sm:grid-cols-2 @2xl:grid-cols-3 @3xl:grid-cols-4">
+    <div className="@container p-6">
+      {/* Columns never grow past 16rem, so a sparse grid stays left-aligned. */}
+      <div className="grid auto-rows-fr grid-cols-[minmax(0,16rem)] gap-4 @md:grid-cols-[repeat(2,minmax(0,16rem))] @2xl:grid-cols-[repeat(3,minmax(0,16rem))] @3xl:grid-cols-[repeat(4,minmax(0,16rem))]">
         {agents.map((agent) => (
           <AgentCard
             key={agent.id}
@@ -84,19 +84,19 @@ export function AgentsGrid({
           />
         ))}
         {add && (
-          <Card className="min-h-60 p-0">
+          <Card className="border-dashed bg-transparent p-0 shadow-none">
             <Button
               variant="ghost"
-              className="h-full w-full flex-1 flex-col gap-3 rounded-xl text-base"
+              className="h-full w-full flex-1 flex-col gap-4 rounded-xl py-8 text-muted-foreground hover:text-foreground"
               onClick={add}
             >
               <span
-                className="grid size-20 place-items-center rounded-full border border-dashed text-muted-foreground"
+                className="grid size-20 place-items-center rounded-full border border-dashed bg-muted/40"
                 aria-hidden="true"
               >
-                <Plus className="size-7" />
+                <Plus className="size-6" />
               </span>
-              Add agent
+              <span className="text-sm font-medium">Add agent</span>
             </Button>
           </Card>
         )}

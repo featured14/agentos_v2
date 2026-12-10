@@ -33,7 +33,8 @@ export function AccessStep({
       <div className="row spread">
         <strong>Workspace folders</strong>
         <Button
-          variant="outline"
+          variant="ghost"
+          size="sm"
           disabled={picking || folders.length >= 32}
           onClick={pick}
         >

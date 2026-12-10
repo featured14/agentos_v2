@@ -1,4 +1,4 @@
-import { Bot, Lock } from "lucide-react";
+import { Lock } from "lucide-react";
 import { runtimes, type Draft } from "../shared/draft";
 import { Field, Input } from "./ui/controls";
 import { Choice, ModelFields } from "./model-fields";
@@ -7,13 +7,8 @@ import {
   type Account,
   type RuntimeState,
 } from "../shared/runtimes";
-import { Avatar, Notice, agentColour } from "./ui/feedback";
+import { AgentAvatar, Notice, agentColour } from "./ui/feedback";
 import type { PickedFolder } from "./access-step";
-
-import {
-  Avatar as PreviewAvatar,
-  AvatarFallback,
-} from "./components/ui/avatar";
 import { ColourPicker } from "./colour-picker";
 import { PersonaEditor } from "./persona-editor";
 import { markdownStyles, SafeMarkdown } from "./safe-markdown";
@@ -29,34 +24,34 @@ export function IdentityStep({
   invalid: boolean;
 }) {
   return (
-    <div className="stack">
-      <div className="flex flex-wrap items-start gap-3">
-        <PreviewAvatar size="lg" aria-hidden="true">
-          <AvatarFallback
-            className="text-background"
-            style={{ backgroundColor: agentColour(draft.color) }}
-          >
-            <Bot className="size-5" />
-          </AvatarFallback>
-        </PreviewAvatar>
-        <Field label="Name">
-          {(id) => (
-            <Input
-              id={id}
-              name="agent-name"
-              maxLength={100}
-              value={draft.name}
-              aria-invalid={invalid || undefined}
-              aria-describedby={invalid ? "setup-error" : undefined}
-              onChange={(e) => update({ name: e.currentTarget.value })}
-              placeholder="e.g. Mira"
-            />
-          )}
-        </Field>
-        <ColourPicker
-          value={draft.color}
-          change={(color) => update({ color })}
+    <div className="flex flex-col gap-6">
+      <div className="flex items-center gap-6">
+        <AgentAvatar
+          name={draft.name}
+          color={draft.color}
+          className="size-24 text-3xl"
         />
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
+          <Field label="Name">
+            {(id) => (
+              <Input
+                id={id}
+                name="agent-name"
+                maxLength={100}
+                className="max-w-sm"
+                value={draft.name}
+                aria-invalid={invalid || undefined}
+                aria-describedby={invalid ? "setup-error" : undefined}
+                onChange={(e) => update({ name: e.currentTarget.value })}
+                placeholder="e.g. Mira"
+              />
+            )}
+          </Field>
+          <ColourPicker
+            value={draft.color}
+            change={(color) => update({ color })}
+          />
+        </div>
       </div>
       <Field
         label="Persona prompt (optional)"
@@ -97,10 +92,10 @@ export function RuntimeStep({
       });
   }
   return (
-    <div className="stack">
-      <div className="grid grid-cols-2 gap-3">
+    <div className="flex flex-col gap-4">
+      <div className="grid grid-cols-[5rem_minmax(0,1fr)_5rem_minmax(0,1fr)] items-center gap-x-4 gap-y-4">
         <Choice
-          inline
+          inline="cells"
           label="Runtime"
           value={draft.runtime}
           options={Object.entries(runtimes)
@@ -112,21 +107,21 @@ export function RuntimeStep({
           }}
         />
         <Choice
-          inline
+          inline="cells"
           label="Account"
           value={current?.id ?? ""}
           options={candidates.map((a) => ({ id: a.id, label: a.label }))}
           change={(id) => choose(candidates.find((a) => a.id === id))}
         />
+        <ModelFields
+          inline="cells"
+          models={current?.models ?? []}
+          choice={draft}
+          change={update}
+        />
       </div>
-      <ModelFields
-        inline
-        models={current?.models ?? []}
-        choice={draft}
-        change={update}
-      />
       {(!current || current.modelError) && (
-        <p className="small muted">
+        <p className="text-sm text-muted-foreground">
           {current?.models.length
             ? "Showing the last known models. Refresh the catalog in Settings."
             : "Connect an account with an available model catalog in Settings to continue."}
@@ -148,28 +143,37 @@ export function ReviewStep({
   account?: Account;
 }) {
   return (
-    <div className="stack">
-      <dl className="summary">
+    <div className="flex flex-col gap-4">
+      <dl className="divide-y rounded-lg border text-sm">
         {[
           [
             "Identity",
-            <span className="row">
-              <Avatar color={draft.color} />
-              <strong>{draft.name}</strong> · {draft.color}
+            <span className="flex items-center gap-3">
+              <AgentAvatar
+                name={draft.name}
+                color={draft.color}
+                className="size-8 text-sm"
+              />
+              <span className="font-medium">{draft.name}</span>
+              <span className="font-mono text-xs text-muted-foreground">
+                {agentColour(draft.color)}
+              </span>
             </span>,
           ],
           [
             "Persona",
-            <div
-              className={`${markdownStyles} min-w-0 break-words`}
-              aria-label="Persona preview"
-            >
-              {draft.persona ? (
-                <SafeMarkdown>{draft.persona}</SafeMarkdown>
-              ) : (
-                "No custom persona"
-              )}
-            </div>,
+            draft.persona ? (
+              <div
+                className={`${markdownStyles} max-h-64 min-w-0 overflow-y-auto rounded-md border bg-muted/30 px-3 py-2 break-words`}
+                aria-label="Persona preview"
+                role="region"
+                tabIndex={0}
+              >
+                <SafeMarkdown breaks>{draft.persona}</SafeMarkdown>
+              </div>
+            ) : (
+              <span className="text-muted-foreground">No custom persona</span>
+            ),
           ],
           [
             "Runtime",
@@ -181,21 +185,26 @@ export function ReviewStep({
           ],
           [
             "File access",
-            <>
-              {draft.fullAccess ? "Full access" : "Workspace only"} · Agent home
-              (read &amp; write)
+            <div className="flex flex-col gap-1">
+              <span>
+                {draft.fullAccess ? "Full access" : "Workspace only"} · Agent
+                home (read &amp; write)
+              </span>
               {folders.map(({ id, path, mode }) => (
-                <p key={id}>
+                <span key={id} className="font-mono text-xs break-all">
                   {path} ({mode === "read" ? "read only" : "read & write"})
-                </p>
+                </span>
               ))}
-            </>,
+            </div>,
           ],
           ["Network", "Always-on public web access"],
         ].map(([label, value], index) => (
-          <div className="summary-row" key={index}>
-            <dt>{label}</dt>
-            <dd>{value}</dd>
+          <div
+            className="grid grid-cols-[7rem_minmax(0,1fr)] items-baseline gap-4 px-4 py-3"
+            key={index}
+          >
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="min-w-0">{value}</dd>
           </div>
         ))}
       </dl>

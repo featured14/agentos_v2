@@ -264,6 +264,7 @@ export function Wizard({
               {step === 1 && (
                 <AvatarStep
                   agentId={draft.edit?.agentId}
+                  name={draft.name}
                   slots={slots.current}
                   color={draft.color}
                   busy={picking}
