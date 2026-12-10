@@ -150,6 +150,12 @@ export function Wizard({
     if (focusOnOpen.current === "name")
       document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
   }, [step]);
+  const refocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (busy) return;
+    refocus.current?.focus({ preventScroll: true });
+    refocus.current = null;
+  }, [busy]);
   function open(section: number) {
     if (section === step) return;
     setError("");
@@ -239,14 +245,14 @@ export function Wizard({
       return;
     }
     // The sections go inert while saving, so nothing typed meanwhile is
-    // lost; a failed save puts focus back where it was.
+    // lost; a failed save puts focus back where it was, once they are not.
     const before = document.activeElement;
-    if (!(await save()) && before instanceof HTMLElement)
-      before.focus({ preventScroll: true });
+    await save(before instanceof HTMLElement ? before : null);
   }
-  /** Activates or saves the agent; true once it did. */
-  async function save(): Promise<boolean> {
-    if (blocked || !bindingReady) return false;
+  /** Activates or saves the agent. If that fails, focus goes back to
+   *  `restore` once the dialog is no longer busy. */
+  async function save(restore: HTMLElement | null = null) {
+    if (blocked || !bindingReady) return;
     const candidate = {
       ...draft,
       avatars: Object.fromEntries(
@@ -264,25 +270,24 @@ export function Wizard({
     const input = validate.safeParse({ ...candidate, revisionId });
     if (!input.success) {
       setError("Review the agent settings and try again.");
-      return false;
+      return;
     }
     lastAttempt.current = { settings, revisionId };
+    refocus.current = restore;
     setBusy(true);
     setWorking(true);
     try {
       const result = await window.shell.activate(input.data);
       if ("agent" in result) {
+        refocus.current = null;
         activated(result.agent);
-        return true;
-      }
-      setError(result.error);
+      } else setError(result.error);
     } catch {
       setError("Activation is unavailable. Try again.");
     } finally {
       setBusy(false);
       setWorking(false);
     }
-    return false;
   }
 
   const errorNote = (

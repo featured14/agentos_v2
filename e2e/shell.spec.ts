@@ -1125,6 +1125,29 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         );
       cspErrors.length = 0;
       await capture("09f-edit-runtime", app!);
+      // A failed save keeps the dialog open and puts focus back.
+      await app!.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => unknown;
+        const handlers = (
+          ipcMain as unknown as { _invokeHandlers: Map<string, Handler> }
+        )._invokeHandlers;
+        const original = handlers.get("shell:activate")!;
+        handlers.set("shell:activate", async () => {
+          handlers.set("shell:activate", original);
+          return { error: "Fixture save failure." };
+        });
+      });
+      await section("Identity").click();
+      const nameField = page.getByRole("textbox", {
+        name: "Name",
+        exact: true,
+      });
+      await nameField.focus();
+      await page.keyboard.press("Enter");
+      await expect(editDialog.getByRole("alert")).toHaveText(
+        "Fixture save failure.",
+      );
+      await expect(nameField).toBeFocused();
       // Hold the save in the main process: meanwhile the sections are out of
       // reach, so nothing typed during the save is lost.
       await app!.evaluate(({ ipcMain }) => {
