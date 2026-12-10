@@ -119,20 +119,42 @@ export function memoryService(output: string, root: string) {
     );
     return work;
   }
+  // Reads in flight, and the removal reads wait for. A removal runs with
+  // no read in flight, so no read can reopen a store between the reader
+  // letting go of it and the writer deleting it.
+  const reading = new Set<Promise<unknown>>();
+  let removing: Promise<unknown> = Promise.resolve();
+  async function readLane<T>(op: Operation) {
+    for (let gate = removing; ; gate = removing) {
+      await gate.catch(() => {});
+      if (gate === removing) break;
+    }
+    // A store the writer has not created or migrated yet is read there.
+    const work = reader.send<T>(op).catch(() => writer.send<T>(op));
+    reading.add(work);
+    void work.finally(() => reading.delete(work)).catch(() => {});
+    return work;
+  }
   async function send<T = unknown>(op: Operation): Promise<T> {
     if (stopped) throw new Error("Memory is stopped");
     if (op.kind === "remove") {
-      // The reader lets go of the files before the writer deletes them.
-      await reader.send(op).catch(() => {});
-      return writer.send<T>(op);
+      const removal = removing
+        .catch(() => {})
+        .then(async () => {
+          await Promise.allSettled([...reading]);
+          // The reader lets go of the files before the writer deletes them.
+          await reader.send(op).catch(() => {});
+          return writer.send<T>(op);
+        });
+      removing = removal;
+      return removal;
     }
     if (!reads.has(op.kind)) return writer.send<T>(op);
     const read =
       op.kind === "view" && op.request.kind === "health"
         ? { ...op, engine: await writer.send<ViewEngine>({ kind: "engine" }) }
         : op;
-    // A store the writer has not created or migrated yet is read there.
-    return reader.send<T>(read).catch(() => writer.send<T>(read));
+    return readLane<T>(read);
   }
   async function recall(who: Identity, query: string, prior: string) {
     let timer: ReturnType<typeof setTimeout> | undefined;

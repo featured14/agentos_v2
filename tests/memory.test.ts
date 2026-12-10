@@ -451,6 +451,12 @@ describe("memory", () => {
         source: "message:" + who.turnId + ":user",
       }),
     ).toMatchObject({ entry: { content: "canary [private]" } });
+    // A malformed message ID finds nothing; it is never sent on.
+    expect(
+      await tools.call(turn(who), "history_get", {
+        source: "message:" + "a".repeat(36) + ":user",
+      }),
+    ).toEqual({ entry: null });
     await expect(
       tools.call(turn({ ...who, origin: "untrusted" }), "history_get", {
         source: "message:" + who.turnId + ":user",

@@ -195,6 +195,34 @@ describe("chat history pages", () => {
       expect(await search("the of and")).toEqual([]);
     });
   });
+
+  it("never narrows away a message the exact match would find", async () => {
+    await withAgents(1, async (storage, [agentId]) => {
+      // JavaScript lowercases the Kelvin sign to "k" and the dotted capital
+      // I to "i" (plus a combining dot); SQLite's lower() leaves both.
+      await record(storage, agentId!, turn(1, { prompt: "300 \u212aELVIN" }));
+      await record(storage, agentId!, turn(2, { prompt: "Take a TAX\u0130" }));
+      // A clock change can leave a reply stamped before its prompt.
+      await record(
+        storage,
+        agentId!,
+        turn(3, {
+          prompt: "Clock skew canary",
+          text: "Clock skew reply",
+          sentAt: Date.parse("2026-12-20T12:00:00Z"),
+          repliedAt: Date.parse("2026-12-18T12:00:00Z"),
+        }),
+      );
+      const search = (query: string, extra = {}) =>
+        storage.chatSearch(agentId!, { query, limit: 10, ...extra });
+      expect(await search("kelvin")).toHaveLength(1);
+      expect(await search("taxi")).toHaveLength(1);
+      const skewed = async (extra: object) =>
+        (await search("clock skew", extra)).map((hit) => hit.date.slice(0, 10));
+      expect(await skewed({ since: "2026-12-19" })).toEqual(["2026-12-20"]);
+      expect(await skewed({ until: "2026-12-19" })).toEqual(["2026-12-18"]);
+    });
+  });
 });
 
 describe("a long chat", () => {

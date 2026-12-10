@@ -161,6 +161,36 @@ it("reads views from the writer until it has created and migrated the store", as
   // under the same ID starts empty.
   await service.call({ kind: "remove", agentId: who.agentId });
   expect((await library()).memories).toHaveLength(0);
+  // Views racing a removal never reopen the deleted store: after it, a new
+  // store under the same ID shows only what was saved since.
+  await service.call({
+    kind: "tool",
+    who,
+    name: "memory_save",
+    args: {
+      title: "Old fact",
+      content: "An old fact to forget.",
+      kind: "fact",
+    },
+  });
+  await library();
+  const racing = Array.from({ length: 8 }, () => library());
+  const removed = service.call({ kind: "remove", agentId: who.agentId });
+  const after = Array.from({ length: 8 }, () => library());
+  await Promise.all([...racing, removed, ...after]);
+  for (const view of await Promise.all(after))
+    expect(view.memories).toHaveLength(0);
+  await service.call({
+    kind: "tool",
+    who,
+    name: "memory_save",
+    args: { title: "New fact", content: "A new fact to keep.", kind: "fact" },
+  });
+  expect(
+    (await library()).memories.map(
+      (memory) => (memory as { title: string }).title,
+    ),
+  ).toEqual(["New fact"]);
   // Health reports the writer's embedder, not the reader's.
   expect(
     await service.call({

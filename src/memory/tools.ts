@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { HistoryReader } from "../shared/chat";
 import { allOrigins, defineTool, type ToolSpec } from "../tools/catalogue";
 import {
@@ -47,7 +48,7 @@ export function memoryTools(
       };
     }
     const match = /^message:([a-f0-9-]{36}):(user|assistant)$/.exec(source);
-    if (!match) return { entry: null };
+    if (!match || !z.uuid().safeParse(match[1]).success) return { entry: null };
     const turn = await history.turn(match[1]!);
     return {
       entry: turn

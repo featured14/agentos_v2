@@ -99,23 +99,28 @@ function searchTurns(
 ) {
   const terms = queryTerms(safeText(query));
   if (!terms.length) return [];
-  // SQL narrows the scan to turns whose raw text holds every term; the exact
-  // check below runs on the redacted text. Only ASCII terms are pushed down
-  // (SQLite's lower() folds ASCII only) and never the words redaction itself
-  // inserts, so the narrowing cannot drop a real hit.
+  // SQL narrows the scan to turns that could match; the exact check below
+  // runs on the redacted text. It must never drop a real hit, so only ASCII
+  // terms are pushed down, never the words redaction itself inserts, and the
+  // text is folded at least as far as JavaScript folds it to ASCII: SQLite's
+  // lower() folds ASCII only, and the only other characters JavaScript
+  // lowercases to ASCII are the Kelvin sign (to "k") and the dotted capital
+  // I (to "i" and a combining dot).
   const pushed = terms.filter(
     (term) =>
       /^[a-z0-9]+$/.test(term) && !["private", "redacted"].includes(term),
   );
+  const folded = `lower(replace(replace(json_extract(data, '$.prompt') || char(10) || json_extract(data, '$.text'), '\u212a', 'k'), '\u0130', 'i'))`;
+  // Either message of a turn may fall in the date range; the turn's two
+  // times are not assumed to be in order.
+  const times = (pick: "max" | "min") =>
+    `${pick}(json_extract(data, '$.sentAt'), json_extract(data, '$.repliedAt'))`;
   const filters = [
     "agent_id = ?",
     remembered,
-    ...(since ? ["json_extract(data, '$.repliedAt') >= ?"] : []),
-    ...(until ? ["json_extract(data, '$.sentAt') < ?"] : []),
-    ...pushed.map(
-      () =>
-        "instr(lower(json_extract(data, '$.prompt') || char(10) || json_extract(data, '$.text')), ?) > 0",
-    ),
+    ...(since ? [`${times("max")} >= ?`] : []),
+    ...(until ? [`${times("min")} < ?`] : []),
+    ...pushed.map(() => `instr(${folded}, ?) > 0`),
   ];
   const rows = db
     .prepare(

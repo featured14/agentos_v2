@@ -302,8 +302,9 @@ export function ChatPanel({
     const target = document.querySelector<HTMLElement>(
       `[data-turn-id="${reveal.turnId}"]`,
     );
-    // An older reply: load earlier pages until it is there.
-    if (!target && before !== null && older !== "error") {
+    // An older reply: load earlier pages until it is there. After a failed
+    // page the reveal waits for "Try again".
+    if (!target && before !== null) {
       if (older === "idle") void loadOlder.current();
       return;
     }
