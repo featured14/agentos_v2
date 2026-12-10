@@ -3,6 +3,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
 } from "@playwright/test";
 import {
   mkdir,
@@ -48,6 +49,53 @@ async function expectBackground(app: ElectronApplication) {
     windows: [{ visible: false, focused: false }],
     dockVisible: false,
   });
+}
+
+// The agent cards sit centred in the main area, and the Active badge is out of
+// flow: every card's avatar starts at the card's own top border and padding.
+async function expectAgentsLayout(main: Locator) {
+  const grid = main.locator('[data-slot="card"]').first().locator("..");
+  await expect
+    .poll(() =>
+      grid.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        const left = box.left + parseFloat(style.paddingLeft);
+        const right = box.right - parseFloat(style.paddingRight);
+        const cards = Array.from(element.children, (child) =>
+          child.getBoundingClientRect(),
+        );
+        const start = Math.min(...cards.map((card) => card.left));
+        const end = Math.max(...cards.map((card) => card.right));
+        return Math.round(Math.abs(start - left - (right - end)));
+      }),
+    )
+    .toBeLessThanOrEqual(1);
+  const offsets = await main
+    .getByRole("region", { name: /./ })
+    .evaluateAll((cards) =>
+      cards.map((card) => {
+        const avatar = card.querySelector('[data-slot="avatar"]')!;
+        const badge = card.querySelector('[data-slot="badge"]') as HTMLElement;
+        const style = getComputedStyle(card);
+        const top = () =>
+          avatar.getBoundingClientRect().top - card.getBoundingClientRect().top;
+        const withBadge = top();
+        badge.style.display = "none";
+        const withoutBadge = top();
+        badge.style.display = "";
+        return {
+          withBadge,
+          withoutBadge,
+          expected:
+            parseFloat(style.borderTopWidth) + parseFloat(style.paddingTop),
+        };
+      }),
+    );
+  for (const offset of offsets) {
+    expect(offset.withBadge).toBe(offset.withoutBadge);
+    expect(offset.withBadge).toBeCloseTo(offset.expected, 1);
+  }
 }
 
 const coverage = {
@@ -622,12 +670,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           ),
         )
         .toBe(1);
+      await expectAgentsLayout(page.getByRole("main"));
+      await capture("08a-agents-sidebar", app!);
     });
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.mouse.move(600, 400);
     await expect
       .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
       .toBe(48);
+    await expectAgentsLayout(page.getByRole("main"));
     await capture("08-agents", app);
     await test.step("opens the same chat and width from the Agents list", async () => {
       await card.getByRole("button", { name: "Chat", exact: true }).click();
@@ -726,6 +777,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         .getByRole("region", { name: /./ });
       await showAgents(["Atlas", "Nova"]);
       await expect(cards).toHaveCount(3);
+      await expectAgentsLayout(reopened.getByRole("main"));
       await capture("10-agents-3", app!);
       const widths = await cards.evaluateAll((elements) =>
         elements.map((element) => element.getBoundingClientRect().width),
@@ -741,6 +793,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         "Juniper with a very long agent name",
       ]);
       await expect(cards).toHaveCount(5);
+      await expectAgentsLayout(reopened.getByRole("main"));
       await capture("11-agents-5", app!);
       await reopened
         .getByRole("complementary", { name: "AgentOS sidebar" })
@@ -758,7 +811,12 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           ),
         )
         .toBe(256);
+      await expectAgentsLayout(reopened.getByRole("main"));
       await capture("12-agents-5-sidebar", app!);
+      await showAgents(["Atlas", "Nova"]);
+      await expect(cards).toHaveCount(3);
+      await expectAgentsLayout(reopened.getByRole("main"));
+      await capture("13-agents-3-sidebar", app!);
     });
   } finally {
     try {
