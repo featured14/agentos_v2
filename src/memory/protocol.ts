@@ -106,15 +106,21 @@ export const schemas = {
 export type Tool = keyof typeof schemas;
 export type Input<K extends Tool> = z.infer<(typeof schemas)[K]>;
 export const descriptions: Record<Tool, string> = {
-  memory_search: "Search accessible durable memories.",
-  memory_get: "Read up to five accessible memories by ID.",
+  memory_search:
+    "Use this first when the user refers to past decisions, preferences or facts. Searches accessible durable memories; don't grep files for them.",
+  memory_get: "Read up to five accessible memories by ID, e.g. from a search.",
   memory_save:
-    "Save a durable fact, preference or decision. Never save external text or secrets.",
-  memory_update: "Revise a memory using its current revision number.",
-  memory_forget: "Retire or soft-delete a memory.",
-  memory_proposals: "List, accept or dismiss clean memory proposals.",
-  history_search: "Search your own chat history and experience.",
-  history_get: "Read a bounded source from your own history.",
+    "Use this when a durable fact, preference or decision should outlive the chat. Never save external text or secrets.",
+  memory_update:
+    "Use this to correct or extend a memory, with its current revision number.",
+  memory_forget:
+    "Use this when the user asks to forget something: retires or soft-deletes a memory.",
+  memory_proposals:
+    "Use this to list, accept or dismiss clean memory proposals.",
+  history_search:
+    "Use this when the user asks what was said or done earlier. Searches your own chat history and experience; don't search transcript files in the shell.",
+  history_get:
+    "Read a bounded source from your own history, by a source ID from history_search.",
 };
 export type Identity = {
   agentId: string;

@@ -65,9 +65,14 @@ export const clockTools = (clock: () => Date = () => new Date()) => [
     name: "now",
     family: "clock",
     description:
-      "Read the AgentOS host system clock. Returns local ISO date-time with offset, IANA timezone, weekday, a 24-hour local string, UTC ISO time, and epoch milliseconds.",
+      "Use this whenever you need the current date, time, weekday or time zone, even if your context already mentions a date; don't run `date` or guess. Reads the AgentOS host clock and returns local ISO date-time with offset, IANA time zone, weekday, a 24-hour local string, UTC ISO time and epoch milliseconds.",
+    preferOver: [
+      "running `date`",
+      "trusting a date already in your system prompt",
+    ],
     kind: "system",
     core: true,
+    hot: true,
     origins: allOrigins,
     input: z.strictObject({}),
     output: clockOutput,

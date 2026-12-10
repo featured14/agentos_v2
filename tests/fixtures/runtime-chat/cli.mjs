@@ -15,7 +15,13 @@ if (process.env.AGENTOS_EXPECT_SANDBOX === "1") {
 const args = process.argv.slice(2);
 const claude = args.includes("--print");
 const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
-const prompt = fs.readFileSync(0, "utf8");
+const fullPrompt = fs.readFileSync(0, "utf8");
+// Bridged turns start with the app's generated tool preamble; the fixture's
+// commands are the rest. AGENTOS_EXPECT_PROMPT still sees the whole prompt.
+const prompt = fullPrompt.replace(
+  /^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/,
+  "",
+);
 // Runs without ever producing output, e.g. to crash its host meanwhile.
 if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));
 // Leaves a helper running after this CLI exits, detached from its tree.
@@ -32,7 +38,7 @@ if (prompt === "daemon" || prompt === "daemon-stdio") {
   fs.writeFileSync(process.env.AGENTOS_HELPER_PID_FILE, String(helper.pid));
 }
 if (process.env.AGENTOS_EXPECT_PROMPT !== undefined)
-  assert.equal(prompt, process.env.AGENTOS_EXPECT_PROMPT);
+  assert.equal(fullPrompt, process.env.AGENTOS_EXPECT_PROMPT);
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 const flag = (name, value) => {
   const index = args.indexOf(name);
@@ -98,7 +104,7 @@ if (/\btools-contract$/.test(prompt)) {
     const servers = args.filter((arg) => arg.startsWith("mcp_servers."));
     assert.equal(servers.length, 1);
     const match =
-      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=(\[[^\]]*\]),env_vars=(\[[^\]]*\])\}$/.exec(
+      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=(\[[^\]]*\]),env_vars=(\[[^\]]*\]),omit_tools_from=\["deferred"\]\}$/.exec(
         servers[0],
       );
     assert(match);
@@ -134,6 +140,10 @@ if (/\btools-contract$/.test(prompt)) {
   if (process.env.AGENTOS_EXPECT_TOOLS !== undefined)
     assert.deepEqual(names, process.env.AGENTOS_EXPECT_TOOLS.split(","));
   assert(names.includes("now"));
+  // Hot tools ask Claude to load them up front (Codex: per server, above).
+  assert.deepEqual(list.tools.find((tool) => tool.name === "now")._meta, {
+    "anthropic/alwaysLoad": true,
+  });
   const call = (name, args) => {
     const [, result] = rpc([
       { method: "initialize", params: { protocolVersion: "2024-11-05" } },

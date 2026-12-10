@@ -13,6 +13,15 @@ import {
 } from "./protocol";
 import type { MemoryService } from "./service";
 
+/** Shell habits a memory tool replaces, for the tool-use preamble. */
+const preferOver: Partial<Record<Tool, readonly string[]>> = {
+  memory_search: ["grepping files for past decisions or preferences"],
+  history_search: ["searching transcript or log files"],
+};
+
+/** The most used memory tools load up front; the rest may be deferred. */
+const hot = new Set<Tool>(["memory_search", "memory_get"]);
+
 /** The memory family: memory and own-history tools, served by the kernel's
  *  memory engine and the agent's chat history. */
 export function memoryTools(
@@ -122,8 +131,10 @@ export function memoryTools(
     name,
     family: "memory",
     description: descriptions[name],
+    preferOver: preferOver[name],
     kind: "system" as const,
     core: false,
+    hot: hot.has(name),
     // Which origins may call it, by the memory store's own rule.
     origins: allOrigins.filter((origin) => visible({ origin }, name)),
     input: schemas[name],

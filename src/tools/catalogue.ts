@@ -17,11 +17,18 @@ export type ToolSpec<
 > = {
   name: string;
   family: string;
+  /** Says when to use the tool, and which shell habit it replaces. */
   description: string;
+  /** Shell commands or habits this tool replaces, e.g. "`date`". They feed
+   *  the tool-use preamble, so keep each one short. */
+  preferOver?: readonly string[];
   /** System tools have no outside credential; connectors use an account. */
   kind: "system" | "connector";
   /** Every agent has a core tool on every turn, with no grant. */
   core: boolean;
+  /** Loaded up front on every turn where it is visible, never deferred
+   *  behind a runtime's tool search: core tools and the most used families. */
+  hot: boolean;
   origins: readonly Origin[];
   input: I;
   output?: O;
@@ -57,14 +64,43 @@ export class ToolCatalogue {
     );
   }
 
+  private specs(context: ToolContext) {
+    return [...this.tools.values()].filter((spec) =>
+      this.visible(context, spec),
+    );
+  }
+
   list(context: ToolContext) {
-    return [...this.tools.values()]
-      .filter((spec) => this.visible(context, spec))
-      .map(({ name, description, input }) => ({
-        name,
-        description,
-        inputSchema: z.toJSONSchema(input, { io: "input" }),
-      }));
+    // Registration order and static text only: the list stays byte-stable
+    // across turns so the runtimes' prompt caches hit.
+    return this.specs(context).map(({ name, description, input, hot }) => ({
+      name,
+      description,
+      inputSchema: z.toJSONSchema(input, { io: "input" }),
+      // Claude Code defers MCP tools behind its tool search unless a tool
+      // asks to load up front. Codex only has a per-server switch, which its
+      // runtime adapter sets, and ignores this.
+      ...(hot && { _meta: { "anthropic/alwaysLoad": true } }),
+    }));
+  }
+
+  /** The runtime-neutral tool-use preamble for one turn, generated from the
+   *  tools that turn can see (never from the persona). Empty without tools. */
+  preamble(context: ToolContext) {
+    const specs = this.specs(context);
+    if (!specs.length) return "";
+    return [
+      "<agentos_tools>",
+      "Use the tools of the `agentos` server first. Use the shell only when no AgentOS tool fits.",
+      ...specs.flatMap(({ name, preferOver }) =>
+        preferOver?.length
+          ? [`- Call \`${name}\` instead of ${preferOver.join(" or ")}.`]
+          : [],
+      ),
+      "</agentos_tools>",
+      "",
+      "",
+    ].join("\n");
   }
 
   async call(context: ToolContext, name: string, args: unknown) {
