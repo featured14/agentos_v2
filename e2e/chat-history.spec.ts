@@ -285,3 +285,64 @@ test(
     }
   },
 );
+
+test(
+  "the chat composer converts and suggests Slack emoji",
+  coverage,
+  async ({}, info) => {
+    const directory = await mkdtemp(join(tmpdir(), "agentos-emoji-"));
+    let app = await launch(directory);
+    try {
+      const first = await app.firstWindow();
+      await expect(
+        first.getByRole("heading", { name: "Connect a runtime first" }),
+      ).toBeVisible();
+      await seed(first);
+      await app.close();
+
+      app = await launch(directory);
+      const page = await app.firstWindow();
+      await page.getByRole("button", { name: "Open Mira" }).click();
+      const chat = page.getByRole("region", { name: "Conversation with Mira" });
+      const input = chat.getByRole("textbox", { name: "Message Mira" });
+      const suggestions = chat.getByRole("listbox", {
+        name: "Emoji suggestions",
+      });
+      await input.pressSequentially(":) ");
+      await expect(input).toHaveValue("🙂 ");
+      await input.press("ControlOrMeta+z");
+      await expect(input).toHaveValue(":) ");
+
+      await input.fill("");
+      await input.pressSequentially(":ro");
+      const option = suggestions.getByRole("option", {
+        name: ":rofl:",
+        exact: true,
+      });
+      await expect(option).toBeVisible();
+      await page.screenshot({ path: info.outputPath("chat-emoji-popup.png") });
+      await input.press("ArrowDown");
+      await expect(option).toHaveAttribute("aria-selected", "true");
+      await input.press("Tab");
+      await expect(input).toHaveValue("🤣");
+      await expect(input).toBeFocused();
+      await expect(suggestions).toBeHidden();
+
+      await input.fill("");
+      await input.pressSequentially(":tad");
+      await expect(suggestions).toBeVisible();
+      await input.press("Enter");
+      await expect(input).toHaveValue("🎉");
+      await expect(
+        chat.getByRole("article", { name: "Message from you" }),
+      ).toHaveCount(0);
+
+      await input.fill("");
+      await input.pressSequentially(":tada:");
+      await expect(input).toHaveValue("🎉");
+    } finally {
+      await app.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

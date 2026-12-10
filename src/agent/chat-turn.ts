@@ -218,6 +218,7 @@ export async function runTurn({
         context: { agentId, revisionId, cwd },
         prompt:
           (!sessionId && config.persona ? config.persona + "\n\n" : "") +
+          "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
           toolPreamble +
           (recalled?.prompt ?? "") +
           prompt,

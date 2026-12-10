@@ -18,10 +18,9 @@ const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
 const fullPrompt = fs.readFileSync(0, "utf8");
 // Bridged turns start with the app's generated tool preamble; the fixture's
 // commands are the rest. AGENTOS_EXPECT_PROMPT still sees the whole prompt.
-const prompt = fullPrompt.replace(
-  /^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/,
-  "",
-);
+const prompt = fullPrompt
+  .replace("You may use emojis (Unicode or :shortcodes:) sparingly.\n\n", "")
+  .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "");
 // Runs without ever producing output, e.g. to crash its host meanwhile.
 if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));
 // Leaves a helper running after this CLI exits, detached from its tree.

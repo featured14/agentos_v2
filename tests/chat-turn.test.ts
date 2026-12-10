@@ -290,11 +290,16 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
   const prepare = vi.fn<SandboxPrepare>(async ({ env }) => ({
     env: {
       ...env,
-      // The generated tool preamble comes first on every bridged turn, and
+      // The generated tool preamble precedes recall and user text, and
       // lists the memory tools only while memory is on.
       AGENTOS_EXPECT_PROMPT: recalls
-        ? preamble(memoryLines) + recalled.prompt + prompt
-        : preamble([]) + prompt,
+        ? "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
+          preamble(memoryLines) +
+          recalled.prompt +
+          prompt
+        : "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
+          preamble([]) +
+          prompt,
     },
     launch: ({ bin, args }) => ({
       bin: process.execPath,
@@ -372,7 +377,9 @@ it("serves the core now tool to an agent without memory and records the call in 
       AGENTOS_EXPECT_TOOLS: "now",
       // The persona stays as written; the tool preamble follows it.
       AGENTOS_EXPECT_PROMPT:
-        "You are Atlas.\n\n" + preamble([]) + "tools-contract",
+        "You are Atlas.\n\nYou may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
+        preamble([]) +
+        "tools-contract",
     },
   });
   const { events } = await turn(services, "tools-contract", {

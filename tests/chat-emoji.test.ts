@@ -1,0 +1,73 @@
+import { expect, it } from "vitest";
+import {
+  emojiQuery,
+  matchEmoji,
+  replaceShortcodes,
+  typedEmoji,
+} from "../src/renderer/emoji/shortcodes";
+
+it.each([
+  [":)", "🙂"],
+  [":D", "😄"],
+  [";)", "😉"],
+  [":(", "😞"],
+  [":P", "😛"],
+  ["<3", "❤️"],
+  [":'(", "😢"],
+])("converts %s only after a typed space", (face, emoji) => {
+  expect(typedEmoji(face, face.length, face.slice(-1))).toBeUndefined();
+  expect(typedEmoji(face + " tail", face.length + 1, " ")).toEqual({
+    start: 0,
+    replacement: emoji + " ",
+  });
+});
+
+it("resolves full shortcodes and aliases without touching code or URLs", () => {
+  expect(
+    replaceShortcodes(
+      ":tada: :rofl: :rolling_on_the_floor_laughing: :+1: :unknown:",
+    ),
+  ).toBe("🎉 🤣 🤣 👍 :unknown:");
+  expect(typedEmoji("hi :tada:!", 9, ":")).toEqual({
+    start: 3,
+    replacement: "🎉",
+  });
+  const literal =
+    "`:) :tada:`\n\n~~~text\n:) :tada:\n~~~~\n\n    :tada:\nhttps://example.test/:tada:";
+  expect(replaceShortcodes(literal + "\n:tada:")).toBe(literal + "\n🎉");
+  for (const text of [
+    "`:) ",
+    "~~~\n:) ",
+    "    :) ",
+    "https://example.test/:) ",
+  ]) {
+    expect(typedEmoji(text, text.length, " ")).toBeUndefined();
+  }
+  for (const text of [
+    "`:tada:",
+    "~~~\n:tada:",
+    "https://example.test/:tada:",
+  ]) {
+    expect(typedEmoji(text, text.length, ":")).toBeUndefined();
+  }
+});
+
+it("finds the shortcode at the caret and puts prefix matches before substring matches", () => {
+  expect(emojiQuery("hey :ro!", 7)).toEqual({ start: 4, query: "ro" });
+  for (const text of [":r", "`code :ro", "https://example.test/:ro", "\\:ro"]) {
+    expect(emojiQuery(text, text.length)).toBeUndefined();
+  }
+  const names = matchEmoji("ro").map((emoji) => emoji.name);
+  expect(names).toContain("rofl");
+  expect(names.some((name) => name.startsWith("ro"))).toBe(true);
+  const mixed = matchEmoji("rolling").map((emoji) => emoji.name);
+  expect(mixed).toEqual(
+    expect.arrayContaining([
+      "rolling_on_the_floor_laughing",
+      "face_with_rolling_eyes",
+    ]),
+  );
+  expect(mixed.indexOf("rolling_on_the_floor_laughing")).toBeLessThan(
+    mixed.indexOf("face_with_rolling_eyes"),
+  );
+});

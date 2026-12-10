@@ -36,7 +36,8 @@ import {
   useReduceMotion,
 } from "./lib/motion";
 import { cn } from "./lib/utils";
-import { Textarea } from "./components/ui/textarea";
+import { ChatEmojiInput } from "./chat-emoji-input";
+import { replaceShortcodes } from "./emoji/shortcodes";
 import {
   Tooltip,
   TooltipContent,
@@ -150,7 +151,7 @@ const ChatTurn = memo(function ChatTurn({
         <div
           className={`${bubble} whitespace-pre-wrap bg-[color-mix(in_srgb,var(--secondary)_92%,var(--primary))]`}
         >
-          {turn.prompt}
+          {replaceShortcodes(turn.prompt)}
         </div>
       </article>
       <article
@@ -180,7 +181,7 @@ const ChatTurn = memo(function ChatTurn({
           {turn.text && (
             <Grow>
               <div className={`${bubble} ${markdownStyles}`}>
-                <SafeMarkdown>{turn.text}</SafeMarkdown>
+                <SafeMarkdown emoji>{turn.text}</SafeMarkdown>
               </div>
             </Grow>
           )}
@@ -592,26 +593,12 @@ export function ChatPanel({
           </p>
         </Reveal>
         <div className="rounded-xl border border-[color-mix(in_srgb,var(--input)_79%,var(--muted-foreground))] bg-card p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
-          <Textarea
-            ref={composer}
-            rows={2}
-            maxLength={65536}
-            value={draft}
-            aria-label={`Message ${agent.name}`}
-            placeholder={`Message ${agent.name}…`}
-            className="max-h-[136px] min-h-[52px] resize-none border-0 px-1.5 py-1 text-sm leading-[21px] shadow-none focus-visible:ring-0 dark:bg-transparent"
-            onChange={(event) => chat.draftChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (
-                event.key !== "Enter" ||
-                event.shiftKey ||
-                event.nativeEvent.isComposing ||
-                event.keyCode === 229
-              )
-                return;
-              event.preventDefault();
-              event.currentTarget.form?.requestSubmit();
-            }}
+          <ChatEmojiInput
+            key={agent.id}
+            composer={composer}
+            draft={draft}
+            label={`Message ${agent.name}`}
+            change={chat.draftChange}
           />
           {files.length > 0 && (
             <div className="flex flex-wrap gap-1 px-1 text-xs">
