@@ -157,7 +157,7 @@ export function RuntimeSettings({
                 key={runtime}
                 aria-label={title}
               >
-                <div className="row justify-center">
+                <div className="flex items-center justify-between gap-3">
                   <h3>{title}</h3>
                   <Badge tone={detected?.version ? "pass" : "warning"}>
                     {detected?.version ? `v${detected.version}` : "Unavailable"}

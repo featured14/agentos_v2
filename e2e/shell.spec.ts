@@ -158,9 +158,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
             Math.abs(
               title.y + title.height / 2 - (version.y + version.height / 2),
             ) <= 1 &&
+            Math.abs(title.x - (bounds.x + 17)) <= 1 &&
             Math.abs(
-              (title.x + version.x + version.width) / 2 -
-                (bounds.x + bounds.width / 2),
+              version.x + version.width - (bounds.x + bounds.width - 17),
             ) <= 1
           );
         })
