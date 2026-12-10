@@ -182,7 +182,11 @@ test(
       .getByRole("region", { name: "Agents" })
       .getByRole("button", { name: "Agents", exact: true });
     const memory = sidebar.getByRole("button", {
-      name: "Memory · Coming later",
+      name: "Memory",
+      exact: true,
+    });
+    const tasks = sidebar.getByRole("button", {
+      name: "Tasks · Coming later",
     });
     const background = (target: Locator) =>
       target.evaluate((element) => getComputedStyle(element).backgroundColor);
@@ -236,8 +240,8 @@ test(
         "rgba(0, 0, 0, 0)",
       ]);
       expect(await background(memory)).toBe("rgba(0, 0, 0, 0)");
-      await memory.hover();
-      expect(await samples(memory), `${mode}: disabled Memory`).toEqual([
+      await tasks.hover();
+      expect(await samples(tasks), `${mode}: disabled Tasks`).toEqual([
         "rgba(0, 0, 0, 0)",
       ]);
     }
@@ -281,16 +285,16 @@ test(
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
     for (const item of ["Tasks", "Memory", "Settings", "System"]) {
-      const settings = item === "Settings";
+      const live = item === "Settings" || item === "Memory";
       await nav
         .getByRole("button", {
-          name: settings ? item : `${item} · Coming later`,
+          name: live ? item : `${item} · Coming later`,
           exact: true,
         })
         .locator("svg")
         .hover();
       await expect(page.getByRole("tooltip")).toHaveText(
-        settings ? item : `${item} · Later`,
+        live ? item : `${item} · Later`,
       );
       await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
       await expect(

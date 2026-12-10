@@ -19,8 +19,8 @@ the current native session are skipped. The recall log records candidates,
 scores, injected revisions, prompt text, estimated tokens and latency. A recall
 that misses the deadline is logged as skipped and never counts toward dedupe.
 The backend accepts a per-turn `noMemory` flag. Opted-out turns use a separate
-native session binding and are excluded from memory history tools. No renderer
-controls are part of this milestone.
+native session binding and are excluded from memory history tools. The renderer views are described in
+[memory-ui.md](memory-ui.md).
 
 ## Runtime bridge and permissions
 
