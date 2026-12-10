@@ -406,11 +406,13 @@ when Seatbelt is absent or the enclosing sandbox prevents nesting.
 Set `AGENTOS_REQUIRE_SEATBELT=1` on the host to make a skipped enforcement
 check a test failure instead.
 
-**Runtime canary.** `tests/runtime-canary.test.ts` runs the installed Codex
-and Claude CLIs under the real profile (workspace mode, a throwaway data folder
-per test in `~/.agentos-runtime-canary`, removed afterwards). It is opt-in: set
-`AGENTOS_RUNTIME_CANARY=1` on an unconfined macOS host with network access,
-otherwise it skips. Without credentials it checks that each CLI resolves,
+**Runtime canary.** `canary/runtime.test.ts` (`npm run canary:runtime`) runs
+the installed Codex and Claude CLIs under the real profile (workspace mode, a
+throwaway data folder per test in `~/.agentos-runtime-canary`, removed
+afterwards). Like every canary in `canary/` it is opt-in: it is not a `test:*`
+script, so unit runs and the merge queue never start it. Run it on an
+unconfined macOS host with network access (agent shells cannot nest Seatbelt
+and fail with `sandbox_apply: Operation not permitted`). Without credentials it checks that each CLI resolves,
 connects and passes TLS by expecting the provider's own rejection of a
 dummy key (Codex `401 Unauthorized` from both `api.openai.com` and the
 ChatGPT backend on `chatgpt.com`, Claude `Invalid API key`). It also counts
@@ -431,7 +433,10 @@ in the environment. Run folders older than an hour (left by a killed run) are
 deleted when the suite starts; the canary folder must be a plain directory
 owned by the user, never a symlink. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
 `AGENTOS_CANARY_CODEX_MODEL` and `AGENTOS_CANARY_CLAUDE_MODEL` override the
-defaults (`~/.local/bin/<cli>`, `gpt-5.6-luna`, `claude-haiku-5-5`).
+defaults (`~/.local/bin/<cli>`, `gpt-5.6-luna`, `claude-haiku-5-5`). The
+setup and the credential guard live in `canary/fixtures.ts`, shared with the
+tools canary (`docs/tools.md`); `tests/canary.test.ts` checks the guard in the
+unit suite, including the `/System/Volumes/Data` spelling on macOS.
 
 ## Data trust and coordination
 

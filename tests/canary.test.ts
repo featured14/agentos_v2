@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { canaryCredential, canaryRoot } from "./fixtures/canary";
+import { canaryCredential, canaryRoot } from "../canary/fixtures";
 
 let root: string;
 afterEach(() => rm(root, { recursive: true, force: true }));

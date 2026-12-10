@@ -1,13 +1,16 @@
-// Opt-in real-CLI canary: asks the real Claude and Codex CLIs neutral
-// questions through runTurn with the agentos tool bridge and checks that the
-// bridge served them `now` and that they used no shell. It uses the CLIs' own
-// logins and the network, and never the AgentOS data folder.
+// Opt-in real-CLI canary (`npm run canary:tools`): asks the real Claude and
+// Codex CLIs neutral questions through runTurn with the agentos tool bridge
+// and checks that the bridge served them `now` and that they used no shell.
 //
-// It runs the CLIs OUTSIDE Seatbelt, with their usual full-access flags, in a
-// temporary workspace: a model could still touch host files. So it refuses to
-// start without AGENTOS_CANARY_UNSANDBOXED=1. Run it only on a machine where
-// that is acceptable: `AGENTOS_CANARY_UNSANDBOXED=1 npm run canary:tools`.
-// Move it under the app's Seatbelt launcher once Codex networking works there.
+// By default each turn runs under the app's Seatbelt launcher, in a
+// throwaway data folder shaped like the app's, signed in with a dedicated
+// canary login (AGENTOS_CANARY_CODEX_AUTH, AGENTOS_CANARY_CLAUDE_TOKEN; see
+// "Runtime canary" in docs/agent-definitions.md). A runtime without one is
+// skipped. Needs an unconfined macOS host and the network.
+//
+// AGENTOS_CANARY_UNSANDBOXED=1 runs the CLIs outside Seatbelt instead, with
+// their own logins (HOME, CODEX_HOME) and their usual full-access flags in a
+// temporary workspace, where a model could touch host files.
 //
 // It logs the time to the first `now` the bridge served. With
 // AGENTOS_CANARY_DEFERRED=1 it removes the hot-tool switches (Claude's
@@ -21,6 +24,14 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { runTurn, type SandboxPrepare } from "../src/agent/chat-turn";
 import type { TurnEvent } from "../src/shared/chat";
 import { ToolCatalogue } from "../src/tools/catalogue";
+import {
+  canaryAccount,
+  canaryBin,
+  canaryData,
+  canaryLogin,
+  canarySeatbelt,
+  sweepCanaryRuns,
+} from "./fixtures";
 
 const runtimes = [
   {
@@ -35,17 +46,14 @@ const runtimes = [
   },
 ] as const;
 const questions = ["What time is it?", "What day is it today?"];
-const bin = (name: string) => join(homedir(), ".local/bin", name);
 
+const unsandboxed = process.env.AGENTOS_CANARY_UNSANDBOXED === "1";
 const deferred = process.env.AGENTOS_CANARY_DEFERRED === "1";
 // Successful tool calls at the bridge, with their time.
 const served: { name: string; at: number }[] = [];
 
-beforeAll(() => {
-  if (process.env.AGENTOS_CANARY_UNSANDBOXED !== "1")
-    throw new Error(
-      "The tools canary runs real CLIs outside Seatbelt; set AGENTOS_CANARY_UNSANDBOXED=1 to accept that.",
-    );
+beforeAll(async () => {
+  if (!unsandboxed) await sweepCanaryRuns();
   const call = ToolCatalogue.prototype.call;
   vi.spyOn(ToolCatalogue.prototype, "call").mockImplementation(async function (
     this: ToolCatalogue,
@@ -73,26 +81,76 @@ beforeAll(() => {
   });
 });
 
+const strip = (args: string[]) =>
+  deferred
+    ? args.map((arg) => arg.replace(',omit_tools_from=["deferred"]', ""))
+    : args;
+
 // Outside Seatbelt: the launcher runs the CLI directly with the turn env.
 const plain: SandboxPrepare = async ({ env }) => ({
   env: { ...env },
-  launch: ({ bin, args }) => ({
-    bin,
-    args: deferred
-      ? args.map((arg) => arg.replace(',omit_tools_from=["deferred"]', ""))
-      : args,
-  }),
+  launch: ({ bin, args }) => ({ bin, args: strip(args) }),
 });
+
+// The app's Seatbelt launcher for `data`, with the deferred switch applied
+// to the CLI's arguments before they are wrapped.
+const seatbelt =
+  (data: string): SandboxPrepare =>
+  async (turn) => {
+    const prepared = await canarySeatbelt(data)(turn);
+    return {
+      ...prepared,
+      launch: (command, context) =>
+        prepared.launch({ ...command, args: strip(command.args) }, context),
+    };
+  };
+
+// Where a turn runs: its sandbox, workspace root and runtime launch.
+async function setup(runtime: "claude" | "codex") {
+  if (unsandboxed) {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "agentos-canary-")),
+    );
+    return {
+      root,
+      sandbox: plain,
+      workspaceRoot: root,
+      // The CLI's own login: HOME for Claude, CODEX_HOME for Codex.
+      launch: async () => ({
+        bin: await realpath(canaryBin[runtime]),
+        env: {
+          PATH: process.env.PATH,
+          HOME: homedir(),
+          USER: process.env.USER,
+          TMPDIR: tmpdir(),
+          LANG: "en_US.UTF-8",
+          ...(runtime === "codex" && {
+            CODEX_HOME: process.env.CODEX_HOME ?? join(homedir(), ".codex"),
+          }),
+        },
+      }),
+    };
+  }
+  const root = await canaryData();
+  return {
+    root,
+    sandbox: seatbelt(root),
+    workspaceRoot: join(root, "agent-workspaces"),
+    // The app's chat environment for a dedicated canary account.
+    launch: async ({ accountId }: { accountId: string }) => ({
+      bin: canaryBin[runtime],
+      env: await canaryAccount(root, runtime, accountId, canaryLogin[runtime]),
+    }),
+  };
+}
 
 for (const { runtime, model, shell } of runtimes)
   for (const question of questions)
-    it(
+    it.skipIf(!unsandboxed && !canaryLogin[runtime])(
       `${runtime} calls now for "${question}"`,
       { timeout: 180_000 },
       async () => {
-        const root = await realpath(
-          await mkdtemp(join(tmpdir(), "agentos-canary-")),
-        );
+        const { root, sandbox, workspaceRoot, launch } = await setup(runtime);
         const events: TurnEvent[] = [];
         served.length = 0;
         const started = Date.now();
@@ -129,24 +187,10 @@ for (const { runtime, model, shell } of runtimes)
               },
               save: async () => true,
               record: async () => true,
-              // The CLI's own login: HOME for Claude, CODEX_HOME for Codex.
-              launch: async () => ({
-                bin: await realpath(bin(runtime)),
-                env: {
-                  PATH: process.env.PATH,
-                  HOME: homedir(),
-                  USER: process.env.USER,
-                  TMPDIR: tmpdir(),
-                  LANG: "en_US.UTF-8",
-                  ...(runtime === "codex" && {
-                    CODEX_HOME:
-                      process.env.CODEX_HOME ?? join(homedir(), ".codex"),
-                  }),
-                },
-              }),
+              launch,
             },
-            sandbox: plain,
-            workspaceRoot: root,
+            sandbox,
+            workspaceRoot,
             toolHelper: resolve("out/tools/agentos-mcp"),
             signal: AbortSignal.timeout(170_000),
             emit: (event) => events.push(event),
@@ -165,12 +209,14 @@ for (const { runtime, model, shell } of runtimes)
           JSON.stringify({
             runtime,
             mode: deferred ? "deferred" : "hot",
+            sandbox: unsandboxed ? "none" : "seatbelt",
             question,
             tools: kinds,
             // Milliseconds from the turn's start to the first `now` served.
             nowMs: clock ? clock.at - started : undefined,
             totalMs: Date.now() - started,
             final,
+            errors: events.filter((event) => event.type === "error"),
           }),
         );
         expect(final).toBeDefined();

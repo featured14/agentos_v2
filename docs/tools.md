@@ -99,21 +99,26 @@ Tool calls show in the reply trace as `mcp__agentos__<tool>` on every runtime
   family rules, `now` with fixed clocks and time zones.
 - `tests/runtime-adapter.test.ts`: the shared capability contract per runtime
   adapter with the fake CLI (`prompt: tools-contract`).
-- `canary/tools.test.ts` (opt-in,
-  `AGENTOS_CANARY_UNSANDBOXED=1 npm run canary:tools`): asks the real Claude
-  and Codex CLIs "What time is it?" and "What day is it today?" through
+- `canary/tools.test.ts` (opt-in, `npm run canary:tools`): asks the real
+  Claude and Codex CLIs "What time is it?" and "What day is it today?" through
   `runTurn` with the bridge and asserts the bridge served `now` on each turn
-  and no shell ran. It runs the CLIs outside Seatbelt with their full-access
-  flags (a model could touch host files), so it refuses to start without that
-  variable; it moves under the Seatbelt launcher once Codex networking works
-  there. It uses the CLIs' own logins (`HOME`,
-  `CODEX_HOME`) and the network, a temporary workspace and no AgentOS data.
+  and no shell ran. By default each turn runs under the app's Seatbelt
+  launcher in a throwaway data folder shaped like the app's
+  (`~/.agentos-runtime-canary/run-*`, removed afterwards), signed in with the
+  runtime canary's dedicated logins (`AGENTOS_CANARY_CODEX_AUTH`,
+  `AGENTOS_CANARY_CLAUDE_TOKEN`, see "Runtime canary" in
+  `docs/agent-definitions.md`); a runtime without one is skipped. It needs an
+  unconfined macOS host and the network. `AGENTOS_CANARY_UNSANDBOXED=1` runs
+  the CLIs outside Seatbelt instead, with their own logins (`HOME`,
+  `CODEX_HOME`) and full-access flags in a temporary workspace, where a model
+  could touch host files.
   It logs the time to the first `now` the bridge served; `AGENTOS_CANARY_DEFERRED=1` drops
   the hot-tool switches to measure the deferred path. A shell command Codex
   runs inside its `exec` tool does not always show in its JSON stream, so the
   no-shell check can miss one there.
-  Models: `AGENTOS_CANARY_CLAUDE_MODEL`, `AGENTOS_CANARY_CODEX_MODEL`. It is
-  not a `test:*` script, so unit runs and the merge queue never start it.
+  Models: `AGENTOS_CANARY_CLAUDE_MODEL`, `AGENTOS_CANARY_CODEX_MODEL`; CLIs:
+  `AGENTOS_CANARY_CLAUDE_BIN`, `AGENTOS_CANARY_CODEX_BIN`. It is not a
+  `test:*` script, so unit runs and the merge queue never start it.
 - `e2e/tools.spec.ts`: a Codex and a Claude turn through the fake CLI that call
   `now` and show it in the trace. It launches the e2e app with
   `AGENTOS_E2E_FAKE_CHAT=1`, which uses the fixture CLI as the runtime and an
