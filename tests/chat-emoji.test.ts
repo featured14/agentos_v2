@@ -104,3 +104,10 @@ it("keeps URLs right after punctuation literal", () => {
     expect(emojiQuery(draft, draft.length)).toBeUndefined();
   }
 });
+
+it("keeps a fence whose info string has a line separator", () => {
+  const fence = "~~~lang\u2028note\n:tada:\n~~~";
+  expect(replaceShortcodes(fence + "\n:tada:")).toBe(fence + "\n🎉");
+  const draft = "~~~lang\u2028note\n:tada:";
+  expect(typedEmoji(draft, draft.length, ":")).toBeUndefined();
+});

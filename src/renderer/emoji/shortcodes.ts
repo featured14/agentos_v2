@@ -4,14 +4,15 @@ const names = Object.keys(shortcodes);
 const emojiFor = (name: string) =>
   Object.hasOwn(shortcodes, name) ? shortcodes[name] : undefined;
 
-// Keep literal code and URL text intact. For a live draft, unclosed backticks
+// Keep literal code and URL text intact. Lines end at "\n" only, as in
+// Markdown (not at U+2028). For a live draft, unclosed backticks
 // and fences also protect everything after the opening delimiter.
 // Each pattern starts once per line or per run of scheme characters, so long
 // unbroken text is scanned in linear time; a URL's range may include the
 // punctuation right before its scheme ("...https://").
 function protectedRanges(text: string) {
   return text.matchAll(
-    /^ {0,3}(?=[^\n\r\u2028\u2029]*\r?\n)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?^ {0,3}\1[`~]*[ \t]*(?=\n|$)|[\s\S]*$)|^(?: {4}|\t)[^\n]*|(?<![\\`])(`+)(?!`)(?:[\s\S]*?(?<!`)\2(?!`)|[\s\S]*$)|(?:(?<![a-z\d+.-])[\d+.-]*[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>`]+/gim,
+    /(?<![^\n]) {0,3}(?=[^\n]*\n)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?(?<![^\n]) {0,3}\1[`~]*[ \t]*(?![^\n])|[\s\S]*$)|(?<![^\n])(?: {4}|\t)[^\n]*|(?<![\\`])(`+)(?!`)(?:[\s\S]*?(?<!`)\2(?!`)|[\s\S]*$)|(?:(?<![a-z\d+.-])[\d+.-]*[a-z][a-z\d+.-]*:\/\/|www\.)[^\s<>`]+/gi,
   );
 }
 
