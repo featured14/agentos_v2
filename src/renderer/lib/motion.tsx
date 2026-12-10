@@ -8,14 +8,7 @@ import {
   type Transition,
   type Variants,
 } from "motion/react";
-import {
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ReactNode,
-} from "react";
-import { cn } from "./utils";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 /* Shared motion tokens for the renderer: short, soft and never bouncy.
    Interactive transitions (view changes, wizard steps, glides, the morph) are
@@ -134,111 +127,17 @@ export const slide: Variants = {
   center: { opacity: 1, x: 0, transition: spring },
 };
 
-/** A motion.div for AnimatePresence children. It goes inert while it exits,
- *  so a control that is fading out can't be focused or clicked. */
+/** A motion.div for AnimatePresence children. While it exits it is inert and
+ *  hidden from assistive technology, so a control that is fading out can't
+ *  be focused, clicked or found, even while the next view fades in over it. */
 export function Presence(props: HTMLMotionProps<"div">) {
   const present = useIsPresent();
-  return <motion.div inert={!present} {...props} />;
-}
-
-type Layer = { id: string; view: string; node: ReactNode };
-
-/** Main views: the new one rises in over the old one, which fades out (inert)
- *  in the same grid cell, so a click answers at once without layout jumps.
- *  Not AnimatePresence: its exit waits on every motion element inside the
- *  view and could leave a busy view on screen. A leaving view goes when its
- *  fade ends, or after 400 ms at the latest. Each `id` is one visit. */
-export function CrossFade({
-  id,
-  view,
-  className,
-  layerClassName,
-  children,
-}: {
-  id: string;
-  /** Exposed as data-view on the view's layer. */
-  view: string;
-  className?: string;
-  layerClassName?: string;
-  children: ReactNode;
-}) {
-  const [leaving, setLeaving] = useState<Layer[]>([]);
-  const [first] = useState(id);
-  const last = useRef<Layer>({ id, view, node: children });
-  if (last.current.id !== id) {
-    const previous = last.current;
-    setLeaving((items) => [
-      ...items.filter((item) => item.id !== previous.id),
-      previous,
-    ]);
-  }
-  last.current = { id, view, node: children };
-  const drop = (gone: string) =>
-    setLeaving((items) => items.filter((item) => item.id !== gone));
-  // One keyed list, so the view that starts leaving keeps its DOM and state.
-  return (
-    <div className={cn(stack, className)}>
-      {[
-        ...leaving.map((item) => (
-          <ViewLayer
-            key={item.id}
-            view={item.view}
-            className={layerClassName}
-            leave={() => drop(item.id)}
-          >
-            {item.node}
-          </ViewLayer>
-        )),
-        <ViewLayer
-          key={id}
-          view={view}
-          className={layerClassName}
-          enter={id !== first}
-        >
-          {children}
-        </ViewLayer>,
-      ]}
-    </div>
-  );
-}
-
-function ViewLayer({
-  view,
-  className,
-  enter,
-  leave,
-  children,
-}: {
-  view: string;
-  className?: string;
-  enter?: boolean;
-  /** Set while the view leaves: called once it has faded out. */
-  leave?: () => void;
-  children: ReactNode;
-}) {
-  const done = useRef(leave);
-  done.current = leave;
-  const leaving = !!leave;
-  useEffect(() => {
-    if (!leaving) return;
-    const timer = setTimeout(() => done.current?.(), 400);
-    return () => clearTimeout(timer);
-  }, [leaving]);
   return (
     <motion.div
-      data-view={view}
-      inert={leaving}
-      className={cn(layer, className)}
-      initial={enter ? rise.initial : false}
-      animate={leaving ? { opacity: 0, transition: quickExit } : rise.animate}
-      transition={spring}
-      // Only the fade-out ends a leaving view, not a late enter.
-      onAnimationComplete={(target) => {
-        if ((target as { opacity?: number }).opacity === 0) done.current?.();
-      }}
-    >
-      {children}
-    </motion.div>
+      inert={!present}
+      aria-hidden={!present || undefined}
+      {...props}
+    />
   );
 }
 

@@ -40,13 +40,14 @@ export type Morph = {
 // Cards fade up one after another and glide to a new place when the grid
 // changes; "position" keeps the text crisp (no scale correction). The card a
 // dialog morphs from or into also scales. A card that is leaving goes inert,
-// so its buttons can't be used while it fades. The radius is a motion style,
+// so its buttons can't be used (or found) while it fades. The radius is a motion style,
 // so Motion corrects it while the card scales.
 function useCardMotion({ layoutId, active, landed }: Morph) {
   const present = useIsPresent();
   const reduce = useReduceMotion();
   return {
     inert: !present,
+    "aria-hidden": !present || undefined,
     variants: staggerItem,
     ...(landed && { initial: false }),
     exit: "exit",
