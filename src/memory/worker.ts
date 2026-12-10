@@ -21,15 +21,53 @@ export type Operation =
   | { kind: "list"; who: Identity }
   | { kind: "logs"; who: Identity; limit: number; turns?: string[] }
   | { kind: "engine" }
-  | ({ kind: "view" } & ViewInput)
+  | ({ kind: "view"; engine?: ReturnType<Store["engine"]> } & ViewInput)
   | { kind: "remove"; agentId: string }
   | { kind: "close" };
 
+const config = workerData as { root?: unknown; lane?: unknown } | undefined;
 const port = parentPort;
-if (!port || typeof workerData !== "string")
+if (
+  !port ||
+  typeof config?.root !== "string" ||
+  (config.lane !== "write" && config.lane !== "read")
+)
   throw new Error("Missing memory worker configuration");
-const embed = embedder(join(__dirname, "inference.js"));
-const store = new Store(workerData, embed);
+const lane = config.lane;
+// One writer serves turns (recall, tools, logs) and every write. A second,
+// read-only worker serves the Memory page, so a heavy view never queues in
+// front of a turn's recall.
+const embed =
+  lane === "write" ? embedder(join(__dirname, "inference.js")) : undefined;
+const store = new Store(config.root, embed, lane === "read");
+async function read(op: Operation) {
+  switch (op.kind) {
+    case "view":
+      return memoryView(
+        {
+          list: (who) => store.list(who),
+          logs: (who, limit, turns) => store.logs(who, limit, turns),
+          profile: (who) => store.profile(who),
+          revisions: (who, id) => store.revisions(who, id),
+          // The writer owns the embedder and reports it with the request.
+          engine: () => op.engine ?? store.engine(),
+        },
+        op,
+      );
+    case "revisions":
+      return store.revisions(op.who, op.id);
+    case "list":
+      return store.list(op.who);
+    case "logs":
+      return store.logs(op.who, op.limit, op.turns);
+    case "remove":
+      return store.release(op.agentId);
+    case "close":
+      return store.close();
+    default:
+      throw new Error("Not a read");
+  }
+}
 async function execute(op: Operation) {
   switch (op.kind) {
     case "tool":
@@ -74,7 +112,10 @@ let tail = Promise.resolve();
 port.on("message", ({ id, op }: { id: number; op: Operation }) => {
   tail = tail.then(async () => {
     try {
-      port.postMessage({ id, value: await execute(op) });
+      port.postMessage({
+        id,
+        value: await (lane === "read" ? read(op) : execute(op)),
+      });
     } catch {
       port.postMessage({ id, error: true });
     }

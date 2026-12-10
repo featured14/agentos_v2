@@ -5,8 +5,9 @@ React shell → sandboxed preload → Electron kernel (main process)
                                      ├─ window, preload IPC routing, startup checks
                                      ├─ credentials (safeStorage), runtime accounts
                                      ├─ storage worker thread → SQLite (only writer)
-                                     ├─ memory worker thread → memory store, Memory page views
+                                     ├─ memory writer thread → recall, memory tools, every memory write
                                      │     └─ embedder child (nice 10)
+                                     ├─ memory reader thread → Memory page views (read-only)
                                      └─ process supervisor
                                           ├─ IPC → agent host A (POSIX group A)
                                           │         ├─ chat turns, recall, agentos MCP bridge

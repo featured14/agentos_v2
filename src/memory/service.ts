@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { MemoryActivity } from "../shared/memory";
 import type { Operation } from "./worker";
-import type { Recall } from "./store";
+import type { Recall, Store } from "./store";
+
+type ViewEngine = ReturnType<Store["engine"]>;
 import { safeText, type Identity } from "./protocol";
 
 const writes: Record<string, MemoryActivity["operation"] | undefined> = {
@@ -12,47 +14,20 @@ const writes: Record<string, MemoryActivity["operation"] | undefined> = {
   memory_forget: "forget",
 };
 
-export function memoryService(output: string, root: string) {
+/** Memory page reads, served by the read-only lane. */
+const reads = new Set<Operation["kind"]>(["view", "revisions", "list", "logs"]);
+
+/** One memory worker with its own serial queue, started on demand. */
+function lane(output: string, root: string, kind: "write" | "read") {
   let worker: Worker | undefined;
   let sequence = 0;
-  let stopped = false;
   const pending = new Map<
     number,
     { resolve(value: unknown): void; reject(error: Error): void }
   >();
-  const listeners = new Set<(activity: MemoryActivity) => void>();
-  /** Reports an engine operation while it runs, for the Memory activity strip. */
-  function track<T>(
-    operation: MemoryActivity["operation"],
-    agentId: string,
-    work: Promise<T>,
-    outcome: (value: T) => Pick<MemoryActivity, "injected" | "refused">,
-  ) {
-    if (!listeners.size) return work;
-    const id = randomUUID();
-    const started = Date.now();
-    const emit = (
-      value: Omit<MemoryActivity, "id" | "operation" | "agentId">,
-    ) => {
-      for (const listener of listeners)
-        listener({ id, operation, agentId, ...value });
-    };
-    emit({ phase: "started", at: started });
-    work.then(
-      (value) =>
-        emit({
-          phase: "completed",
-          at: Date.now(),
-          latency: Date.now() - started,
-          ...outcome(value),
-        }),
-      () => emit({ phase: "failed", at: Date.now() }),
-    );
-    return work;
-  }
   function start() {
     const current = new Worker(join(output, "memory/worker.js"), {
-      workerData: root,
+      workerData: { root, lane: kind },
     });
     worker = current;
     current.on(
@@ -83,14 +58,81 @@ export function memoryService(output: string, root: string) {
     current.on("exit", fail);
     return current;
   }
-  function send<T = unknown>(op: Operation): Promise<T> {
-    if (stopped) return Promise.reject(new Error("Memory is stopped"));
-    const current = worker ?? start();
-    return new Promise<T>((resolve, reject) => {
-      const id = ++sequence;
-      pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
-      current.postMessage({ id, op });
-    });
+  return {
+    send<T = unknown>(op: Operation): Promise<T> {
+      const current = worker ?? start();
+      return new Promise<T>((resolve, reject) => {
+        const id = ++sequence;
+        pending.set(id, {
+          resolve: resolve as (value: unknown) => void,
+          reject,
+        });
+        current.postMessage({ id, op });
+      });
+    },
+    async stop() {
+      const current = worker;
+      if (!current) return;
+      await this.send({ kind: "close" }).catch(() => {});
+      await current.terminate();
+    },
+  };
+}
+
+/**
+ * The memory engine in two workers over the same stores. The writer is the
+ * only one that creates, migrates or writes a store, and serves turns:
+ * recall, tool calls and recall logs. The reader serves Memory page views
+ * on its own connections, so a heavy view never delays a turn's recall.
+ */
+export function memoryService(output: string, root: string) {
+  const writer = lane(output, root, "write");
+  const reader = lane(output, root, "read");
+  let stopped = false;
+  const listeners = new Set<(activity: MemoryActivity) => void>();
+  /** Reports an engine operation while it runs, for the Memory activity strip. */
+  function track<T>(
+    operation: MemoryActivity["operation"],
+    agentId: string,
+    work: Promise<T>,
+    outcome: (value: T) => Pick<MemoryActivity, "injected" | "refused">,
+  ) {
+    if (!listeners.size) return work;
+    const id = randomUUID();
+    const started = Date.now();
+    const emit = (
+      value: Omit<MemoryActivity, "id" | "operation" | "agentId">,
+    ) => {
+      for (const listener of listeners)
+        listener({ id, operation, agentId, ...value });
+    };
+    emit({ phase: "started", at: started });
+    work.then(
+      (value) =>
+        emit({
+          phase: "completed",
+          at: Date.now(),
+          latency: Date.now() - started,
+          ...outcome(value),
+        }),
+      () => emit({ phase: "failed", at: Date.now() }),
+    );
+    return work;
+  }
+  async function send<T = unknown>(op: Operation): Promise<T> {
+    if (stopped) throw new Error("Memory is stopped");
+    if (op.kind === "remove") {
+      // The reader lets go of the files before the writer deletes them.
+      await reader.send(op).catch(() => {});
+      return writer.send<T>(op);
+    }
+    if (!reads.has(op.kind)) return writer.send<T>(op);
+    const read =
+      op.kind === "view" && op.request.kind === "health"
+        ? { ...op, engine: await writer.send<ViewEngine>({ kind: "engine" }) }
+        : op;
+    // A store the writer has not created or migrated yet is read there.
+    return reader.send<T>(read).catch(() => writer.send<T>(read));
   }
   async function recall(who: Identity, query: string, prior: string) {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -152,12 +194,8 @@ export function memoryService(output: string, root: string) {
     },
     async stop() {
       listeners.clear();
-      if (worker) {
-        const current = worker;
-        await send({ kind: "close" }).catch(() => {});
-        await current.terminate();
-      }
       stopped = true;
+      await Promise.all([writer.stop(), reader.stop()]);
     },
   };
 }

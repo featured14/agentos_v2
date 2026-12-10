@@ -33,8 +33,10 @@ typed shell IPC and never opens a memory database.
 | `revisions` | `agentId`, memory `id`                | the revision trail                                 |
 
 The kernel resolves the agents in view and their turn times (a keyed read,
-not the full transcript); the memory worker gathers and shapes the view next
-to the store (`src/memory/view.ts`). Without an `agentId`, a request covers every enabled main agent. With one, it
+not the full transcript); a read-only memory worker gathers and shapes the
+view next to the store (`src/memory/view.ts`), on its own connections, so a
+heavy view never queues in front of a turn's recall in the writer. Until the
+writer has created and migrated a store, its views are read by the writer. Without an `agentId`, a request covers every enabled main agent. With one, it
 covers that agent's private store and granted scopes only. Records name other
 agents only in the global view. Shared entries appear once, edited through an
 agent that has write access to the scope. Writes reuse `shell:memory`
