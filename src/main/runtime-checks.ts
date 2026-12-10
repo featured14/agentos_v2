@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
-import { access, constants, stat } from "node:fs/promises";
+import { access, constants, readdir, stat } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { seatbeltAvailable } from "../core/seatbelt";
 import { signalGroup } from "../core/process-group";
@@ -30,6 +30,44 @@ export async function findExecutable(name: string) {
       /* Try the next directory. */
     }
   }
+}
+
+/** Where version managers keep each Node version's binary, relative to the
+ *  home folder: a GUI-launched app's PATH usually lacks them. */
+const nodeManagers = [
+  [".nvm/versions/node", "bin/node"],
+  [".local/share/fnm/node-versions", "installation/bin/node"],
+  [".volta/tools/image/node", "bin/node"],
+] as const;
+
+/** A Node binary for the tool bridge helper: the one on PATH, else the
+ *  newest Node 22 or later a version manager installed. */
+export async function findNode(home = homedir(), find = findExecutable) {
+  const onPath = await find("node");
+  if (onPath) return onPath;
+  const found: { version: number[]; path: string }[] = [];
+  for (const [root, binary] of nodeManagers) {
+    const entries = await readdir(join(home, root)).catch(() => []);
+    for (const entry of entries) {
+      const match = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(entry);
+      if (!match || Number(match[1]) < 22) continue;
+      const path = join(home, root, entry, binary);
+      try {
+        await access(path, constants.X_OK);
+        if ((await stat(path)).isFile())
+          found.push({ version: match.slice(1).map(Number), path });
+      } catch {
+        /* Not an installed version. */
+      }
+    }
+  }
+  found.sort(
+    (a, b) =>
+      b.version[0]! - a.version[0]! ||
+      b.version[1]! - a.version[1]! ||
+      b.version[2]! - a.version[2]!,
+  );
+  return found[0]?.path;
 }
 
 function detectVersion(path: string): Promise<string | undefined> {

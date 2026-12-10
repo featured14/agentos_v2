@@ -41,9 +41,11 @@ export class ToolCatalogue {
   private readonly tools = new Map<string, ToolSpec>();
 
   register(specs: readonly ToolSpec[]) {
-    for (const spec of specs)
-      if (this.tools.has(spec.name))
-        throw new Error("Duplicate tool " + spec.name);
+    const names = new Set(this.tools.keys());
+    for (const { name } of specs) {
+      if (names.has(name)) throw new Error("Duplicate tool " + name);
+      names.add(name);
+    }
     for (const spec of specs) this.tools.set(spec.name, spec);
     return this;
   }

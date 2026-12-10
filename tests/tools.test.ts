@@ -45,6 +45,16 @@ describe("tool catalogue", () => {
     expect(
       names(catalogue.list({ who: who(), families: new Set(["test", "x"]) })),
     ).toEqual(["echo"]);
+    // A name repeated within one batch is refused too, before any insert.
+    expect(() =>
+      catalogue.register([
+        echo({ name: "twin" }),
+        echo({ name: "twin", description: "Second." }),
+      ]),
+    ).toThrow("Duplicate tool twin");
+    expect(
+      names(catalogue.list({ who: who(), families: new Set(["test"]) })),
+    ).toEqual(["echo"]);
   });
 
   it("lists and calls a family's tools only when the turn grants it", async () => {

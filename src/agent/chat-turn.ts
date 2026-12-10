@@ -7,7 +7,7 @@ import {
   unavailableRuntimeLaunch,
 } from "../core/runtime-adapter";
 import type { seatbeltLauncher } from "../core/seatbelt";
-import { findExecutable } from "../main/runtime-checks";
+import { findNode } from "../main/runtime-checks";
 import {
   isFollowUp,
   privateSpans,
@@ -142,8 +142,7 @@ export async function runTurn({
     ]);
     const sessionId = await services.session(binding);
     stage = "sandbox launcher";
-    const node =
-      sandbox && toolScript ? await findExecutable("node") : undefined;
+    const node = sandbox && toolScript ? await findNode() : undefined;
     const toolBridge =
       node && toolScript
         ? {

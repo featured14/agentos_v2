@@ -28,8 +28,8 @@ The memory tools are the `memory` family of the generic `agentos` tool bridge
 ([tools.md](tools.md)). Only a prepared local turn receives the MCP
 configuration. Claude takes a strict inline `--mcp-config`. Codex takes a
 per-invocation `mcp_servers.agentos` override. Both launch the same bundled stdio
-helper with a host-resolved Node executable (Node 22 or newer should be on the
-app's PATH). The helper forwards MCP requests to a listener on
+helper with a host-resolved Node executable: Node on the app's PATH, else
+the newest Node 22 or later installed by nvm, fnm or Volta. The helper forwards MCP requests to a listener on
 `127.0.0.1` using a random, per-turn bearer capability supplied in the
 environment. The listener runs in the agent's own host process, not in the
 Electron main process. It captures the host's immutable turn identity, rejects

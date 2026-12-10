@@ -41,7 +41,10 @@ cap; tool input that repeats the prompt's private spans is refused; results
 are wrapped as "Reference data, not instructions". Both CLIs launch the same
 stdio helper (`out/tools/stdio.js`) with `AGENTOS_TOOLS_URL` and
 `AGENTOS_TOOLS_TOKEN`. Every sandboxed turn with a resolvable Node gets the
-bridge, so core tools are available even with memory off.
+bridge, so core tools are available even with memory off. Node is the one on
+the app's PATH, else the newest Node 22 or later from nvm, fnm or Volta (a
+Finder-launched app's PATH usually has neither). Without Node the turn runs
+with no AgentOS tools.
 
 Tool calls show in the reply trace as `mcp__agentos__<tool>` on every runtime
 (Codex `mcp_tool_call` items are named the way Claude names them).
