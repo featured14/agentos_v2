@@ -460,11 +460,17 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       page.locator("video[aria-label='Listening preview']"),
     ).toBeVisible();
     await expect(page.getByText("listening.webm")).toBeVisible();
+    const listeningClip = page.locator("video[aria-label='Listening preview']");
+    const isPaused = () =>
+      listeningClip.evaluate((video: HTMLVideoElement) => video.paused);
     await page.getByRole("button", { name: "Play Listening clip" }).click();
-    await expect(
-      page.getByRole("button", { name: "Pause Listening clip" }),
-    ).toBeVisible();
+    // The preview loops, so the short fixture is still playing here.
+    await expect.poll(isPaused).toBe(false);
     await page.getByRole("button", { name: "Pause Listening clip" }).click();
+    await expect.poll(isPaused).toBe(true);
+    await expect(
+      page.getByRole("button", { name: "Play Listening clip" }),
+    ).toBeVisible();
     await expect(page.getByText("avatar.png")).toBeVisible();
     await capture("04e-avatar-chosen", app);
     await next.click();

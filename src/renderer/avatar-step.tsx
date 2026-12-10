@@ -100,12 +100,14 @@ function UploadSlot({
 }) {
   const id = useId();
   const [over, setOver] = useState(false);
-  const [playing, setPlaying] = useState(false);
+  // Tied to the clip URL so a replaced clip never inherits "playing".
+  const [playingSrc, setPlayingSrc] = useState<string>();
   const clip = useRef<HTMLVideoElement>(null);
   const image = state === "static";
   const name = label(state);
   const saved = useAvatarAsset(slot && !slot.url ? agentId : undefined, state);
   const src = slot?.url ?? saved;
+  const playing = !!src && playingSrc === src;
   const Icon = image ? ImageUp : Film;
   function drop(event: DragEvent) {
     event.preventDefault();
@@ -134,8 +136,9 @@ function UploadSlot({
               ref={clip}
               aria-label={name + " preview"}
               className="size-10 shrink-0 rounded-md bg-muted object-cover"
-              onPlay={() => setPlaying(true)}
-              onPause={() => setPlaying(false)}
+              loop
+              onPlay={() => setPlayingSrc(src)}
+              onPause={() => setPlayingSrc(undefined)}
             />
           ) : (
             <span className="grid size-10 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
