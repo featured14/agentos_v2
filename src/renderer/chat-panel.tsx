@@ -30,12 +30,15 @@ import type { DisplayTurn } from "./chat-state";
 import {
   Fold,
   instant,
+  layer,
   Presence,
   rise,
   Reveal,
+  stack,
   transition,
   useReduceMotion,
 } from "./lib/motion";
+import { cn } from "./lib/utils";
 import { Textarea } from "./components/ui/textarea";
 import {
   Tooltip,
@@ -318,13 +321,16 @@ export function ChatPanel({
       >
         <div
           ref={transcript}
-          className="mx-auto flex min-h-full max-w-[680px] flex-col px-5 pt-6 pb-3"
+          className={cn(
+            stack,
+            "mx-auto min-h-full max-w-[680px] px-5 pt-6 pb-3",
+          )}
         >
-          <AnimatePresence mode="wait" initial={false}>
+          <AnimatePresence initial={false}>
             {history === "loading" ? (
               <motion.p
                 key="loading"
-                className="m-auto text-sm text-muted-foreground"
+                className={cn("m-auto text-sm text-muted-foreground", layer)}
                 role="status"
                 {...rise}
               >
@@ -333,7 +339,10 @@ export function ChatPanel({
             ) : history === "error" ? null : !turns.length ? (
               <Presence
                 key="empty"
-                className="m-auto flex flex-col items-center px-2.5 text-center"
+                className={cn(
+                  "m-auto flex flex-col items-center px-2.5 text-center",
+                  layer,
+                )}
                 {...rise}
               >
                 <Avatar large color={agent.color} />
@@ -347,7 +356,7 @@ export function ChatPanel({
             ) : (
               <Presence
                 key="turns"
-                className="mt-auto flex flex-col gap-[18px]"
+                className={cn("mt-auto flex flex-col gap-[18px]", layer)}
                 {...rise}
               >
                 {/* Turns already there when the list appears don't animate;

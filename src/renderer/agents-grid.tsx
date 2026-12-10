@@ -10,6 +10,7 @@ import { Skeleton } from "./components/ui/skeleton";
 import {
   glide,
   instant,
+  layer,
   morph,
   stagger,
   staggerItem,
@@ -207,7 +208,7 @@ export function AgentsGrid({
   const items = agents.length + (add ? 1 : 0);
   const [container, count] = useColumns();
   return (
-    <div ref={container} className="p-6">
+    <div ref={container} className={cn("p-6", layer)}>
       {/* Columns never grow past 16rem and never outnumber the cards, so
           justify-center centres the occupied columns, not empty tracks. */}
       {count !== undefined && (

@@ -117,10 +117,19 @@ async function expectAgentsLayout(main: Locator) {
 }
 
 // Samples on every frame while `action` runs: the newest main view (the one
-// AnimatePresence brings in), its opacity and vertical offset, and the chat
-// panel's width when it is open.
+// AnimatePresence brings in), its opacity and vertical offset, the chat
+// panel's width when it is open, how many views are on screen and the
+// opacity of the oldest, and whether they all share one layout box.
 async function sampleFrames(page: Page, action: () => Promise<void>) {
-  type Sample = { view: string; opacity: number; y: number; width: number };
+  type Sample = {
+    view: string;
+    opacity: number;
+    y: number;
+    width: number;
+    views: number;
+    oldest: number;
+    aligned: boolean;
+  };
   type Probe = { samples: Sample[]; done: boolean };
   await page.evaluate(() => {
     const probe: Probe = { samples: [], done: false };
@@ -138,6 +147,15 @@ async function sampleFrames(page: Page, action: () => Promise<void>) {
           width:
             document.getElementById("agent-chat")?.getBoundingClientRect()
               .width ?? 0,
+          views: views.length,
+          oldest: Number(getComputedStyle(views[0]!).opacity),
+          aligned: Array.from(views).every(
+            (other) =>
+              other.offsetTop === view.offsetTop &&
+              other.offsetLeft === view.offsetLeft &&
+              other.offsetWidth === view.offsetWidth &&
+              other.offsetHeight === view.offsetHeight,
+          ),
         });
       }
       if (performance.now() - start < 700) requestAnimationFrame(tick);
@@ -304,6 +322,17 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       ).toBe(true);
       expect(settings.some(({ y }) => y > 0.5 && y < 5.5)).toBe(true);
       expect(settings.at(-1)).toMatchObject({ opacity: 1, y: 0 });
+      // The views cross-fade: the new one comes in while the old one is still
+      // fading out (it doesn't wait for it), in exactly the same place.
+      expect(
+        samples.filter(({ view, oldest }) => view !== "settings" && oldest < 1),
+      ).toEqual([]);
+      expect(samples.some(({ views }) => views === 2)).toBe(true);
+      expect(samples.every(({ aligned }) => aligned)).toBe(true);
+      // The new view starts moving in the first frames after it mounts.
+      expect(settings.slice(0, 3).some(({ opacity }) => opacity > 0.02)).toBe(
+        true,
+      );
     });
     await expect(
       page.getByRole("heading", { name: "Accounts", level: 2 }),
@@ -503,11 +532,31 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const dialog = page.getByRole("dialog", { name: "Add agent" });
     const behind = page.locator('[data-slot="sidebar-wrapper"]');
     await test.step("morphs the add card into a modal over the Agents view", async () => {
+      // The dialog content fades in with the morph, not after it.
+      await page.evaluate(() => {
+        const frames: number[] = [];
+        Object.assign(window, { dialogFrames: frames });
+        const start = performance.now();
+        const tick = () => {
+          const content = document.querySelector<HTMLElement>(
+            '[role="dialog"] > div',
+          );
+          if (content) frames.push(Number(getComputedStyle(content).opacity));
+          if (performance.now() - start < 700) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
       await captureSequence(
         "seq-morph-add-open",
         app!,
         () => addAgent.click(),
         600,
+      );
+      const contentFrames = await page.evaluate(
+        () => (window as unknown as { dialogFrames: number[] }).dialogFrames,
+      );
+      expect(contentFrames.slice(0, 3).some((opacity) => opacity > 0.02)).toBe(
+        true,
       );
       await expect(dialog).toHaveAttribute("aria-modal", "true");
       await expect(dialog).toHaveAccessibleDescription(

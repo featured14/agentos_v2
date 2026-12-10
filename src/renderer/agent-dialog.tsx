@@ -127,10 +127,7 @@ export function AgentDialog({
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         exit={{ opacity: 0 }}
-        transition={{
-          duration: morphing ? duration.morph : duration.base,
-          ease,
-        }}
+        transition={{ duration: duration.base, ease }}
         // Keep focus where it is, so Keep editing can return to it.
         onMouseDown={(event) => event.preventDefault()}
         onClick={request}
@@ -148,7 +145,8 @@ export function AgentDialog({
           ? { transition: { layout: morph } }
           : { ...fade, transition: { duration: duration.base, ease } })}
       >
-        {/* The content waits for the panel to grow, and leaves first. */}
+        {/* The content fades in as the panel starts to grow, and leaves
+            first. */}
         <motion.div
           className="flex min-h-0 flex-1 flex-col"
           inert={confirming}
@@ -156,8 +154,7 @@ export function AgentDialog({
           animate={{
             opacity: 1,
             transition: {
-              duration: duration.fast,
-              delay: morphing ? duration.morph * 0.55 : 0,
+              duration: duration.base,
               ease,
             },
           }}

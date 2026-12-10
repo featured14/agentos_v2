@@ -22,7 +22,16 @@ import { AgentsGrid, type Morph } from "./agents-grid";
 import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
 import { trackHover } from "./lib/track-hover";
-import { fade, Presence, rise, Reveal, transition } from "./lib/motion";
+import {
+  fade,
+  layer,
+  Presence,
+  rise,
+  Reveal,
+  stack,
+  transition,
+} from "./lib/motion";
+import { cn } from "./lib/utils";
 
 declare global {
   interface Window {
@@ -215,8 +224,8 @@ function App() {
     setBoot(true);
   }
 
-  // One key per main view: AnimatePresence fades the old view out, then the
-  // new one in. Each visit gets its own key, so coming back to a view that is
+  // One key per main view: the old view fades out while the new one fades in
+  // over it, in the same grid cell. Each visit gets its own key, so coming back to a view that is
   // still fading out mounts it afresh instead of reviving the old one.
   const view = agent ? `agent:${agent.id}` : screen;
   const [visit, setVisit] = useState({ view, count: 0 });
@@ -264,114 +273,123 @@ function App() {
         showAgents={() => setScreen("agents")}
         openAgent={setScreen}
       />
-      <AnimatePresence mode="wait" initial={false}>
-        <Presence
-          key={`${view}#${visit.count}`}
-          data-view={view}
-          className="flex min-h-0 min-w-0 flex-1"
-          {...rise}
-        >
-          {agent ? (
-            <ChatLayout
-              name={agent.name}
-              showAgents={() => setScreen("agents")}
-            >
-              <ChatPanel
-                key={agent.id}
-                agent={agent}
-                chat={chat}
-                openSettings={openSettings}
-              />
-            </ChatLayout>
-          ) : (
-            <SidebarInset className="min-w-0 overflow-hidden">
-              <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <h1>{settings ? "Settings" : "Agents"}</h1>
-                  <p className="small muted">
-                    {settings
-                      ? "Manage this installation."
-                      : "Create and open local chat agents."}
-                  </p>
-                </div>
-              </header>
-              {settings ? (
-                <RuntimeSettings state={runtimeState} load={loadRuntimes} />
-              ) : (
-                <div className="work-body">
-                  <Reveal show={limited || listStatus === "error"}>
-                    <div className="m-4">
-                      <Notice icon={<TriangleAlert />} tone="warning" alert>
-                        <div className="flex flex-wrap items-center justify-between gap-3">
-                          <p>
-                            {listStatus === "error"
-                              ? "The agent registry is unavailable."
-                              : "Agent activation is unavailable until startup checks pass."}
-                          </p>
-                          <Button
-                            variant="outline"
-                            onClick={() => void retry()}
-                          >
-                            Retry checks
-                          </Button>
-                        </div>
-                      </Notice>
-                    </div>
-                  </Reveal>
-                  <AnimatePresence mode="wait" initial={false}>
-                    {listStatus === "loading" ? (
-                      <motion.p
-                        key="loading"
-                        className="m-4 text-muted-foreground"
-                        role="status"
-                        {...fade}
-                      >
-                        Loading agents…
-                      </motion.p>
-                    ) : agents.length > 0 || readyAccount ? (
-                      <AgentsGrid
-                        key="grid"
-                        agents={agents}
-                        morph={morph}
-                        add={
-                          readyAccount
-                            ? () => openDialog({ kind: "add" })
-                            : undefined
-                        }
-                        edit={({ id }) => openDialog({ kind: "edit", id })}
-                        chat={setScreen}
-                      />
-                    ) : (
-                      <Presence
-                        key="empty"
-                        className="flex min-h-0 flex-1 flex-col"
-                        {...fade}
-                      >
-                        <EmptyState
-                          title="Connect a runtime first"
-                          icon={
-                            <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
-                              <Bot aria-hidden="true" className="size-6" />
-                            </span>
-                          }
-                          action={
-                            <Button onClick={openSettings}>
-                              Connect a runtime
+      <div
+        className={cn(
+          stack,
+          "min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]",
+        )}
+      >
+        <AnimatePresence initial={false}>
+          <Presence
+            key={`${view}#${visit.count}`}
+            data-view={view}
+            className={cn("flex min-h-0 min-w-0", layer)}
+            {...rise}
+          >
+            {agent ? (
+              <ChatLayout
+                name={agent.name}
+                showAgents={() => setScreen("agents")}
+              >
+                <ChatPanel
+                  key={agent.id}
+                  agent={agent}
+                  chat={chat}
+                  openSettings={openSettings}
+                />
+              </ChatLayout>
+            ) : (
+              <SidebarInset className="min-w-0 overflow-hidden">
+                <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <h1>{settings ? "Settings" : "Agents"}</h1>
+                    <p className="small muted">
+                      {settings
+                        ? "Manage this installation."
+                        : "Create and open local chat agents."}
+                    </p>
+                  </div>
+                </header>
+                {settings ? (
+                  <RuntimeSettings state={runtimeState} load={loadRuntimes} />
+                ) : (
+                  <div className="work-body">
+                    <Reveal show={limited || listStatus === "error"}>
+                      <div className="m-4">
+                        <Notice icon={<TriangleAlert />} tone="warning" alert>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p>
+                              {listStatus === "error"
+                                ? "The agent registry is unavailable."
+                                : "Agent activation is unavailable until startup checks pass."}
+                            </p>
+                            <Button
+                              variant="outline"
+                              onClick={() => void retry()}
+                            >
+                              Retry checks
                             </Button>
-                          }
-                        >
-                          Connect and verify an account in Settings before
-                          adding your first agent.
-                        </EmptyState>
-                      </Presence>
-                    )}
-                  </AnimatePresence>
-                </div>
-              )}
-            </SidebarInset>
-          )}
-        </Presence>
-      </AnimatePresence>
+                          </div>
+                        </Notice>
+                      </div>
+                    </Reveal>
+                    <div className={cn(stack, "flex-1")}>
+                      <AnimatePresence initial={false}>
+                        {listStatus === "loading" ? (
+                          <motion.p
+                            key="loading"
+                            className={cn("m-4 text-muted-foreground", layer)}
+                            role="status"
+                            {...fade}
+                          >
+                            Loading agents…
+                          </motion.p>
+                        ) : agents.length > 0 || readyAccount ? (
+                          <AgentsGrid
+                            key="grid"
+                            agents={agents}
+                            morph={morph}
+                            add={
+                              readyAccount
+                                ? () => openDialog({ kind: "add" })
+                                : undefined
+                            }
+                            edit={({ id }) => openDialog({ kind: "edit", id })}
+                            chat={setScreen}
+                          />
+                        ) : (
+                          <Presence
+                            key="empty"
+                            className={cn("flex min-h-0 flex-col", layer)}
+                            {...fade}
+                          >
+                            <EmptyState
+                              title="Connect a runtime first"
+                              icon={
+                                <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
+                                  <Bot aria-hidden="true" className="size-6" />
+                                </span>
+                              }
+                              action={
+                                <Button onClick={openSettings}>
+                                  Connect a runtime
+                                </Button>
+                              }
+                            >
+                              Connect and verify an account in Settings before
+                              adding your first agent.
+                            </EmptyState>
+                          </Presence>
+                        )}
+                      </AnimatePresence>
+                    </div>
+                  </div>
+                )}
+              </SidebarInset>
+            )}
+          </Presence>
+        </AnimatePresence>
+      </div>
       <AnimatePresence>
         {dialog && (
           <AgentDialog

@@ -11,6 +11,10 @@ import {
 import { useSyncExternalStore, type ReactNode } from "react";
 
 /* Shared motion tokens for the renderer: short, soft and never bouncy.
+   Interactive transitions (view changes, wizard steps, glides, the morph) are
+   critically damped springs: they start at full speed in the first frame, so
+   a click answers at once, and settle softly. Exits are very short, and views
+   cross-fade (stacked in one grid cell) instead of waiting for each other.
    Motion writes inline styles through the DOM style API, which the
    style-src 'self' CSP allows. Don't use AnimatePresence mode="popLayout" or
    AnimateView: both inject <style> elements, which the CSP blocks. */
@@ -21,9 +25,14 @@ export const duration = {
   exit: 0.1,
   fast: 0.15,
   base: 0.2,
-  slow: 0.25,
-  morph: 0.32,
 } as const;
+
+/** A quick spring without overshoot, for anything that answers a click. */
+export const spring: Transition = {
+  type: "spring",
+  bounce: 0,
+  visualDuration: 0.22,
+};
 
 const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -48,20 +57,27 @@ export const instant: Transition = { duration: 0 };
 export const transition: Transition = { duration: duration.base, ease };
 
 /** Layout moves (cards and rows gliding to their new place). */
-export const glide: Transition = { duration: duration.slow, ease };
+export const glide: Transition = spring;
 
 /** Shared-element morphs (a card growing into a dialog and back): a little
  *  longer than a glide, as the element travels and changes size. */
-export const morph: Transition = { duration: duration.morph, ease };
+export const morph: Transition = { ...spring, visualDuration: 0.26 };
 
 const quickExit: Transition = { duration: duration.exit, ease };
 
-/** Views: fade in with a small lift, fade out quickly. */
+/** Views: fade in with a small lift, fade out quickly. Put entering and
+ *  exiting views in the same grid cell (`stack` on the parent, `layer` on the
+ *  views), so they cross-fade in place instead of waiting for each other. */
 export const rise = {
   initial: { opacity: 0, y: 6 } satisfies Target,
   animate: { opacity: 1, y: 0 } satisfies Target,
   exit: { opacity: 0, transition: quickExit },
+  transition: spring,
 };
+
+/** A single-cell grid whose children (`layer`) overlap while they cross-fade. */
+export const stack = "grid grid-cols-[minmax(0,1fr)]";
+export const layer = "[grid-area:1/1]";
 
 /** Inline elements (badges): a plain cross-fade. */
 export const fade = {
@@ -104,7 +120,7 @@ export const staggerItem: Variants = {
 /** Direction-aware step change: +1 slides in from the right, -1 from the left. */
 export const slide: Variants = {
   enter: (direction: number) => ({ opacity: 0, x: 16 * direction }),
-  center: { opacity: 1, x: 0 },
+  center: { opacity: 1, x: 0, transition: spring },
 };
 
 /** A motion.div for AnimatePresence children. It goes inert while it exits,
