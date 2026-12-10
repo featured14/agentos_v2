@@ -44,6 +44,8 @@ export function startApp(
   // Lets the e2e fixture pin the sandbox state, so tests don't depend on
   // whether Seatbelt is usable on the machine running them.
   sandbox = sandboxCheck,
+  // Lets the e2e fixture run turns with a host that has no Seatbelt.
+  hostScript = join(output, "agent/host.js"),
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -59,26 +61,23 @@ export function startApp(
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
   // One agent host process per enabled main agent. Chat turns, the runtime
-  // CLI and the memory tool bridge run there; storage, credentials and the
+  // CLI and the `agentos` tool bridge run there; storage, credentials and the
   // memory engine stay here and are reached through agentServices.
-  const supervisor = new Supervisor(
-    process.execPath,
-    join(output, "agent/host.js"),
-    {
-      env: { PATH: searchPaths().join(":"), HOME: homedir() },
-      chat: (agentId) => ({
-        agentId,
-        data: app.getPath("userData"),
-        home: homedir(),
-        app: app.getAppPath(),
-        tempDir: tmpdir(),
-        executableDirs: searchPaths(),
-        workspaceRoot: join(app.getPath("userData"), "agent-workspaces"),
-        memoryScript: join(output, "memory/stdio.js"),
-      }),
-      host: agentServices({ storage, runtimes, memory }),
-    },
-  );
+  const supervisor = new Supervisor(process.execPath, hostScript, {
+    env: { PATH: searchPaths().join(":"), HOME: homedir() },
+    chat: (agentId) => ({
+      agentId,
+      data: app.getPath("userData"),
+      home: homedir(),
+      app: app.getAppPath(),
+      tempDir: tmpdir(),
+      executableDirs: searchPaths(),
+      workspaceRoot: join(app.getPath("userData"), "agent-workspaces"),
+      toolScript: join(output, "tools/stdio.js"),
+      memory: true,
+    }),
+    host: agentServices({ storage, runtimes, memory }),
+  });
   let storageStart: Promise<void> = Promise.resolve();
   const modules: ModuleRegistry = new ModuleRegistry([
     {

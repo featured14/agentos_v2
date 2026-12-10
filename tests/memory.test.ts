@@ -12,9 +12,10 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "../src/memory/store";
-import { dispatch } from "../src/memory/bridge";
+import { memoryTools } from "../src/memory/tools";
+import { ToolCatalogue } from "../src/tools/catalogue";
 import { memoryService } from "../src/memory/service";
-import { definitions, safeText, type Identity } from "../src/memory/protocol";
+import { safeText, type Identity } from "../src/memory/protocol";
 
 const identity = (): Identity => ({
   agentId: randomUUID(),
@@ -25,6 +26,12 @@ const identity = (): Identity => ({
   origin: "user",
   grants: [],
 });
+// The memory family as a turn with memory on serves it.
+const memoryFamily = (
+  memory: Parameters<typeof memoryTools>[0],
+  history: Parameters<typeof memoryTools>[1] = async () => [],
+) => new ToolCatalogue().register(memoryTools(memory, history));
+const turn = (who: Identity) => ({ who, families: new Set(["memory"]) });
 const entry = {
   title: "Rotating canary",
   content: "Use a second canary for validation.",
@@ -87,10 +94,11 @@ describe("memory", () => {
       await store.tool(untrusted, "memory_get", { ids: [shared.id] }),
     ).toEqual({ memories: [] });
     store.shareable(editor, shared.id, true);
-    expect(definitions(untrusted).map((tool) => tool.name)).toEqual([
-      "memory_search",
-      "memory_get",
-    ]);
+    expect(
+      memoryFamily({ call: vi.fn() })
+        .list(turn(untrusted))
+        .map((tool) => tool.name),
+    ).toEqual(["memory_search", "memory_get"]);
     expect(
       await store.tool(untrusted, "memory_get", {
         ids: [memory.id, shared.id],
@@ -388,26 +396,22 @@ describe("memory", () => {
         noMemory: true as const,
       },
     ];
-    const memory = { call: vi.fn() };
+    const tools = memoryFamily({ call: vi.fn() }, history);
     expect(
-      await dispatch(memory, who, history, "history_search", {
+      await tools.call(turn(who), "history_search", {
         query: "canary",
         kinds: ["message"],
       }),
     ).toMatchObject({ hits: [{ snippet: "canary [private]" }] });
     expect(
-      await dispatch(memory, who, history, "history_get", {
+      await tools.call(turn(who), "history_get", {
         source: "message:" + who.turnId + ":user",
       }),
     ).toMatchObject({ entry: { content: "canary [private]" } });
     await expect(
-      dispatch(
-        memory,
-        { ...who, origin: "untrusted" },
-        history,
-        "history_get",
-        {},
-      ),
+      tools.call(turn({ ...who, origin: "untrusted" }), "history_get", {
+        source: "message:" + who.turnId + ":user",
+      }),
     ).rejects.toThrow();
   });
 

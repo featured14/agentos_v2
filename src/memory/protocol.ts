@@ -105,7 +105,7 @@ export const schemas = {
 };
 export type Tool = keyof typeof schemas;
 export type Input<K extends Tool> = z.infer<(typeof schemas)[K]>;
-const descriptions: Record<Tool, string> = {
+export const descriptions: Record<Tool, string> = {
   memory_search: "Search accessible durable memories.",
   memory_get: "Read up to five accessible memories by ID.",
   memory_save:
@@ -127,7 +127,10 @@ export type Identity = {
   delegated?: boolean;
   operator?: boolean;
 };
-export function visible(identity: Identity, name: string): name is Tool {
+export function visible(
+  identity: Pick<Identity, "origin">,
+  name: string,
+): name is Tool {
   return (
     Object.hasOwn(schemas, name) &&
     (identity.origin === "user" ||
@@ -138,16 +141,6 @@ export function visible(identity: Identity, name: string): name is Tool {
           ["memory_save", "memory_proposals"].includes(name))))
   );
 }
-export function definitions(identity: Identity) {
-  return Object.entries(schemas)
-    .filter(([name]) => visible(identity, name))
-    .map(([name, schema]) => ({
-      name,
-      description: descriptions[name as Tool],
-      inputSchema: z.toJSONSchema(schema, { io: "input" }),
-    }));
-}
-
 const privateTag = /<\/?private\b[^>]*>/gi;
 
 export function privateSpans(text: string) {

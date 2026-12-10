@@ -1,8 +1,8 @@
 import { createInterface } from "node:readline";
 
 async function run() {
-  const url = process.env.AGENTOS_MEMORY_URL;
-  const token = process.env.AGENTOS_MEMORY_TOKEN;
+  const url = process.env.AGENTOS_TOOLS_URL;
+  const token = process.env.AGENTOS_TOOLS_TOKEN;
   if (
     !url ||
     !/^http:\/\/127\.0\.0\.1:\d+\/mcp$/.test(url) ||

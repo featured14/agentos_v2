@@ -11,7 +11,7 @@ await build({
     "src/storage/worker.ts",
     "src/memory/worker.ts",
     "src/memory/inference.ts",
-    "src/memory/stdio.ts",
+    "src/tools/stdio.ts",
     "src/preload/index.ts",
     "src/agent/host.ts",
     "src/agent/workload.ts",
@@ -41,6 +41,16 @@ if (process.argv.includes("--e2e")) {
     platform: "node",
     format: "cjs",
     external: ["electron"],
+    target: "node22",
+  });
+  // The agent host with a node launcher instead of Seatbelt, for e2e turns
+  // through the fixture CLI (AGENTOS_E2E_FAKE_CHAT).
+  await build({
+    entryPoints: ["tests/fixtures/agent-host.ts"],
+    outfile: ".test-build/agent/host.js",
+    bundle: true,
+    platform: "node",
+    format: "cjs",
     target: "node22",
   });
 }

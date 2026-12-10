@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { mkdirSync } from "node:fs";
 import { mkdir, readFile, rename } from "node:fs/promises";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { startApp } from "../src/main/app";
 import { sandboxCheck } from "../src/main/runtime-checks";
 
@@ -25,6 +25,10 @@ shell.trashItem = async (path) => {
   await mkdir(trash, { recursive: true });
   await rename(path, join(trash, basename(path)));
 };
+// Fake chat: real turns through the fixture CLI and an agent host that
+// launches it with node instead of Seatbelt (see tests/fixtures).
+const fakeChat = process.env.AGENTOS_E2E_FAKE_CHAT === "1";
+const fixtureCli = resolve(__dirname, "../tests/fixtures/runtime-chat/cli.mjs");
 app.setPath("userData", directory);
 if (process.platform === "darwin") {
   app.setActivationPolicy("accessory");
@@ -55,6 +59,7 @@ startApp(
     };
     return {
       async detect(runtime) {
+        if (fakeChat) return { path: fixtureCli, version: "1.2.3" };
         const path = "/fixture/" + runtime;
         if (runtime !== "codex") return { path, version: "1.2.3" };
         const version = await readFile(
@@ -73,17 +78,32 @@ startApp(
       },
       // Verification still succeeds when a model refresh cannot load the catalog.
       check: () => Promise.resolve({ ...checked, models: undefined }),
-      chatEnvironment: () => Promise.resolve({}),
+      chatEnvironment: () =>
+        Promise.resolve(
+          fakeChat
+            ? {
+                // The host's launcher runs the CLI with Electron's Node.
+                ELECTRON_RUN_AS_NODE: "1",
+                AGENTOS_FIXTURE_MODEL: "fixture-model",
+                AGENTOS_FIXTURE_EFFORT: "medium",
+              }
+            : {},
+        ),
       clear: () => Promise.resolve(),
     };
   },
-  // The fixture runtimes can't run real turns, so e2e always covers the
-  // "live chat isn't enabled yet" state, whatever the host supports.
+  // The fixture runtimes can't run real turns, so e2e covers the "live chat
+  // isn't enabled yet" state, whatever the host supports, unless fake chat
+  // runs turns through the fixture CLI.
   {
     ...sandboxCheck,
-    run: () => ({
-      state: "warning",
-      detail: "Seatbelt is unavailable. Live chat is disabled.",
-    }),
+    run: () =>
+      fakeChat
+        ? { state: "pass", detail: "Fixture launcher." }
+        : {
+            state: "warning",
+            detail: "Seatbelt is unavailable. Live chat is disabled.",
+          },
   },
+  fakeChat ? join(__dirname, "agent/host.js") : undefined,
 );

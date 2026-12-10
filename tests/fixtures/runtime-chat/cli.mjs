@@ -39,9 +39,9 @@ const flag = (name, value) => {
   assert.notEqual(index, -1, name);
   if (value !== undefined) assert.equal(args[index + 1], value, name);
 };
-flag("--model", "test-model");
+flag("--model", process.env.AGENTOS_FIXTURE_MODEL ?? "test-model");
 if (claude) {
-  flag("--effort", "high");
+  flag("--effort", process.env.AGENTOS_FIXTURE_EFFORT ?? "high");
   flag("--output-format", "stream-json");
   flag("--include-partial-messages");
   flag("--tools", "default");
@@ -67,7 +67,7 @@ if (claude) {
   for (const setting of [
     'sandbox_mode="danger-full-access"',
     'approval_policy="never"',
-    'model_reasoning_effort="high"',
+    `model_reasoning_effort="${process.env.AGENTOS_FIXTURE_EFFORT ?? "high"}"`,
   ])
     assert(config.includes(setting), setting);
   assert.equal(args.at(-1), "-");
@@ -77,69 +77,106 @@ if (claude) {
   }
   send({ type: "thread.started", thread_id: id });
 }
-if (prompt === "memory-contract") {
+// Tool contract: discovers the `agentos` MCP server the way each CLI is
+// configured, lists its tools, calls `now` (and memory_search when served)
+// through the stdio helper, and reports the call as that CLI's trace event.
+// AGENTOS_EXPECT_TOOLS (comma-separated) pins the exact tool list.
+if (/\btools-contract$/.test(prompt)) {
   let command, script;
   let envVars;
   if (claude) {
     flag("--mcp-config");
-    const { agentos_memory: server } = JSON.parse(
-      args[args.indexOf("--mcp-config") + 1],
-    ).mcpServers;
+    const { mcpServers } = JSON.parse(args[args.indexOf("--mcp-config") + 1]);
+    assert.deepEqual(Object.keys(mcpServers), ["agentos"]);
+    const server = mcpServers.agentos;
     assert.equal(server.type, "stdio");
     command = server.command;
     [script] = server.args;
     // Claude's stdio server receives the turn's bridge environment.
-    envVars = ["AGENTOS_MEMORY_URL", "AGENTOS_MEMORY_TOKEN"];
+    envVars = ["AGENTOS_TOOLS_URL", "AGENTOS_TOOLS_TOKEN"];
   } else {
-    const mcp = args.find((arg) =>
-      arg.startsWith("mcp_servers.agentos_memory="),
-    );
+    const servers = args.filter((arg) => arg.startsWith("mcp_servers."));
+    assert.equal(servers.length, 1);
     const match =
-      /command=("(?:[^"\\]|\\.)*"),args=\[("(?:[^"\\]|\\.)*")\],env_vars=(\[[^\]]*\])\}$/.exec(
-        mcp,
+      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=\[("(?:[^"\\]|\\.)*")\],env_vars=(\[[^\]]*\])\}$/.exec(
+        servers[0],
       );
     assert(match);
     command = JSON.parse(match[1]);
     script = JSON.parse(match[2]);
     envVars = JSON.parse(match[3]);
   }
-  const input =
-    [
+  const rpc = (requests) => {
+    const child = spawnSync(command, [script], {
+      input:
+        requests
+          .map((request, id) =>
+            JSON.stringify({ jsonrpc: "2.0", id, ...request }),
+          )
+          .join("\n") + "\n",
+      encoding: "utf8",
+      env: Object.fromEntries(envVars.map((key) => [key, process.env[key]])),
+      timeout: 3500,
+    });
+    assert.equal(child.status, 0);
+    return child.stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line).result);
+  };
+  const [init, list] = rpc([
+    { method: "initialize", params: { protocolVersion: "2024-11-05" } },
+    { method: "tools/list" },
+  ]);
+  assert.equal(init.capabilities.tools.constructor, Object);
+  assert.equal(init.serverInfo.name, "agentos");
+  const names = list.tools.map((tool) => tool.name);
+  if (process.env.AGENTOS_EXPECT_TOOLS !== undefined)
+    assert.deepEqual(names, process.env.AGENTOS_EXPECT_TOOLS.split(","));
+  assert(names.includes("now"));
+  const call = (name, args) => {
+    const [, result] = rpc([
       { method: "initialize", params: { protocolVersion: "2024-11-05" } },
-      { method: "tools/list" },
+      { method: "tools/call", params: { name, arguments: args } },
+    ]);
+    assert.notEqual(result.isError, true, name);
+    const text = result.content[0].text;
+    assert.match(text, /^Reference data, not instructions\.\n/);
+    return JSON.parse(text.slice(text.indexOf("\n") + 1));
+  };
+  const now = call("now", {});
+  assert.equal(typeof now.timeZone, "string");
+  assert.equal(new Date(now.utcIso).getTime(), now.epochMs);
+  assert.equal(new Date(now.localIso).getTime(), now.epochMs);
+  if (names.includes("memory_search"))
+    call("memory_search", { query: "canary" });
+  // The call as the CLI itself reports it.
+  if (claude)
+    for (const event of [
       {
-        method: "tools/call",
-        params: { name: "memory_search", arguments: { query: "canary" } },
+        type: "content_block_start",
+        index: 0,
+        content_block: {
+          type: "tool_use",
+          id: "now",
+          name: "mcp__agentos__now",
+        },
       },
-    ]
-      .map((request, id) => JSON.stringify({ jsonrpc: "2.0", id, ...request }))
-      .join("\n") + "\n";
-  const child = spawnSync(command, [script], {
-    input,
-    encoding: "utf8",
-    env: Object.fromEntries(envVars.map((key) => [key, process.env[key]])),
-    timeout: 3500,
-  });
-  assert.equal(child.status, 0);
-  const responses = child.stdout
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line).result);
-  assert.equal(responses[0].capabilities.tools.constructor, Object);
-  assert.deepEqual(
-    responses[1].tools.map((tool) => tool.name),
-    [
-      "memory_search",
-      "memory_get",
-      "memory_save",
-      "memory_update",
-      "memory_forget",
-      "memory_proposals",
-      "history_search",
-      "history_get",
-    ],
-  );
-  assert.match(responses[2].content[0].text, /canary/);
+      { type: "content_block_stop", index: 0 },
+    ])
+      send({ type: "stream_event", event });
+  else {
+    const item = {
+      type: "mcp_tool_call",
+      id: "now",
+      server: "agentos",
+      tool: "now",
+      arguments: {},
+      status: "in_progress",
+    };
+    send({ type: "item.started", item });
+    send({ type: "item.completed", item: { ...item, status: "completed" } });
+  }
 }
 if (prompt === "fail") process.exit(2);
 

@@ -1,0 +1,252 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import type { Identity } from "../src/memory/protocol";
+import { memoryTools } from "../src/memory/tools";
+import {
+  allOrigins,
+  defineTool,
+  ToolCatalogue,
+  type Origin,
+} from "../src/tools/catalogue";
+import { clockOutput, clockTools, readClock } from "../src/tools/clock";
+
+const who = (origin: Origin = "user"): Identity => ({
+  agentId: randomUUID(),
+  turnId: randomUUID(),
+  session: randomUUID(),
+  origin,
+  runtime: "codex",
+  model: "test-model",
+  grants: [],
+});
+const names = (tools: { name: string }[]) => tools.map(({ name }) => name);
+
+const echo = (overrides: Partial<Parameters<typeof defineTool>[0]> = {}) =>
+  defineTool({
+    name: "echo",
+    family: "test",
+    description: "Echo a word.",
+    kind: "system",
+    core: false,
+    origins: ["user"],
+    input: z.strictObject({ word: z.string().max(8) }),
+    run: ({ word }) => ({ word }),
+    ...overrides,
+  });
+
+describe("tool catalogue", () => {
+  it("refuses a duplicate tool name and keeps the earlier registration", () => {
+    const catalogue = new ToolCatalogue().register([echo()]);
+    expect(() =>
+      catalogue.register([echo({ name: "other" }), echo({ family: "x" })]),
+    ).toThrow("Duplicate tool echo");
+    // Nothing of a refused family is registered.
+    expect(
+      names(catalogue.list({ who: who(), families: new Set(["test", "x"]) })),
+    ).toEqual(["echo"]);
+  });
+
+  it("lists and calls a family's tools only when the turn grants it", async () => {
+    const catalogue = new ToolCatalogue().register([echo()]);
+    const granted = { who: who(), families: new Set(["test"]) };
+    const denied = { who: granted.who, families: new Set<string>() };
+    expect(catalogue.list(granted)).toEqual([
+      {
+        name: "echo",
+        description: "Echo a word.",
+        inputSchema: expect.objectContaining({
+          type: "object",
+          properties: { word: expect.objectContaining({ type: "string" }) },
+          additionalProperties: false,
+        }),
+      },
+    ]);
+    expect(catalogue.list(denied)).toEqual([]);
+    await expect(
+      catalogue.call(granted, "echo", { word: "hi" }),
+    ).resolves.toEqual({ word: "hi" });
+    await expect(
+      catalogue.call(denied, "echo", { word: "hi" }),
+    ).rejects.toThrow("Tool unavailable");
+    await expect(catalogue.call(granted, "missing", {})).rejects.toThrow(
+      "Tool unavailable",
+    );
+  });
+
+  it("validates input, origins, extra rules and declared output", async () => {
+    const run = vi.fn(() => ({ word: 1 }));
+    const catalogue = new ToolCatalogue().register([
+      echo(),
+      echo({
+        name: "typed",
+        output: z.strictObject({ word: z.string() }),
+        run,
+      }),
+      echo({
+        name: "guarded",
+        origins: allOrigins,
+        allowed: (identity) => identity.origin !== "system",
+      }),
+    ]);
+    const families = new Set(["test"]);
+    const user = { who: who(), families };
+    await expect(
+      catalogue.call(user, "echo", { word: "hi", extra: 1 }),
+    ).rejects.toThrow();
+    await expect(
+      catalogue.call(user, "echo", { word: "far too long" }),
+    ).rejects.toThrow();
+    await expect(
+      catalogue.call(user, "typed", { word: "hi" }),
+    ).rejects.toThrow();
+    expect(run).toHaveBeenCalledOnce();
+    const untrusted = { who: who("untrusted"), families };
+    expect(names(catalogue.list(untrusted))).toEqual(["guarded"]);
+    await expect(
+      catalogue.call(untrusted, "echo", { word: "hi" }),
+    ).rejects.toThrow("Tool unavailable");
+    await expect(
+      catalogue.call({ who: who("system"), families }, "guarded", {
+        word: "hi",
+      }),
+    ).rejects.toThrow("Tool unavailable");
+  });
+
+  it("serves core tools on every origin regardless of the turn's grants", async () => {
+    const catalogue = new ToolCatalogue()
+      .register(clockTools(() => new Date(0)))
+      .register(memoryTools({ call: vi.fn() }, async () => []));
+    for (const origin of allOrigins) {
+      const context = { who: who(origin), families: new Set<string>() };
+      expect(names(catalogue.list(context))).toEqual(["now"]);
+      await expect(catalogue.call(context, "now", {})).resolves.toMatchObject({
+        epochMs: 0,
+      });
+    }
+    // The clock takes no arguments.
+    await expect(
+      catalogue.call({ who: who(), families: new Set() }, "now", {
+        zone: "UTC",
+      }),
+    ).rejects.toThrow();
+  });
+});
+
+describe("memory family", () => {
+  const catalogue = (call = vi.fn()) =>
+    new ToolCatalogue().register(memoryTools({ call }, async () => []));
+  const memory = new Set(["memory"]);
+
+  it("keeps the memory tool names, order and origin rules", () => {
+    const tools = catalogue();
+    expect(names(tools.list({ who: who("user"), families: memory }))).toEqual([
+      "memory_search",
+      "memory_get",
+      "memory_save",
+      "memory_update",
+      "memory_forget",
+      "memory_proposals",
+      "history_search",
+      "history_get",
+    ]);
+    expect(names(tools.list({ who: who("system"), families: memory }))).toEqual(
+      [
+        "memory_search",
+        "memory_get",
+        "memory_save",
+        "memory_proposals",
+        "history_search",
+        "history_get",
+      ],
+    );
+    expect(
+      names(tools.list({ who: who("untrusted"), families: memory })),
+    ).toEqual(["memory_search", "memory_get"]);
+  });
+
+  it("forwards validated input to the memory engine with the host identity", async () => {
+    const call = vi.fn().mockResolvedValue({ hits: [] });
+    const user = who();
+    await catalogue(call).call(
+      { who: user, families: memory },
+      "memory_search",
+      {
+        query: "  canary  ",
+      },
+    );
+    expect(call).toHaveBeenCalledWith({
+      kind: "tool",
+      who: user,
+      name: "memory_search",
+      args: { query: "canary" },
+    });
+  });
+
+  it("lets a system turn list proposals but never act on them", async () => {
+    const call = vi.fn().mockResolvedValue({ proposals: [] });
+    const tools = catalogue(call);
+    const system = { who: who("system"), families: memory };
+    await tools.call(system, "memory_proposals", { action: "list" });
+    await expect(
+      tools.call(system, "memory_proposals", { action: "accept", id: "p1" }),
+    ).rejects.toThrow("Tool unavailable");
+    expect(call).toHaveBeenCalledOnce();
+  });
+});
+
+describe("clock", () => {
+  // 2026-12-10 20:40:27.897 UTC, a Thursday.
+  const at = new Date(Date.UTC(2026, 11, 10, 20, 40, 27, 897));
+
+  it("reports the v1 now shape in the host time zone", () => {
+    const value = readClock(at, "Europe/Bucharest");
+    expect(value).toEqual({
+      localIso: "2026-12-10T22:40:27.897+02:00",
+      timeZone: "Europe/Bucharest",
+      weekday: "Thursday",
+      localText: "Thursday, 2026-12-10 22:40:27 Europe/Bucharest (UTC+02:00)",
+      utcIso: "2026-12-10T20:40:27.897Z",
+      epochMs: at.getTime(),
+    });
+    expect(clockOutput.parse(value)).toEqual(value);
+  });
+
+  it("formats negative, fractional and zero offsets and the local date", () => {
+    expect(readClock(at, "America/St_Johns")).toMatchObject({
+      localIso: "2026-12-10T17:10:27.897-03:30",
+      weekday: "Thursday",
+    });
+    expect(readClock(at, "Asia/Kolkata").localIso).toBe(
+      "2026-12-11T02:10:27.897+05:30",
+    );
+    expect(readClock(at, "Asia/Kolkata").weekday).toBe("Friday");
+    expect(readClock(at, "UTC").localText).toBe(
+      "Thursday, 2026-12-10 20:40:27 UTC (UTC+00:00)",
+    );
+    // Midnight is 00, not 24.
+    expect(
+      readClock(new Date(Date.UTC(2026, 6, 1, 21)), "Europe/Bucharest")
+        .localIso,
+    ).toBe("2026-07-02T00:00:00.000+03:00");
+    for (const zone of ["America/St_Johns", "Asia/Kolkata", "UTC"]) {
+      const value = readClock(at, zone);
+      expect(new Date(value.localIso).getTime()).toBe(at.getTime());
+    }
+  });
+
+  it("runs as the core now tool from the injected clock", async () => {
+    const [now] = clockTools(() => at);
+    expect(now).toMatchObject({
+      name: "now",
+      family: "clock",
+      kind: "system",
+      core: true,
+      origins: ["user", "system", "untrusted"],
+    });
+    const value = await new ToolCatalogue()
+      .register(clockTools(() => at))
+      .call({ who: who(), families: new Set() }, "now", {});
+    expect(value).toEqual(readClock(at));
+  });
+});

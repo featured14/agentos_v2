@@ -8,7 +8,6 @@ import {
 } from "../core/runtime-adapter";
 import type { seatbeltLauncher } from "../core/seatbelt";
 import { findExecutable } from "../main/runtime-checks";
-import { bridge } from "../memory/bridge";
 import {
   isFollowUp,
   privateSpans,
@@ -17,8 +16,12 @@ import {
 } from "../memory/protocol";
 import type { MemoryService } from "../memory/service";
 import type { Recall } from "../memory/store";
+import { memoryTools } from "../memory/tools";
 import type { ChatRequest, SavedChatTurn, TurnEvent } from "../shared/chat";
 import type { RuntimeId, Selection } from "../shared/runtimes";
+import { bridge } from "../tools/bridge";
+import { ToolCatalogue } from "../tools/catalogue";
+import { clockTools } from "../tools/clock";
 
 /** What a turn needs from the kernel: its own agent's storage, credentials
  *  and memory. In the agent host these are bus calls. */
@@ -43,7 +46,7 @@ export type SandboxPrepare = ReturnType<typeof seatbeltLauncher>;
 
 /**
  * Runs one chat turn for `agentId`: resolves the agent's definition, session
- * and workspace, injects recall, serves the memory tool bridge, runs the
+ * and workspace, injects recall, serves the `agentos` tool bridge, runs the
  * runtime CLI and persists the result. Runs in the agent's own process.
  */
 export async function runTurn({
@@ -52,7 +55,7 @@ export async function runTurn({
   services,
   sandbox,
   workspaceRoot,
-  memoryScript,
+  toolScript,
   signal,
   emit,
 }: {
@@ -64,11 +67,12 @@ export async function runTurn({
   // panel shows as "sandbox-unavailable" (not enabled yet).
   sandbox: SandboxPrepare | undefined;
   workspaceRoot: string;
-  memoryScript?: string;
+  /** The `agentos` MCP stdio helper; without it the turn has no tools. */
+  toolScript?: string;
   signal: AbortSignal;
   emit: (event: TurnEvent) => void;
 }): Promise<void> {
-  const memory = memoryScript ? services.memory : undefined;
+  const memory = services.memory;
   const sentAt = Date.now();
   const activities = new Map<
     string,
@@ -139,12 +143,12 @@ export async function runTurn({
     const sessionId = await services.session(binding);
     stage = "sandbox launcher";
     const node =
-      sandbox && memory && !noMemory ? await findExecutable("node") : undefined;
-    const memoryBridge =
-      node && memoryScript
+      sandbox && toolScript ? await findExecutable("node") : undefined;
+    const toolBridge =
+      node && toolScript
         ? {
             command: await realpath(node),
-            script: await realpath(memoryScript),
+            script: await realpath(toolScript),
           }
         : undefined;
     const prepared = sandbox
@@ -155,8 +159,8 @@ export async function runTurn({
           cwd,
           folders: config.folders,
           fullAccess: config.fullAccess,
-          bridgeFiles: memoryBridge
-            ? [memoryBridge.command, memoryBridge.script]
+          bridgeFiles: toolBridge
+            ? [toolBridge.command, toolBridge.script]
             : undefined,
         })
       : { launch: unavailableRuntimeLaunch, env: {} };
@@ -186,21 +190,25 @@ export async function runTurn({
           )
         : "";
       recalled = await memory.recall(who, clean, prior).catch(() => undefined);
-      if (memoryBridge)
-        broker = await bridge(
-          memory,
-          who,
-          history,
-          privateSpans(prompt).map((span) => span.value),
-        );
       // M2 hook: enqueue explicit-save detection from the trusted user turn here.
+    }
+    if (toolBridge) {
+      stage = "tools";
+      // Core tools serve every turn; memory only when it is on for this one.
+      const catalogue = new ToolCatalogue().register(clockTools());
+      if (memory) catalogue.register(memoryTools(memory, services.history));
+      broker = await bridge(
+        catalogue,
+        { who, families: new Set(memory && !noMemory ? ["memory"] : []) },
+        privateSpans(prompt).map((span) => span.value),
+      );
     }
     stage = "runtime";
     const result = await runtimeAdapter(config.runtime, prepared.launch).run(
       {
         ...target,
         env: { ...prepared.env, ...broker?.env },
-        memoryBridge: broker ? memoryBridge : undefined,
+        toolBridge: broker ? toolBridge : undefined,
         model: config.model,
         effort: config.effort,
         context: { agentId, revisionId, cwd },

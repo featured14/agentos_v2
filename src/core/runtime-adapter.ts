@@ -19,7 +19,8 @@ type Turn = Selection & {
   bin: string;
   prompt: string;
   sessionId?: string;
-  memoryBridge?: { command: string; script: string };
+  /** The `agentos` MCP stdio helper, launched by the CLI. */
+  toolBridge?: { command: string; script: string };
   context: Parameters<RuntimeLaunch>[1];
   env: ProcessOptions["env"];
   signal: AbortSignal;
@@ -107,7 +108,7 @@ export function runtimeAdapter(
           if (dir === dirname(dir)) break;
         }
       }
-      const mcp = turn.memoryBridge;
+      const mcp = turn.toolBridge;
       const args = claude
         ? [
             "--print",
@@ -123,7 +124,7 @@ export function runtimeAdapter(
                   "--mcp-config",
                   JSON.stringify({
                     mcpServers: {
-                      agentos_memory: {
+                      agentos: {
                         type: "stdio",
                         command: mcp.command,
                         args: [mcp.script],
@@ -167,11 +168,11 @@ export function runtimeAdapter(
             ...(mcp
               ? [
                   "-c",
-                  "mcp_servers.agentos_memory={command=" +
+                  "mcp_servers.agentos={command=" +
                     JSON.stringify(mcp.command) +
                     ",args=[" +
                     JSON.stringify(mcp.script) +
-                    '],env_vars=["AGENTOS_MEMORY_URL","AGENTOS_MEMORY_TOKEN"]}',
+                    '],env_vars=["AGENTOS_TOOLS_URL","AGENTOS_TOOLS_TOKEN"]}',
                 ]
               : []),
             "--model",
@@ -320,7 +321,14 @@ export function runtimeAdapter(
                     emit({
                       type: "activity",
                       id: item.id,
-                      kind: item.type,
+                      // MCP calls are named as Claude names them, so a
+                      // tool shows the same in every runtime's trace.
+                      kind:
+                        item.type === "mcp_tool_call" &&
+                        typeof item.server === "string" &&
+                        typeof item.tool === "string"
+                          ? `mcp__${item.server}__${item.tool}`
+                          : item.type,
                       phase:
                         event.type === "item.started"
                           ? "started"

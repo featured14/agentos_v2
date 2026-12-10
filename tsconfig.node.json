@@ -12,6 +12,7 @@
     "src/agent-registry",
     "src/storage",
     "src/memory",
+    "src/tools",
     "scripts/memory-eval.ts",
     "src/preload",
     "tests"
