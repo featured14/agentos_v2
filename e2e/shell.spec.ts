@@ -344,7 +344,47 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByRole("button", { name: "Blue", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("textbox", { name: "Hex colour" }).fill("#abcdef");
+    const hexColour = page.getByRole("textbox", { name: "Hex colour" });
+    const saturation = page.getByRole("slider", { name: "Saturation" });
+    const brightness = page.getByRole("slider", { name: "Brightness" });
+    const hue = page.getByRole("slider", { name: "Hue" });
+    await expect(hue).toHaveAttribute("aria-valuenow", "218");
+    await hexColour.fill("#ff0000");
+    await expect(hue).toHaveAttribute("aria-valuenow", "0");
+    await saturation.press("ArrowLeft");
+    await expect(saturation).toHaveAttribute("aria-valuenow", "99");
+    await expect(hexColour).toHaveValue("#ff0303");
+    await brightness.press("ArrowDown");
+    await expect(brightness).toHaveAttribute("aria-valuenow", "99");
+    await hue.press("ArrowRight");
+    await expect(hue).toHaveAttribute("aria-valuenow", "1");
+
+    const area = saturation.locator("..");
+    await area.scrollIntoViewIfNeeded();
+    await expect(area).toHaveCSS("background-image", /linear-gradient/);
+    const box = (await area.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width + 2, box.y - 2, { steps: 4 });
+    await page.mouse.up();
+    await expect(saturation).toHaveAttribute("aria-valuenow", "100");
+    await expect(brightness).toHaveAttribute("aria-valuenow", "100");
+    await hue.scrollIntoViewIfNeeded();
+    const hueBox = (await hue.boundingBox())!;
+    await page.mouse.move(
+      hueBox.x + hueBox.width / 2,
+      hueBox.y + hueBox.height / 2,
+    );
+    await page.mouse.down();
+    await page.mouse.move(hueBox.x - 2, hueBox.y + hueBox.height / 2, {
+      steps: 4,
+    });
+    await page.mouse.up();
+    await expect(hexColour).toHaveValue("#ff0000");
+    await expect(
+      page.locator('[data-slot="avatar-fallback"]').last(),
+    ).toHaveCSS("background-color", "rgb(255, 0, 0)");
+    await hexColour.fill("#abcdef");
     await expect(
       page.locator('[data-slot="avatar-fallback"]').last(),
     ).toHaveCSS("background-color", "rgb(171, 205, 239)");
@@ -475,13 +515,42 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     });
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
-    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     const card = page
       .getByRole("main")
       .getByRole("region", { name: "Mira", exact: true });
     await expect(card).toBeVisible();
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     await expect(addAgent).toHaveCount(1);
+    await test.step("fits four equal-height columns at 1200px with the sidebar open", async () => {
+      await app!.evaluate(({ BrowserWindow }) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        if (!window) throw new Error("Electron window missing");
+        window.setContentSize(1200, window.getContentBounds().height);
+      });
+      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1200);
+      await expect(
+        sidebar.getByRole("button", { name: "Collapse sidebar" }),
+      ).toBeVisible();
+      const grid = card.locator("..");
+      await expect(grid).toHaveCSS(
+        "grid-template-columns",
+        /^(?:[\d.]+px ){3}[\d.]+px$/,
+      );
+      await expect
+        .poll(() =>
+          grid.evaluate(
+            (element) =>
+              new Set(
+                Array.from(
+                  element.children,
+                  (child) => child.getBoundingClientRect().height,
+                ),
+              ).size,
+          ),
+        )
+        .toBe(1);
+    });
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await page.mouse.move(600, 400);
     await expect
       .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))

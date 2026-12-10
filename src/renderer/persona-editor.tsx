@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { Markdown } from "@tiptap/markdown";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
@@ -12,6 +11,7 @@ import {
   List,
   ListOrdered,
 } from "lucide-react";
+import { personaMarkdown } from "./persona-markdown";
 import { Button, Input } from "./ui/controls";
 import { markdownStyles } from "./safe-markdown";
 
@@ -39,7 +39,7 @@ export function PersonaEditor({
           HTMLAttributes: { class: "text-primary underline" },
         },
       }),
-      Markdown,
+      personaMarkdown,
     ],
     // Keep ProseMirror styling in the renderer's compiled stylesheet (CSP style-src 'self').
     injectCSS: false,

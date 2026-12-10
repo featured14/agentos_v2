@@ -1,7 +1,6 @@
 import { Bot, Lock } from "lucide-react";
-import { useState } from "react";
-import { colors, hex, runtimes, type Draft } from "../shared/draft";
-import { Button, Field, Input } from "./ui/controls";
+import { runtimes, type Draft } from "../shared/draft";
+import { Field, Input } from "./ui/controls";
 import { Choice, ModelFields } from "./model-fields";
 import {
   initialSelection,
@@ -15,64 +14,11 @@ import {
   Avatar as PreviewAvatar,
   AvatarFallback,
 } from "./components/ui/avatar";
+import { ColourPicker } from "./colour-picker";
 import { PersonaEditor } from "./persona-editor";
 import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 
 type Update = (patch: Partial<Draft>) => void;
-function ColourPicker({
-  value,
-  change,
-}: {
-  value: Draft["color"];
-  change(color: Draft["color"]): void;
-}) {
-  const actual = colors[value as keyof typeof colors] ?? value;
-  const [custom, setCustom] = useState<string>(actual);
-  return (
-    <fieldset className="flex min-w-0 flex-col gap-2">
-      <legend className="mb-2 text-sm font-medium">Agent colour</legend>
-      <div className="row">
-        {Object.entries(colors).map(([label, color]) => (
-          <Button
-            variant="outline"
-            size="icon-sm"
-            key={label}
-            aria-label={label}
-            aria-pressed={value === color || value === label}
-            className="aria-pressed:border-ring aria-pressed:ring-[3px] aria-pressed:ring-ring/50"
-            onClick={() => {
-              change(color);
-              setCustom(color);
-            }}
-          >
-            <span
-              className="block size-3.5 rounded-full"
-              style={{ backgroundColor: color }}
-            />
-          </Button>
-        ))}
-      </div>
-      <Field label="Hex colour">
-        {(field) => (
-          <Input
-            id={field}
-            className="w-28 font-mono"
-            value={custom}
-            maxLength={7}
-            spellCheck={false}
-            aria-invalid={!hex.safeParse(custom).success}
-            onChange={(event) => {
-              const next = event.currentTarget.value;
-              setCustom(next);
-              if (hex.safeParse(next).success) change(next.toLowerCase());
-            }}
-          />
-        )}
-      </Field>
-    </fieldset>
-  );
-}
-
 export function IdentityStep({
   draft,
   update,

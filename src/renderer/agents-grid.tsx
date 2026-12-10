@@ -74,7 +74,7 @@ export function AgentsGrid({
 }) {
   return (
     <div className="@container p-4 sm:p-8">
-      <div className="grid auto-rows-fr grid-cols-1 gap-4 @sm:grid-cols-2 @2xl:grid-cols-3 @4xl:grid-cols-4">
+      <div className="grid auto-rows-fr grid-cols-1 gap-4 @sm:grid-cols-2 @2xl:grid-cols-3 @3xl:grid-cols-4">
         {agents.map((agent) => (
           <AgentCard
             key={agent.id}
