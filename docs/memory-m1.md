@@ -62,8 +62,13 @@ explicit-save detection, nightly maintenance and import are later milestones.
 ## Embedding and evaluation
 
 The embedder runs in an isolated host child with four inference threads and
-exits after two idle minutes. It uses an embedding-only context and a
-512-token context and batch, compared with the original 1024-token context.
+exits after two idle minutes. It creates only an embedding context, with a
+256-token context and batch. Retained native memory grows by about 1.1 MB per
+token of the longest input seen, so the context caps that growth. Longer
+memories are truncated for the vector and remain fully searchable through
+FTS5. The child runs a minor V8 collection after each input. Each evaluation
+leaves native buffers behind JS wrappers that V8 does not count as heap
+pressure, so without that collection warm RSS climbs by 250 to 450 MB.
 Model weights are memory-mapped without locking pages. GPU selection is
 automatic by default. Set `AGENTOS_EMBED_CPU=1` for the app or pass `--cpu`
 to the harness to disable Metal and offload. CPU mode requires a CPU-capable
@@ -74,21 +79,37 @@ needed. The host needs a compatible prebuilt `node-llama-cpp` installation
 resolvable from the app, or `AGENTOS_LLAMA_MODULE` pointing to its absolute
 JavaScript entry. The app does not bundle this optional native dependency.
 The engine caches vectors lazily by memory revision and engine version.
+Queries use EmbeddingGemma's retrieval prompt (`task: search result | query:`)
+and memories its document prompt (`title: … | text: …`).
 
 The helper guard uses process RSS because it is available without a platform
 tool. RSS includes resident mapped pages and is not macOS physical footprint.
-The previous helper measured 734,183,424 bytes of warm RSS on the host. The
-new 900,000,000-byte RSS guard leaves about 166 MB of headroom against that
-old measurement and disables embeddings for the worker lifetime if exceeded.
-It's checked after inference responses, not a hard peak-memory cap. Measure
-the new context on the host before treating that prior RSS as steady state.
+About 330 MB of it is the clean, mapped model file. Host measurements on an M1
+Max with Metal: 620 to 690 MB after warmup, 683 MB after the gold set, and
+886 MB after max-length 254-token inputs (physical footprint about 220 MB and
+440 MB). The 1,100,000,000-byte guard leaves over 200 MB above that worst case.
+Exceeding it disables embeddings for the worker lifetime. It's checked after
+inference responses, not a hard peak-memory cap. Disabling Metal offload with
+`gpuLayers: 0` costs about 300 MB more because the weights are repacked into
+anonymous memory, and it is not faster.
 
-Recall keeps FTS ordering and only uses semantic-only matches with cosine
-similarity of at least 0.72 to fill remaining slots. That threshold stays
-conservative pending host calibration. Manual search gives vector rank a
-quarter of the lexical rank weight. If a cold start, index fill or warm query
-uses up the semantic budget, recall still injects its FTS results and records
-the timeout. The harness warms the model and index outside the timed queries.
+Lexical candidates come from an FTS5 OR query over content words. A standard
+English function-word list is dropped first. Search fuses the lexical rank and
+the cosine rank (cosines of at least 0.5 only) with equal-weight reciprocal
+rank fusion. Recall injects a candidate only on independent evidence. It must
+match at least two distinct query terms (or the only one), or have a cosine of
+at least 0.5 alongside a lexical match, or a cosine of at least 0.6 on its own.
+Without a vector, as in FTS-only mode or after a semantic timeout, only the
+lexical rule applies. EmbeddingGemma cosines between unrelated short texts sit
+around 0.25 to 0.45. On the gold set, no-match turns peak at 0.46, wrong
+memories at 0.55 and paraphrased right ones mostly at 0.62 to 0.76. The
+thresholds are round values with margin above that noise band, not fitted to
+individual queries. Turns of up to eight words are treated as follow-ups and
+expanded with the last sentence of the previous answer. Manual search
+includes semantic-only candidates with a cosine of at least 0.5. If a cold
+start, index fill or warm query uses up the semantic budget, recall still
+injects its FTS results under the lexical rule and records the timeout. The
+harness warms the model and index outside the timed queries.
 
 Run from the worktree using the same fixture for each run. Omit the CPU run
 if the installed binding has no CPU binary.

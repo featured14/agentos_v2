@@ -63,6 +63,7 @@ async function main() {
         throw new Error("Invalid gold memory " + label);
       ids.set(label, saved.saved.id);
     }
+    const labels = new Map([...ids].map(([label, id]) => [id, label]));
     const coldStart = performance.now();
     // Warm up the model and lazily populate the vector index before timed queries.
     if (embed)
@@ -113,6 +114,9 @@ async function main() {
         matched: hits,
         expected: expected.size,
         injected: recall.injected.length,
+        irrelevant: recall.injected
+          .filter((item) => !expected.has(item.id))
+          .map((item) => labels.get(item.id)),
       });
     }
     timings.sort((a, b) => a - b);

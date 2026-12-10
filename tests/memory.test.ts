@@ -224,13 +224,13 @@ describe("memory", () => {
     }
   });
 
-  it("lets a strong semantic result fill a slot without outranking FTS", async () => {
+  it("lets a strong semantic result fill a slot below a match with both signals", async () => {
     const who = identity();
     const hybrid = new Store(path, {
       id: "test",
       run: async (inputs) => ({
         vectors: inputs.map((input) =>
-          input.startsWith("title: Rotating") ? [0, 1] : [1, 0],
+          input.startsWith("title: Rotating") ? [0.8, 0.6] : [1, 0],
         ),
         rss: 1,
       }),
@@ -259,6 +259,59 @@ describe("memory", () => {
       ]);
     } finally {
       hybrid.close();
+    }
+  });
+
+  it("needs two shared terms or semantic support before injecting", async () => {
+    const who = identity();
+    const memory = await save(store, who);
+    // One shared topic word out of several is too weak without vectors.
+    expect(
+      (await store.recall(who, "canary birds sing loudly", "", true)).injected,
+    ).toEqual([]);
+    // Function words never count as lexical evidence.
+    expect((await store.recall(who, "about these", "", true)).injected).toEqual(
+      [],
+    );
+    expect(
+      (
+        await store.recall(
+          { ...who, turnId: randomUUID() },
+          "canary validation steps",
+          "",
+          true,
+        )
+      ).injected,
+    ).toEqual([{ id: memory.id, rev: 1 }]);
+    const vectors = (cosine: number) =>
+      new Store(path, {
+        id: "cosine-" + cosine,
+        run: async (inputs) => ({
+          vectors: inputs.map((input) =>
+            input.startsWith("task:")
+              ? [1, 0]
+              : [cosine, Math.sqrt(1 - cosine ** 2)],
+          ),
+          rss: 1,
+        }),
+      });
+    for (const [cosine, query, injected] of [
+      [0.4, "canary birds sing loudly", false],
+      [0.55, "canary birds sing loudly", true],
+      [0.55, "unrelated vocabulary", false],
+      [0.65, "unrelated vocabulary", true],
+    ] as const) {
+      const hybrid = vectors(cosine);
+      try {
+        const result = await hybrid.recall(
+          { ...who, turnId: randomUUID(), session: randomUUID() },
+          query,
+          "",
+        );
+        expect(result.injected.length > 0).toBe(injected);
+      } finally {
+        hybrid.close();
+      }
     }
   });
 

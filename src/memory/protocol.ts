@@ -179,14 +179,21 @@ export function safeText(text: string, privateValues: string[] = []) {
     "[redacted]",
   );
 }
+// Function words (a standard English stopword list plus "please" and "yes").
+// They carry no topic, so a shared one must not count as lexical evidence.
+const stopwords = new Set(
+  (
+    "about above after again against all and any are aren because been before being below between both but can cannot " +
+    "could couldn did didn does doesn doing don down during each few for from further had hadn has hasn have haven having " +
+    "her here hers herself him himself his how into isn its itself just let more most mustn myself nor not now off once " +
+    "only other ought our ours ourselves out over own please same shan she should shouldn some such than that the their " +
+    "theirs them themselves then there these they this those through too under until very was wasn were weren what when " +
+    "where which while who whom why will with won would wouldn yes you your yours yourself yourselves"
+  ).split(" "),
+);
 export function queryTerms(text: string) {
   return [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])]
-    .filter(
-      (word) =>
-        !/^(the|and|for|that|this|what|where|when|who|why|how|you|our|are|was|with|from|can|did|does|about|yes|please|have)$/.test(
-          word,
-        ),
-    )
+    .filter((word) => !stopwords.has(word))
     .slice(0, 40);
 }
 export function reference(value: unknown) {

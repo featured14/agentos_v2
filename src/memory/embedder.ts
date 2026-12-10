@@ -4,6 +4,13 @@ import { homedir, setPriority } from "node:os";
 import { join } from "node:path";
 import type { Embed } from "./store";
 
+// Process RSS, checked after each response. On an M1 Max with Metal, the
+// helper sits at about 620-690 MB (about 330 MB of it is the clean, mapped
+// model file) and settles at about 886 MB after max-length (254-token) inputs.
+// The guard leaves over 200 MB above that worst case so a healthy embedder is
+// never disabled, while still catching a runaway one.
+const rssGuard = 1_100_000_000;
+
 export function embedder(
   entry: string,
   idleMs = 120_000,
@@ -63,7 +70,7 @@ export function embedder(
           if (!result) {
             unavailable = true;
             close();
-          } else if (result.rss > 900_000_000) {
+          } else if (result.rss > rssGuard) {
             unavailable = true;
             close();
             result = undefined;

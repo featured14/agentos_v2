@@ -77,8 +77,28 @@ type Candidate = {
   memory: Memory;
   score: number;
   keyword?: number;
+  /** Distinct query terms that the entry matches lexically. */
+  terms?: number;
   semantic?: number;
 };
+// EmbeddingGemma cosines between unrelated short texts sit around 0.25-0.45
+// (the space is anisotropic), so plain cosine is only meaningful well above that.
+// A lexical hit that shares a single query term needs this much semantic support.
+const SEMANTIC_SUPPORT = 0.5;
+// A semantic-only hit has no lexical evidence and needs a stronger match.
+const SEMANTIC_ONLY = 0.6;
+// Recall injects an entry only on independent evidence: either it matches at
+// least two distinct query terms (all of them for a one-term query), or the
+// embedding confirms it. Without a vector, the lexical rule decides alone.
+function relevant({ keyword, terms = 0, semantic }: Candidate, count: number) {
+  if (semantic !== undefined)
+    return (
+      semantic >= SEMANTIC_ONLY ||
+      (keyword !== undefined &&
+        (terms >= Math.min(2, count) || semantic >= SEMANTIC_SUPPORT))
+    );
+  return keyword !== undefined && terms >= Math.min(2, count);
+}
 export type Embed = {
   id: string;
   run(
@@ -91,6 +111,7 @@ export type Recall = {
     id: string;
     score: number;
     keyword?: number;
+    terms?: number;
     semantic?: number;
   }[];
   injected: { id: string; rev: number }[];
@@ -273,7 +294,11 @@ export class Store {
     );
   }
 
-  private async vectors(db: DatabaseSync, rows: Memory[], query: string) {
+  private async vectors(
+    db: DatabaseSync,
+    rows: Memory[],
+    query: string,
+  ): Promise<(readonly [string, number])[]> {
     if (!this.embed || !rows.length) return [];
     const cached = new Map(
       db
@@ -321,11 +346,11 @@ export class Store {
           (row?.rev === m.rev && blob instanceof Uint8Array
             ? Array.from(new Float32Array(Uint8Array.from(blob).buffer))
             : []);
-        const score = similarity(queryVector, vector);
-        return score >= 0.62 ? [{ id: m.id, score }] : [];
+        return vector.length
+          ? [[m.id, similarity(queryVector, vector)] as const]
+          : [];
       })
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 40);
+      .sort((a, b) => b[1] - a[1]);
   }
 
   private async search(
@@ -367,7 +392,16 @@ export class Store {
             .filter((row) => ids.has(String(row.id)))
             .slice(0, 40)
         : [];
-      const vectors =
+      const matches = new Map<string, number>();
+      if (keywords.length)
+        for (const term of terms)
+          for (const row of db
+            .prepare("SELECT id FROM memory_fts WHERE memory_fts MATCH ?")
+            .all('"' + term + '"')) {
+            const id = String(row.id);
+            matches.set(id, (matches.get(id) ?? 0) + 1);
+          }
+      const scored =
         terms.length && !lexicalOnly
           ? await this.vectors(
               db,
@@ -377,15 +411,21 @@ export class Store {
                 (input.reason ? " " + safeText(input.reason) : ""),
             ).catch(() => [])
           : [];
+      const semantic = new Map(scored);
+      // Cosines below the support floor are noise and get no rank.
+      const ranked = scored
+        .filter(([, score]) => score >= SEMANTIC_SUPPORT)
+        .slice(0, 40);
       for (const memory of rows) {
         const lex = keywords.findIndex((row) => row.id === memory.id);
-        const vec = vectors.findIndex((row) => row.id === memory.id);
+        const vec = ranked.findIndex(([id]) => id === memory.id);
         if (lex < 0 && vec < 0 && !who.operator) continue;
         const stale = memory.review_after && memory.review_after < now();
         const episodeAge =
           (Date.now() - Date.parse(memory.valid_from)) / 86_400_000;
         const score =
-          ((lex < 0 ? 0 : 1 / (60 + lex)) + (vec < 0 ? 0 : 0.25 / (60 + vec))) *
+          // Reciprocal rank fusion with equal weights for both rankings.
+          ((lex < 0 ? 0 : 1 / (60 + lex)) + (vec < 0 ? 0 : 1 / (60 + vec))) *
           (1 + memory.importance * 0.15 + Number(memory.pinned) * 0.1) *
           (stale ? 0.8 : 1) *
           (memory.kind === "episode"
@@ -395,7 +435,8 @@ export class Store {
           memory,
           score,
           keyword: lex < 0 ? undefined : lex + 1,
-          semantic: vectors[vec]?.score,
+          terms: matches.get(memory.id),
+          semantic: semantic.get(memory.id),
         });
       }
     }
@@ -777,8 +818,9 @@ export class Store {
   ) {
     const started = performance.now();
     const clean = safeText(query);
+    // Short turns are usually follow-ups that lean on the previous answer.
     const expanded =
-      clean.trim().split(/\s+/).length <= 4 && prior
+      clean.trim().split(/\s+/).length <= 8 && prior
         ? clean +
           " " +
           safeText(prior)
@@ -813,20 +855,8 @@ export class Store {
             timer = setTimeout(() => resolve(undefined), remaining);
           }),
         ]).finally(() => clearTimeout(timer));
-        if (hybrid && performance.now() < deadline) {
-          const lexicalIds = new Set(lexical.map(({ memory }) => memory.id));
-          const semantics = new Map(
-            hybrid.map(({ memory, semantic }) => [memory.id, semantic]),
-          );
-          // Keep the FTS-only recall order. Vectors can fill unused slots.
-          found = [
-            ...lexical.map((hit) => ({
-              ...hit,
-              semantic: semantics.get(hit.memory.id),
-            })),
-            ...hybrid.filter(({ memory }) => !lexicalIds.has(memory.id)),
-          ];
-        } else result.timedOut = true;
+        if (hybrid && performance.now() < deadline) found = hybrid;
+        else result.timedOut = true;
       } else result.timedOut = true;
     }
     const seen = new Set(
@@ -835,12 +865,14 @@ export class Store {
       ),
     );
     const items: unknown[] = [];
-    for (const { memory: m, ...scores } of found) {
+    const count = queryTerms(result.query).length;
+    for (const candidate of found) {
+      const { memory: m, ...scores } = candidate;
       result.candidates.push({ id: m.id, ...scores });
       if (
         seen.has(m.id + ":" + m.rev) ||
         items.length >= 5 ||
-        (scores.keyword === undefined && (scores.semantic ?? 0) < 0.72)
+        !relevant(candidate, count)
       )
         continue;
       const item = {

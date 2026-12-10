@@ -1,6 +1,16 @@
 import { pathToFileURL } from "node:url";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 
-const contextSize = 512;
+// Retained native memory grows by about 1.1 MB per token of the longest input
+// seen, so the context caps that. Memories are atomic and short; longer ones
+// are truncated for the vector and stay fully searchable through FTS5.
+const contextSize = 256;
+// Each evaluation leaves native buffers behind JS wrappers that V8 does not
+// count as heap pressure. Without a collection after each input, warm RSS
+// climbs by several hundred MB before V8 collects them.
+setFlagsFromString("--expose-gc");
+const collect = runInNewContext("gc") as (options: { type: "minor" }) => void;
 type Context = {
   model: { tokenize(input: string): number[] };
   getEmbeddingFor(input: number[]): Promise<{ vector: readonly number[] }>;
@@ -53,7 +63,7 @@ process.on("message", async (input: unknown) => {
       throw new Error();
     const embedding = await (context ??= load());
     const vectors = [];
-    for (const text of input)
+    for (const text of input) {
       vectors.push(
         Array.from(
           (
@@ -65,6 +75,8 @@ process.on("message", async (input: unknown) => {
           ).vector,
         ),
       );
+      collect({ type: "minor" });
+    }
     process.send?.({ vectors, rss: process.memoryUsage.rss() });
   } catch {
     process.send?.(null);
