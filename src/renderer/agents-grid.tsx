@@ -41,8 +41,11 @@ function AgentCard({
           <Badge variant="secondary">
             {agent.runtime ? runtimes[agent.runtime].label : "No runtime"}
           </Badge>
-          <Badge variant="outline" className="capitalize">
-            {agent.effort ?? "Default"} effort
+          <Badge variant="outline">
+            {agent.effort
+              ? agent.effort[0]?.toUpperCase() + agent.effort.slice(1)
+              : "Default"}{" "}
+            effort
           </Badge>
         </div>
       </div>

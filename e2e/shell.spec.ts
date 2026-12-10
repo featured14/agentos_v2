@@ -735,6 +735,18 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         .getByRole("complementary", { name: "AgentOS sidebar" })
         .getByRole("button", { name: "Expand sidebar" })
         .click();
+      await reopened.mouse.move(1000, 700);
+      await expect
+        .poll(async () =>
+          Math.round(
+            (
+              await reopened
+                .getByRole("complementary", { name: "AgentOS sidebar" })
+                .boundingBox()
+            )?.width ?? 0,
+          ),
+        )
+        .toBe(256);
       await capture("12-agents-5-sidebar", app!);
     });
   } finally {
