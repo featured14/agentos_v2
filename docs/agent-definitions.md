@@ -291,8 +291,23 @@ the runtime search path (`searchPaths()`, including `~/.local/bin`, where the
 host finds `claude` and runs it unsandboxed for `--version` and account
 checks), all of `~/.nvm`, and the parent of the host's own temp folder
 (`dirname(realpath(os.tmpdir()))`, which also holds the per-user cache and
-xcrun's tool cache). The agent's own `TMPDIR` and `xcrun_db` point into its
-private state instead.
+xcrun's tool cache). The agent's own `TMPDIR` (a `tmp` folder inside its
+runtime state, kept separate because Codex refuses to create helper links in
+a `CODEX_HOME` inside `TMPDIR`) and `xcrun_db` point into its private state
+instead.
+
+**Runtime program package.** The resolved runtime executable and its package
+folder are reopened read-only after the protected-path denies and stay
+write-denied. The package folder is the nearest folder at most three levels
+above the executable holding `codex-package.json` or `package.json`. For
+standalone Codex this is
+`~/.codex/packages/standalone/releases/<version>` (with `bin/codex`,
+`bin/codex-exec-server`, `codex-path/rg` and resources), while the rest of
+`~/.codex` (auth, sessions, config) stays denied. Claude resolves through
+`~/.local/bin/claude` into its npm package under `~/.nvm`. A package folder
+that is the home folder, one of its ancestors, or contains a protected or
+private root is never reopened. On the development host, `codex --version`
+and `claude --version` start under the generated profiles in both modes.
 
 Follow-ups: processes that call `setsid` or otherwise leave the process group
 can outlive the turn, because supervision does not yet track them. The

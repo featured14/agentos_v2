@@ -1,9 +1,6 @@
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import {
-  runtimeAdapter,
-  unavailableRuntimeLaunch,
-} from "../src/core/runtime-adapter";
+import { runtimeAdapter } from "../src/core/runtime-adapter";
 import type { TurnEvent } from "../src/shared/chat";
 
 const fixture = resolve("tests/fixtures/runtime-chat/cli.mjs");
@@ -127,7 +124,9 @@ describe.each(["claude", "codex"] as const)(
     it("fails closed when the executor is unavailable", async () => {
       const emit = vi.fn();
       expect(
-        await runtimeAdapter(runtime, unavailableRuntimeLaunch).run(turn, emit),
+        await runtimeAdapter(runtime, () => {
+          throw new Error("No executor.");
+        }).run(turn, emit),
       ).toBeUndefined();
       expect(emit.mock.lastCall).toEqual([
         { type: "error", message: "The runtime executor is unavailable." },

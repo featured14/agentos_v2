@@ -1,5 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { constants } from "node:fs";
 import {
+  copyFile,
   lstat,
   mkdir,
   mkdtemp,
@@ -146,12 +148,12 @@ async function fixture() {
     outside,
     other,
     data,
-    prepare: (fullAccess = false) =>
+    prepare: (fullAccess = false, bin = process.execPath) =>
       prepare({
         agentId: "selected",
         accountId: "account",
         cwd: work,
-        bin: process.execPath,
+        bin,
         env: { CODEX_HOME: account },
         folders: [
           { path: work, mode: "write" },
@@ -338,6 +340,115 @@ it.skipIf(!available).each([false, true])(
       });
       expect(result.status, result.stderr || result.error?.message).toBe(0);
       expect(await readFile(f.auth, "utf8")).toBe("fixture credential");
+    } finally {
+      await rm(f.root, { recursive: true, force: true });
+    }
+  },
+);
+
+// A runtime installed inside a protected home folder, like standalone Codex
+// in ~/.codex/packages/standalone/releases/<version>/bin/codex.
+async function installRuntime(root: string) {
+  const release = join(
+    root,
+    ".codex",
+    "packages",
+    "standalone",
+    "releases",
+    "1.0.0",
+  );
+  await mkdir(join(release, "bin"), { recursive: true });
+  await mkdir(join(release, "codex-path"), { recursive: true });
+  await Promise.all([
+    writeFile(
+      join(release, "codex-package.json"),
+      '{"entrypoint":"bin/codex"}',
+    ),
+    writeFile(join(release, "codex-path", "rg"), "fixture helper"),
+    writeFile(join(root, ".codex", "auth.json"), "host credential"),
+    writeFile(join(root, ".codex", "config.toml"), "host config"),
+    // A cloned copy of node stands in for the runtime program.
+    copyFile(
+      await realpath(process.execPath),
+      join(release, "bin", "codex"),
+      constants.COPYFILE_FICLONE,
+    ),
+  ]);
+  return { release, bin: join(release, "bin", "codex") };
+}
+
+it("reopens only the runtime package inside a protected folder", async () => {
+  const f = await fixture();
+  try {
+    const { release, bin } = await installRuntime(f.root);
+    const render = async () =>
+      (await f.prepare(true, bin)).launch(
+        { bin, args: [] },
+        { agentId: "selected", revisionId: "revision", cwd: f.work },
+      ).args[1]!;
+    const profile = await render();
+    expect(profile).toContain(`(subpath "${release}")`);
+    expect(profile).toContain(`(subpath "${join(f.root, ".codex")}")`);
+    // A manifest at the protected folder itself never reopens it.
+    await writeFile(join(f.root, ".codex", "package.json"), "{}");
+    await rm(join(release, "codex-package.json"));
+    await rm(join(release, "bin", "codex"));
+    await mkdir(join(f.root, ".codex", "bin"));
+    await copyFile(
+      await realpath(process.execPath),
+      join(f.root, ".codex", "bin", "codex"),
+      constants.COPYFILE_FICLONE,
+    );
+    const guarded = await (
+      await f.prepare(true, join(f.root, ".codex", "bin", "codex"))
+    ).launch(
+      { bin, args: [] },
+      { agentId: "selected", revisionId: "revision", cwd: f.work },
+    ).args[1]!;
+    // Only the protected-root deny names the folder itself.
+    expect(guarded.split(`(subpath "${join(f.root, ".codex")}")`)).toHaveLength(
+      2,
+    );
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
+
+it.skipIf(!available).each([false, true])(
+  "starts a runtime installed inside a protected folder (full access = %s)",
+  async (fullAccess) => {
+    const f = await fixture();
+    try {
+      const { release, bin } = await installRuntime(f.root);
+      const { launch, env } = await f.prepare(fullAccess, bin);
+      const script = `
+        const assert = require("node:assert/strict");
+        const fs = require("node:fs");
+        const path = require("node:path");
+        const [release, codex] = process.argv.slice(1);
+        const denied = (fn) => assert.throws(fn, { code: /^(EPERM|EACCES)$/ });
+        assert.ok(fs.readFileSync(path.join(release, "codex-package.json"), "utf8"));
+        assert.equal(fs.readFileSync(path.join(release, "codex-path", "rg"), "utf8"), "fixture helper");
+        assert.equal(fs.realpathSync(process.execPath), path.join(release, "bin", "codex"));
+        denied(() => fs.writeFileSync(path.join(release, "codex-path", "rg"), "no"));
+        denied(() => fs.writeFileSync(path.join(release, "planted"), "no"));
+        denied(() => fs.renameSync(release, path.join(path.dirname(release), "moved")));
+        denied(() => fs.readFileSync(path.join(codex, "auth.json")));
+        denied(() => fs.readFileSync(path.join(codex, "config.toml")));
+        denied(() => fs.readdirSync(codex));
+        assert.equal(fs.readFileSync(path.join(process.env.CODEX_HOME, "auth.json"), "utf8"), "fixture credential");
+      `;
+      const command = launch(
+        { bin, args: ["-e", script, release, join(f.root, ".codex")] },
+        { agentId: "selected", revisionId: "revision", cwd: f.work },
+      );
+      const result = spawnSync(command.bin, command.args, {
+        cwd: f.work,
+        env,
+        encoding: "utf8",
+        timeout: 5000,
+      });
+      expect(result.status, result.stderr || result.error?.message).toBe(0);
     } finally {
       await rm(f.root, { recursive: true, force: true });
     }

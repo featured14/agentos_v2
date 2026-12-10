@@ -32,6 +32,9 @@ type Policy = {
   writeProtectedRoots: string[];
   privateRoots: string[];
   runtimeBin: string;
+  // Read-only package folder of the runtime program (its helpers, bundled
+  // tools and resources). Reopened even inside a protected folder.
+  runtimePackage?: string;
 };
 
 // Read-only system locations needed by dyld, node, /bin/sh and the CLIs.
@@ -86,11 +89,15 @@ export function seatbeltProfile(policy: Policy) {
   const lit = (path: string) => pathFilter("literal", path);
   const rule = (action: string, operation: string, filters: string[]) =>
     filters.length ? [`(${action} ${operation} ${filters.join(" ")})`] : [];
+  const runtime = [
+    policy.runtimeBin,
+    ...(policy.runtimePackage ? [policy.runtimePackage] : []),
+  ];
   const readable = [
     ...toolchains,
     ...policy.grants.map(({ path }) => path),
     ...policy.privateRoots,
-    policy.runtimeBin,
+    ...runtime,
   ];
   const readOnly = policy.grants
     .filter(({ mode }) => mode === "read")
@@ -102,7 +109,7 @@ export function seatbeltProfile(policy: Policy) {
     ...policy.writeProtectedRoots,
     ...policy.privateRoots,
     ...readOnly,
-    policy.runtimeBin,
+    ...runtime,
   ]).filter((dir) => dir !== "/");
 
   // The last matching rule wins: broad allows first, then the protective
@@ -147,8 +154,11 @@ export function seatbeltProfile(policy: Policy) {
       [...systemLinks, ...ancestors([...readable, ...systemReads])].map(lit),
     ),
     ...rule("allow", "file-read-data", [lit("/")]),
+    // The runtime program may live inside a protected folder, for example
+    // ~/.codex/packages/standalone/releases/<version>.
     ...rule("allow", "file-read*", [
       ...systemReads.map(sub),
+      ...runtime.map(sub),
       ...devices.map(lit),
     ]),
     ...rule("allow", "file-read* file-write*", policy.privateRoots.map(sub)),
@@ -157,7 +167,7 @@ export function seatbeltProfile(policy: Policy) {
       ...toolchains.map(sub),
       ...policy.writeProtectedRoots.map(sub),
       ...policy.privateRoots.map(lit),
-      lit(policy.runtimeBin),
+      ...runtime.map(sub),
       // Any path component ending in ".git": the .git directory or pointer of
       // a checkout and bare repositories such as repo.git. Seatbelt regexes
       // ignore inline flags such as (?i), so each case is spelled out.
@@ -248,6 +258,28 @@ async function gitRoots(folder: string) {
   )
     return [];
   return [git, commonPath];
+}
+
+// The runtime program's own package folder: the nearest folder, at most
+// three levels above the resolved executable, holding a package manifest
+// (codex-package.json for standalone Codex, package.json for npm installs).
+// Rejected if it is the home folder or one of its ancestors, or if it
+// contains any protected or private root, so it can never reopen credentials.
+async function runtimePackage(bin: string, home: string, guarded: string[]) {
+  let dir = dirname(bin);
+  for (let level = 0; level < 3 && dir !== dirname(dir); level++) {
+    for (const manifest of ["codex-package.json", "package.json"]) {
+      const found = await lstat(join(dir, manifest)).then(
+        (entry) => entry.isFile(),
+        () => false,
+      );
+      if (!found) continue;
+      return inside(home, dir) || guarded.some((root) => inside(root, dir))
+        ? undefined
+        : dir;
+    }
+    dir = dirname(dir);
+  }
 }
 
 // Adds the canonical location of each path that is, or sits under, a
@@ -345,7 +377,10 @@ export function seatbeltLauncher(
     );
     const agentHome = join(data, "agent-workspaces", turn.agentId);
     const state = join(data, "runtime-turns", turn.agentId, turn.accountId);
-    for (const root of [agentHome, state]) {
+    // A separate temp folder: Codex refuses to place helper links in a
+    // CODEX_HOME that is (inside) TMPDIR.
+    const temp = join(state, "tmp");
+    for (const root of [agentHome, state, temp]) {
       await mkdir(root, { recursive: true, mode: 0o700 });
       if ((await realpath(root)) !== root)
         throw new Error("A runtime directory changed.");
@@ -390,6 +425,31 @@ export function seatbeltLauncher(
         [agentHome, ...grants.map(({ path }) => path)].map(gitRoots),
       )
     ).flat();
+    const protectedRoots = [
+      data,
+      dataPath,
+      "/Library/Keychains",
+      "/private/var/db",
+      "/private/var/run",
+      ...(await withTargets(
+        [
+          "Library/Keychains",
+          ".codex",
+          ".claude",
+          ".claude.json",
+          ".config/gh",
+          ".ssh",
+          ".aws",
+          ".gnupg",
+          ".netrc",
+        ].map((path) => join(home, path)),
+      )),
+    ];
+    const privateRoots = [agentHome, state];
+    const runtimeRoot = await runtimePackage(bin, home, [
+      ...protectedRoots,
+      ...privateRoots,
+    ]);
     const profile = seatbeltProfile({
       fullAccess: turn.fullAccess,
       grants: [
@@ -399,26 +459,7 @@ export function seatbeltLauncher(
           mode: "read" as const,
         })),
       ],
-      protectedRoots: [
-        data,
-        dataPath,
-        "/Library/Keychains",
-        "/private/var/db",
-        "/private/var/run",
-        ...(await withTargets(
-          [
-            "Library/Keychains",
-            ".codex",
-            ".claude",
-            ".claude.json",
-            ".config/gh",
-            ".ssh",
-            ".aws",
-            ".gnupg",
-            ".netrc",
-          ].map((path) => join(home, path)),
-        )),
-      ],
+      protectedRoots,
       writeProtectedRoots: [
         app,
         ...dependencies,
@@ -443,8 +484,9 @@ export function seatbeltLauncher(
         ])),
         ...git,
       ],
-      privateRoots: [agentHome, state],
+      privateRoots,
       runtimeBin: bin,
+      runtimePackage: runtimeRoot,
     });
     const launch: RuntimeLaunch = ({ args }) => ({
       bin: sandboxExec,
@@ -453,7 +495,7 @@ export function seatbeltLauncher(
     const env: NodeJS.ProcessEnv = {
       ...turn.env,
       HOME: state,
-      TMPDIR: state,
+      TMPDIR: temp,
       // xcrun otherwise caches tool paths in the shared per-user temp folder.
       xcrun_db: join(state, "xcrun_db"),
       ...(turn.env.CODEX_HOME ? { CODEX_HOME: state } : {}),

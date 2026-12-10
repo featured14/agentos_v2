@@ -16,10 +16,10 @@ exports[`snapshots the workspace profile and validates profile input 1`] = `
 (deny file-write* file-link (subpath "/work/reference"))
 (allow file-read-metadata (literal "/etc") (literal "/tmp") (literal "/var") (literal "/") (literal "/opt") (literal "/Library/Developer") (literal "/Library") (literal "/private") (literal "/private/var") (literal "/work") (literal "/app/data/workspaces") (literal "/app/data") (literal "/app") (literal "/runtime") (literal "/private/var/db") (literal "/Library/Preferences"))
 (allow file-read-data (literal "/"))
-(allow file-read* (subpath "/private/var/db/timezone") (subpath "/private/var/db/xcode_select_link") (subpath "/Library/Preferences/com.apple.dt.Xcode.plist") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
+(allow file-read* (subpath "/private/var/db/timezone") (subpath "/private/var/db/xcode_select_link") (subpath "/Library/Preferences/com.apple.dt.Xcode.plist") (subpath "/runtime/bin") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
 (allow file-read* file-write* (subpath "/app/data/workspaces/selected"))
 (allow file-write-data (literal "/dev/null"))
-(deny file-write* file-link (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/repo/metadata") (literal "/app/data/workspaces/selected") (literal "/runtime/bin") (regex #"[.][Gg][Ii][Tt](/|$)"))
+(deny file-write* file-link (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/opt/homebrew") (subpath "/Library/Developer/CommandLineTools") (subpath "/Library/Apple") (subpath "/Library/Fonts") (subpath "/private/etc") (subpath "/private/var/select") (subpath "/repo/metadata") (literal "/app/data/workspaces/selected") (subpath "/runtime/bin") (regex #"[.][Gg][Ii][Tt](/|$)"))
 (deny file-write-unlink (literal "/app") (literal "/Users/test/Library") (literal "/Users/test") (literal "/Users") (literal "/repo") (literal "/app/data/workspaces") (literal "/app/data") (literal "/work") (literal "/runtime"))
 "
 `;

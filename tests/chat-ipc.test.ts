@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { realpath } from "node:fs/promises";
-import { resolve } from "node:path";
+import { access, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
 import { expect, it, vi } from "vitest";
 import { shellAuthorization } from "../src/main/agent-ipc";
@@ -62,16 +63,17 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     {
       chatLaunch: async () => ({
         bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
-        env: {},
+        // The fixture CLI asserts the launcher's env and command were used.
+        env: { AGENTOS_EXPECT_SANDBOX: "1" },
       }),
     },
     () => true,
     cwd,
     async ({ env }) => ({
-      env: { ...env, HOME: cwd, TMPDIR: cwd },
+      env: { ...env, HOME: cwd, TMPDIR: cwd, AGENTOS_SANDBOX_ENV: "1" },
       launch: ({ bin, args }) => ({
         bin: process.execPath,
-        args: [bin, ...args],
+        args: ["--title=agentos-sandboxed", bin, ...args],
       }),
     }),
   );
@@ -136,5 +138,85 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
   } finally {
     await interrupt(event, agentId, live.turnId);
     await pending;
+  }
+});
+
+it("reports a launcher setup failure without starting the runtime", async () => {
+  const agentId = randomUUID();
+  const cwd = await realpath(process.cwd());
+  const dir = await mkdtemp(join(tmpdir(), "chat-ipc-"));
+  const marker = join(dir, "spawned");
+  const frame = { send: vi.fn(), url: "file:///test/index.html" };
+  const sender = { mainFrame: frame, isDestroyed: () => false };
+  const window = { webContents: sender } as unknown as BrowserWindow;
+  const event = { senderFrame: frame, sender } as unknown as IpcMainInvokeEvent;
+  const write = vi.fn();
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    installChatIpc(
+      shellAuthorization(window, frame.url),
+      {
+        registry: {
+          get: vi.fn().mockResolvedValue({
+            agent: { enabled: true },
+            revision: {
+              id: randomUUID(),
+              definition: {
+                kind: "main",
+                config: {
+                  runtime: "codex",
+                  accountId: randomUUID(),
+                  model: "test-model",
+                  effort: "high",
+                  folders: [{ path: cwd }],
+                },
+              },
+            },
+          }),
+          create: vi.fn(),
+          list: vi.fn(),
+          activate: vi.fn(),
+        },
+        runtimes: { write, list: vi.fn() },
+        chatSession: vi.fn().mockResolvedValue(null),
+      },
+      {
+        chatLaunch: async () => ({
+          bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
+          env: { AGENTOS_SPAWN_MARKER: marker, SECRET_TOKEN: "do-not-log" },
+        }),
+      },
+      () => true,
+      cwd,
+      async () => {
+        throw new Error("Invalid runtime credential location.");
+      },
+    );
+    const send = handlers.get(channels.chatSend);
+    if (!send) throw new Error("Missing chat handler.");
+    const turnId = randomUUID();
+    await send(event, { agentId, turnId, prompt: "hello" });
+    expect(frame.send.mock.calls).toEqual([
+      [
+        channels.chatEvent,
+        {
+          agentId,
+          turnId,
+          type: "error",
+          message:
+            "The agent turn could not complete. Check the workspace, runtime and storage.",
+        },
+      ],
+    ]);
+    await expect(access(marker)).rejects.toThrow();
+    expect(write).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(
+      "Agent turn failed during sandbox launcher:",
+      "Invalid runtime credential location.",
+    );
+    expect(JSON.stringify(log.mock.calls)).not.toContain("do-not-log");
+  } finally {
+    log.mockRestore();
+    await rm(dir, { recursive: true, force: true });
   }
 });

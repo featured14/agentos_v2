@@ -1,5 +1,13 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
+if (process.env.AGENTOS_SPAWN_MARKER)
+  fs.writeFileSync(process.env.AGENTOS_SPAWN_MARKER, "spawned");
+// Chat wiring check: the turn must run with the launcher's environment and
+// through the launcher's command, not the unsandboxed runtime target.
+if (process.env.AGENTOS_EXPECT_SANDBOX === "1") {
+  assert.equal(process.env.AGENTOS_SANDBOX_ENV, "1", "sandboxed env");
+  assert.equal(process.title, "agentos-sandboxed", "sandboxed launch");
+}
 const args = process.argv.slice(2);
 const claude = args.includes("--print");
 const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";

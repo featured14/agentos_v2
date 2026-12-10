@@ -45,6 +45,7 @@ export function installChatIpc(
     }
     const abort = new AbortController();
     const work = (async () => {
+      let stage = "setup";
       try {
         const entry = await storage.registry.get(agentId);
         const revision = entry?.revision;
@@ -77,6 +78,7 @@ export function installChatIpc(
           cwd,
         ]);
         const sessionId = await storage.chatSession(agentId, binding);
+        stage = "sandbox launcher";
         const sandbox = await prepare({
           ...target,
           agentId,
@@ -86,6 +88,7 @@ export function installChatIpc(
           fullAccess: config.fullAccess,
         });
         if (!ready()) throw new Error("Chat execution is no longer ready.");
+        stage = "runtime";
         const result = await runtimeAdapter(config.runtime, sandbox.launch).run(
           {
             ...target,
@@ -113,7 +116,15 @@ export function installChatIpc(
           });
           emit({ type: "final", text: result.text });
         }
-      } catch {
+      } catch (error) {
+        // Main-process diagnostics only: the error message, never the turn
+        // environment, prompt or runtime output. The renderer keeps the
+        // generic message below.
+        if (!abort.signal.aborted)
+          console.error(
+            `Agent turn failed during ${stage}:`,
+            error instanceof Error ? error.message : "Unknown error",
+          );
         emit(
           abort.signal.aborted
             ? { type: "interrupted" }
