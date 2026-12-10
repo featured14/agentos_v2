@@ -52,6 +52,8 @@ function start(port: MessagePort) {
           connection.close();
           setImmediate(() => port.close());
           return null;
+        case "runtime.chat.get":
+        case "runtime.chat.save":
         case "runtime.list":
         case "runtime.save":
         case "runtime.delete":

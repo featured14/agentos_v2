@@ -14,6 +14,7 @@ import {
 } from "./protocol";
 
 import {
+  chatSession,
   runtimeList,
   runtimeWrite,
   type RuntimeRequest,
@@ -53,9 +54,15 @@ export function loadStorage(workerPath: string, databasePath: string) {
   return {
     runtimes: {
       list: () => call({ type: "runtime.list" }, runtimeList),
-      write: (request: Exclude<RuntimeRequest, { type: "runtime.list" }>) =>
-        call(request, runtimeWrite, null),
+      write: (
+        request: Exclude<
+          RuntimeRequest,
+          { type: "runtime.list" | "runtime.chat.get" }
+        >,
+      ) => call(request, runtimeWrite, null),
     },
+    chatSession: (agentId: string, binding: string) =>
+      call({ type: "runtime.chat.get", agentId, binding }, chatSession),
     registry: {
       create: (
         input: Omit<

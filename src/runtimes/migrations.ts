@@ -2,7 +2,7 @@ import type { Schema } from "../storage/migrations";
 
 export const runtimeSchema: Schema = {
   id: "runtimes",
-  dependencies: [],
+  dependencies: ["agent_registry"],
   tablePrefix: "runtime_",
   migrations: [
     `
@@ -18,6 +18,25 @@ export const runtimeSchema: Schema = {
       model TEXT NOT NULL,
       effort TEXT
     ) STRICT;
+  `,
+    `
+    CREATE TABLE runtime_chat_sessions (
+      agent_id TEXT PRIMARY KEY NOT NULL,
+      binding TEXT NOT NULL,
+      session_id TEXT NOT NULL
+    ) STRICT;
+  `,
+    `
+    CREATE TABLE runtime_chat_sessions_v3 (
+      agent_id TEXT PRIMARY KEY NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+      binding TEXT NOT NULL,
+      session_id TEXT NOT NULL
+    ) STRICT;
+    INSERT INTO runtime_chat_sessions_v3
+      SELECT sessions.agent_id, sessions.binding, sessions.session_id
+      FROM runtime_chat_sessions AS sessions JOIN agents ON agents.id = sessions.agent_id;
+    DROP TABLE runtime_chat_sessions;
+    ALTER TABLE runtime_chat_sessions_v3 RENAME TO runtime_chat_sessions;
   `,
   ],
 };
