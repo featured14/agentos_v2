@@ -150,3 +150,42 @@ it("clamps the shown width without losing the wider preference", () => {
   expect(clampChatWidth(120, 1200)).toBe(304);
   expect(clampChatWidth(950, 1200)).toBe(820);
 });
+
+it("pages history in: the newest page first, earlier pages prepended once", () => {
+  const saved = (turnId: string) => ({
+    turnId,
+    prompt: turnId,
+    text: "",
+    sentAt: 1,
+    repliedAt: 2,
+    activities: [],
+  });
+  const opened = chatReducer(
+    {},
+    {
+      type: "history",
+      agentId: "a",
+      page: { turns: [saved("c"), saved("d")], before: 3 },
+    },
+  );
+  expect(opened.a).toMatchObject({ history: "ready", before: 3 });
+  const loading = chatReducer(opened, { type: "olderLoading", agentId: "a" });
+  expect(loading.a?.older).toBe("loading");
+  // A turn already on screen is not shown twice.
+  const older = chatReducer(loading, {
+    type: "older",
+    agentId: "a",
+    page: { turns: [saved("a"), saved("b"), saved("c")], before: null },
+  });
+  expect(older.a?.turns.map((turn) => turn.turnId)).toEqual([
+    "a",
+    "b",
+    "c",
+    "d",
+  ]);
+  expect(older.a).toMatchObject({ before: null, older: "idle" });
+  // A failed page keeps what is shown and its cursor, for a retry.
+  const failed = chatReducer(loading, { type: "older", agentId: "a" });
+  expect(failed.a).toMatchObject({ before: 3, older: "error" });
+  expect(failed.a?.turns).toHaveLength(2);
+});

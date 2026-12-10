@@ -1,9 +1,8 @@
-import type { SavedChatTurn } from "../shared/chat";
+import type { HistoryReader } from "../shared/chat";
 import { allOrigins, defineTool, type ToolSpec } from "../tools/catalogue";
 import {
   descriptions,
   privateSpans,
-  queryTerms,
   safeText,
   schemas,
   visible,
@@ -23,13 +22,11 @@ const preferOver: Partial<Record<Tool, readonly string[]>> = {
 const hot = new Set<Tool>(["memory_search", "memory_get"]);
 
 /** The memory family: memory and own-history tools, served by the kernel's
- *  memory engine and the agent's chat history. */
+ *  memory engine and the agent's remembered chat history. */
 export function memoryTools(
   memory: Pick<MemoryService, "call">,
-  history: () => Promise<SavedChatTurn[]>,
+  history: Pick<HistoryReader, "turn" | "search">,
 ): ToolSpec[] {
-  const ownHistory = async () =>
-    (await history()).filter((turn) => !turn.noMemory);
   const engine = (who: Identity, name: Tool, args: unknown) =>
     memory.call({ kind: "tool", who, name, args });
 
@@ -51,7 +48,7 @@ export function memoryTools(
     }
     const match = /^message:([a-f0-9-]{36}):(user|assistant)$/.exec(source);
     if (!match) return { entry: null };
-    const turn = (await ownHistory()).find((t) => t.turnId === match[1]);
+    const turn = await history.turn(match[1]!);
     return {
       entry: turn
         ? {
@@ -67,37 +64,16 @@ export function memoryTools(
 
   async function historySearch(who: Identity, input: Input<"history_search">) {
     const limit = input.limit ?? 5;
-    const terms = queryTerms(safeText(input.query));
-    const hits = [];
-    if (terms.length && (!input.kinds || input.kinds.includes("message"))) {
-      for (const turn of (await ownHistory()).slice().reverse()) {
-        for (const role of ["user", "assistant"] as const) {
-          const date = new Date(
-            role === "user" ? turn.sentAt : turn.repliedAt,
-          ).toISOString();
-          if (
-            (input.since && date < input.since) ||
-            (input.until && date.slice(0, 10) > input.until)
-          )
-            continue;
-          const content = safeText(
-            role === "user" ? turn.prompt : turn.text,
-            privateSpans(turn.prompt).map((span) => span.value),
-          );
-          const normalized = content.toLowerCase(),
-            index = normalized.indexOf(terms[0] ?? "");
-          if (index < 0 || !terms.every((term) => normalized.includes(term)))
-            continue;
-          hits.push({
-            source: "message:" + turn.turnId + ":" + role,
-            kind: "message",
-            date,
-            snippet: content.slice(Math.max(0, index - 80), index + 240),
-          });
-          if (hits.length >= limit) return { hits };
-        }
-      }
-    }
+    const hits: { source: string }[] =
+      !input.kinds || input.kinds.includes("message")
+        ? await history.search({
+            query: input.query,
+            limit,
+            ...(input.since && { since: input.since }),
+            ...(input.until && { until: input.until }),
+          })
+        : [];
+    if (hits.length >= limit) return { hits };
     const kinds = (input.kinds ?? ["incident", "episode"]).filter(
       (kind) => kind === "incident" || kind === "episode",
     );

@@ -4,7 +4,7 @@ import type {
   MemoryViewRequest,
   MemoryViewResponse,
 } from "./memory";
-import type { ChatEvent, ChatRequest, SavedChatTurn } from "./chat";
+import type { ChatEvent, ChatPage, ChatRequest } from "./chat";
 import type { avatarExt, avatarState, Draft } from "./draft";
 
 import type { RuntimeAction, RuntimeState } from "./runtimes";
@@ -104,7 +104,8 @@ export interface Shell {
     request: R,
   ): Promise<MemoryViewResponse[R["kind"]]>;
   onMemoryActivity(listener: (activity: MemoryActivity) => void): () => void;
-  chatHistory(agentId: string): Promise<SavedChatTurn[]>;
+  /** The newest page of the agent's chat, or the page before `before`. */
+  chatHistory(agentId: string, before?: number): Promise<ChatPage>;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
   onChatEvent(listener: (event: ChatEvent) => void): () => void;

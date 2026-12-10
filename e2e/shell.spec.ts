@@ -1478,7 +1478,12 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await view.emulateMedia({ reducedMotion: "no-preference" });
       const history = (id: string) =>
         view.evaluate(
-          (id) => (window as unknown as { shell: Shell }).shell.chatHistory(id),
+          async (id) =>
+            (
+              await (window as unknown as { shell: Shell }).shell.chatHistory(
+                id,
+              )
+            ).turns,
           id,
         );
       const main = view.getByRole("main");
@@ -1602,7 +1607,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           (id) => (window as unknown as { shell: Shell }).shell.chatHistory(id),
           atlasId,
         ),
-      ).toEqual([]);
+      ).toEqual({ turns: [], before: null });
     });
   } finally {
     try {

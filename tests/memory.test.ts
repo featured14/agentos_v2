@@ -16,6 +16,15 @@ import { memoryTools } from "../src/memory/tools";
 import { ToolCatalogue } from "../src/tools/catalogue";
 import { memoryService } from "../src/memory/service";
 import { safeText, type Identity } from "../src/memory/protocol";
+import { agentRegistrySchema } from "../src/agent-registry/migrations";
+import { runtimeSchema } from "../src/runtimes/migrations";
+import { runtimeRepository } from "../src/runtimes/storage";
+import { migrate } from "../src/storage/migrations";
+import type {
+  HistoryHit,
+  HistoryReader,
+  SavedChatTurn,
+} from "../src/shared/chat";
 
 const identity = (): Identity => ({
   agentId: randomUUID(),
@@ -29,8 +38,35 @@ const identity = (): Identity => ({
 // The memory family as a turn with memory on serves it.
 const memoryFamily = (
   memory: Parameters<typeof memoryTools>[0],
-  history: Parameters<typeof memoryTools>[1] = async () => [],
+  history: Parameters<typeof memoryTools>[1] = {
+    turn: async () => null,
+    search: async () => [],
+  },
 ) => new ToolCatalogue().register(memoryTools(memory, history));
+/** The agent's history as the storage worker serves it, over the real
+ *  chat table and queries. */
+function storedHistory(root: string, turns: SavedChatTurn[]): HistoryReader {
+  const db = new DatabaseSync(":memory:", {
+    enableForeignKeyConstraints: false,
+  });
+  migrate(db, [agentRegistrySchema, runtimeSchema], join(root, "backups"));
+  const agentId = randomUUID();
+  const serve = runtimeRepository(db);
+  for (const turn of turns)
+    serve({ type: "runtime.chat.record", agentId, turn });
+  return {
+    last: async () => null,
+    turn: async (turnId) =>
+      serve({
+        type: "runtime.chat.turn",
+        agentId,
+        turnId,
+        remembered: true,
+      }) as SavedChatTurn | null,
+    search: async (query) =>
+      serve({ type: "runtime.chat.search", agentId, ...query }) as HistoryHit[],
+  };
+}
 const turn = (who: Identity) => ({ who, families: new Set(["memory"]) });
 const entry = {
   title: "Rotating canary",
@@ -377,7 +413,7 @@ describe("memory", () => {
 
   it("does not expose history on untrusted turns or include opted-out or private text", async () => {
     const who = identity();
-    const history = async () => [
+    const history = storedHistory(path, [
       {
         turnId: who.turnId,
         prompt: "canary <private>hidden-note</private>",
@@ -395,7 +431,7 @@ describe("memory", () => {
         activities: [],
         noMemory: true as const,
       },
-    ];
+    ]);
     const tools = memoryFamily({ call: vi.fn() }, history);
     expect(
       await tools.call(turn(who), "history_search", {
@@ -403,6 +439,13 @@ describe("memory", () => {
         kinds: ["message"],
       }),
     ).toMatchObject({ hits: [{ snippet: "canary [private]" }] });
+    // Private text matches nothing, though the stored row holds it.
+    expect(
+      await tools.call(turn(who), "history_search", {
+        query: "hidden note",
+        kinds: ["message"],
+      }),
+    ).toEqual({ hits: [] });
     expect(
       await tools.call(turn(who), "history_get", {
         source: "message:" + who.turnId + ":user",

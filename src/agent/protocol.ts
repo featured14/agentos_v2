@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Recall } from "../memory/store";
-import { savedChatTurn } from "../shared/chat";
+import { historyQuery, savedChatTurn } from "../shared/chat";
 import { runtimeId, selection } from "../shared/runtimes";
 
 /** A memory identity as an agent host may claim it: always its own agent,
@@ -60,7 +60,9 @@ export const hostRequest = z.discriminatedUnion("type", [
     type: z.literal("chat.session"),
     binding: z.string().max(8192),
   }),
-  z.strictObject({ type: z.literal("chat.history") }),
+  z.strictObject({ type: z.literal("chat.last") }),
+  z.strictObject({ type: z.literal("chat.turn"), turnId: z.uuid() }),
+  historyQuery.extend({ type: z.literal("chat.search") }),
   z.strictObject({
     type: z.literal("chat.save"),
     binding: z.string().max(8192),

@@ -122,7 +122,11 @@ for (const { runtime, model, shell } of runtimes)
                   },
                 }) as never,
               session: async () => null,
-              history: async () => [],
+              history: {
+                last: async () => null,
+                turn: async () => null,
+                search: async () => [],
+              },
               save: async () => true,
               record: async () => true,
               // The CLI's own login: HOME for Claude, CODEX_HOME for Codex.

@@ -316,8 +316,12 @@ describe("storage worker bus", () => {
     const reopened = open();
     try {
       await reopened.start();
-      expect(await reopened.chatHistory(agentId)).toEqual([turn]);
-      expect(await reopened.chatHistory(randomUUID())).toEqual([]);
+      expect((await reopened.chatPage(agentId, { limit: 200 })).turns).toEqual([
+        turn,
+      ]);
+      expect(
+        (await reopened.chatPage(randomUUID(), { limit: 200 })).turns,
+      ).toEqual([]);
       // Turn times for the Memory page: all, or exactly the requested turns.
       expect(await reopened.chatTimes(agentId)).toEqual([[turn.turnId, 123]]);
       expect(await reopened.chatTimes(agentId, [randomUUID()])).toEqual([]);
@@ -346,7 +350,7 @@ describe("storage worker bus", () => {
         turn: retry,
         retryId: failed.turnId,
       });
-      expect(await reopened.chatHistory(agentId)).toEqual([
+      expect((await reopened.chatPage(agentId, { limit: 200 })).turns).toEqual([
         turn,
         { ...retry, sentAt: failed.sentAt },
       ]);
@@ -432,9 +436,13 @@ describe("storage worker bus", () => {
       expect(await storage.registry.list()).toEqual([
         { id: otherId, enabled: true, activeRevisionId: kept.id },
       ]);
-      expect(await storage.chatHistory(agentId)).toEqual([]);
+      expect((await storage.chatPage(agentId, { limit: 200 })).turns).toEqual(
+        [],
+      );
       expect(await storage.chatSession(agentId, "binding")).toBeNull();
-      expect(await storage.chatHistory(otherId)).toHaveLength(1);
+      expect(
+        (await storage.chatPage(otherId, { limit: 200 })).turns,
+      ).toHaveLength(1);
       expect(await storage.registry.delete(agentId)).toEqual({
         revisions: [],
         folders: [],

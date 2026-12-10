@@ -31,6 +31,47 @@ export const savedChatTurn = z.strictObject({
 export const chatHistory = z.array(savedChatTurn);
 export type SavedChatTurn = z.infer<typeof savedChatTurn>;
 
+/** Turns per chat history page. */
+export const chatPageSize = 50;
+/** Where an older page starts: the storage row of the oldest turn already
+ *  loaded. Rows keep their order and position when a turn is retried. */
+export const historyCursor = z.number().int().positive();
+/** A page of a chat, oldest turn first, and the cursor of the page before
+ *  it (null when it is the first). */
+export const chatPage = z.strictObject({
+  turns: chatHistory,
+  before: historyCursor.nullable(),
+});
+export type ChatPage = z.infer<typeof chatPage>;
+
+/** A search of the agent's own remembered messages (history_search). */
+export const historyQuery = z.strictObject({
+  query: z.string().max(8000),
+  since: z.iso.date().optional(),
+  until: z.iso.date().optional(),
+  limit: z.number().int().min(1).max(10),
+});
+export type HistoryQuery = z.infer<typeof historyQuery>;
+export const historyHits = z
+  .array(
+    z.strictObject({
+      source: z.string().max(128),
+      kind: z.literal("message"),
+      date: z.string().max(64),
+      snippet: z.string().max(2000),
+    }),
+  )
+  .max(10);
+export type HistoryHit = z.infer<typeof historyHits>[number];
+/** An agent's own remembered history (turns with memory on), read a bounded
+ *  piece at a time. Search runs next to the database, not in the caller. */
+export interface HistoryReader {
+  /** The newest remembered turn. */
+  last(): Promise<SavedChatTurn | null>;
+  turn(turnId: string): Promise<SavedChatTurn | null>;
+  search(query: HistoryQuery): Promise<HistoryHit[]>;
+}
+
 export type ChatRequest = z.infer<typeof chatRequest>;
 
 export type ChatUnavailableCode =

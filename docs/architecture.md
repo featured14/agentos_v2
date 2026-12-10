@@ -41,7 +41,9 @@ the window unchanged. `shell:chat-interrupt` becomes `turn.cancel`.
 
 The host reaches kernel-owned state only through typed host requests
 (`src/agent/protocol.ts`), served by `src/main/agent-services.ts`: its own
-agent's registry entry, chat session, history and chat writes; the launch
+agent's registry entry, chat session, chat writes and bounded history reads
+(the newest remembered turn, one turn by ID, and a search that runs in the
+storage worker and returns only hits; never the whole transcript); the launch
 target of the account bound to its active definition (including the account
 credential, which the turn needs in the CLI's environment); and memory
 `recall`, `tool` and `log` calls under its own agent's non-operator identity.
@@ -115,7 +117,11 @@ macOS and Linux, not Windows.
 ## Storage
 
 One worker thread owns the only live SQLite connection and services requests
-serially. A worker keeps synchronous `node:sqlite` off the kernel loop and
+serially. Chat history leaves it a page at a time: `shell:chat-history` takes
+an optional cursor and returns 50 turns, newest page first, oldest turn first
+within a page, plus the cursor of the page before (the storage row of its
+oldest turn, which a retry or a new turn never moves). The chat panel loads
+the newest page on open and earlier pages as the user scrolls back. A worker keeps synchronous `node:sqlite` off the kernel loop and
 reuses the same bundled Node entry and private typed bus without launching a
 second application process. It is an execution boundary for trusted code, not
 an OS sandbox. Electron takes a single-instance lock before starting modules.

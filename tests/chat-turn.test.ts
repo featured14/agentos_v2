@@ -45,7 +45,11 @@ function servicesFor(config: Record<string, unknown>) {
       },
     } as unknown as Awaited<ReturnType<TurnServices["agent"]>>),
     session: vi.fn<TurnServices["session"]>().mockResolvedValue(null),
-    history: vi.fn<TurnServices["history"]>().mockResolvedValue([]),
+    history: {
+      last: vi.fn<TurnServices["history"]["last"]>().mockResolvedValue(null),
+      turn: vi.fn<TurnServices["history"]["turn"]>().mockResolvedValue(null),
+      search: vi.fn<TurnServices["history"]["search"]>().mockResolvedValue([]),
+    },
     save: vi.fn<TurnServices["save"]>().mockResolvedValue(true),
     record: vi.fn<TurnServices["record"]>().mockResolvedValue(true),
     launch: vi
@@ -277,9 +281,10 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
     call: vi.fn().mockResolvedValue(null),
   };
   const services = servicesFor({ folders: [{ path: cwd }] });
-  services.history.mockResolvedValue([
-    { text: "The prior answer.", prompt: "Earlier question" },
-  ] as Awaited<ReturnType<TurnServices["history"]>>);
+  services.history.last.mockResolvedValue({
+    text: "The prior answer.",
+    prompt: "Earlier question",
+  } as Awaited<ReturnType<TurnServices["history"]["last"]>>);
   services.memory = memory as unknown as TurnServices["memory"];
   let recalls = true;
   const prepare = vi.fn<SandboxPrepare>(async ({ env }) => ({
@@ -336,7 +341,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
       noMemory: true,
     });
     expect(memory.recall).toHaveBeenCalledTimes(1);
-    expect(services.history).toHaveBeenCalledTimes(1);
+    expect(services.history.last).toHaveBeenCalledTimes(1);
     // The clock is core: the opted-out turn still gets a bridge, without memory.
     expect(bridge).toHaveBeenCalledTimes(2);
     expect(bridge.mock.calls[1]![1].families).toEqual(new Set());

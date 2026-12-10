@@ -1,7 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { accountRecord, runtimeId, selection } from "../shared/runtimes";
-import { chatHistory, savedChatTurn } from "../shared/chat";
+import {
+  chatPage,
+  historyCursor,
+  historyHits,
+  historyQuery,
+  savedChatTurn,
+  type HistoryHit,
+} from "../shared/chat";
+import { privateSpans, queryTerms, safeText } from "../memory/protocol";
 import { transaction } from "../storage/migrations";
 
 export const runtimeRequest = z.discriminatedUnion("type", [
@@ -26,7 +34,21 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     retryId: z.uuid().optional(),
   }),
   z.strictObject({
-    type: z.literal("runtime.chat.history"),
+    type: z.literal("runtime.chat.page"),
+    agentId: z.uuid(),
+    before: historyCursor.optional(),
+    limit: z.number().int().min(1).max(200),
+    /** Only turns with memory on, as the agent's own history tools see it. */
+    remembered: z.literal(true).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("runtime.chat.turn"),
+    agentId: z.uuid(),
+    turnId: z.uuid(),
+    remembered: z.literal(true).optional(),
+  }),
+  historyQuery.extend({
+    type: z.literal("runtime.chat.search"),
     agentId: z.uuid(),
   }),
   z.strictObject({
@@ -53,6 +75,87 @@ export const chatTimes = z.array(
   z.tuple([z.uuid(), z.number().int().nonnegative()]),
 );
 export const runtimeWrite = z.literal(true);
+export const chatTurn = savedChatTurn.nullable();
+
+const remembered = "json_extract(data, '$.noMemory') IS NULL";
+const day = 86_400_000;
+
+/**
+ * The newest remembered messages that contain every query term, newest
+ * first, with private spans and secrets redacted before matching (as the
+ * agent sees them). Runs in the storage worker: only hits leave it.
+ */
+function searchTurns(
+  db: DatabaseSync,
+  {
+    agentId,
+    query,
+    since,
+    until,
+    limit,
+  }: z.infer<typeof historyQuery> & {
+    agentId: string;
+  },
+) {
+  const terms = queryTerms(safeText(query));
+  if (!terms.length) return [];
+  // SQL narrows the scan to turns whose raw text holds every term; the exact
+  // check below runs on the redacted text. Only ASCII terms are pushed down
+  // (SQLite's lower() folds ASCII only) and never the words redaction itself
+  // inserts, so the narrowing cannot drop a real hit.
+  const pushed = terms.filter(
+    (term) =>
+      /^[a-z0-9]+$/.test(term) && !["private", "redacted"].includes(term),
+  );
+  const filters = [
+    "agent_id = ?",
+    remembered,
+    ...(since ? ["json_extract(data, '$.repliedAt') >= ?"] : []),
+    ...(until ? ["json_extract(data, '$.sentAt') < ?"] : []),
+    ...pushed.map(
+      () =>
+        "instr(lower(json_extract(data, '$.prompt') || char(10) || json_extract(data, '$.text')), ?) > 0",
+    ),
+  ];
+  const rows = db
+    .prepare(
+      `SELECT data FROM runtime_chat_turns WHERE ${filters.join(" AND ")} ORDER BY rowid DESC`,
+    )
+    .iterate(
+      agentId,
+      ...(since ? [Date.parse(since)] : []),
+      ...(until ? [Date.parse(until) + day] : []),
+      ...pushed,
+    );
+  const hits: HistoryHit[] = [];
+  for (const row of rows) {
+    const turn = savedChatTurn.parse(JSON.parse(String(row.data)));
+    const secrets = privateSpans(turn.prompt).map((span) => span.value);
+    for (const role of ["user", "assistant"] as const) {
+      const date = new Date(
+        role === "user" ? turn.sentAt : turn.repliedAt,
+      ).toISOString();
+      if ((since && date < since) || (until && date.slice(0, 10) > until))
+        continue;
+      const content = safeText(
+        role === "user" ? turn.prompt : turn.text,
+        secrets,
+      );
+      const normalized = content.toLowerCase(),
+        index = normalized.indexOf(terms[0]!);
+      if (index < 0 || !terms.every((term) => normalized.includes(term)))
+        continue;
+      hits.push({
+        source: "message:" + turn.turnId + ":" + role,
+        kind: "message",
+        date,
+        snippet: content.slice(Math.max(0, index - 80), index + 240),
+      });
+      if (hits.length >= limit) return hits;
+    }
+  }
+  return hits;
+}
 
 export function runtimeRepository(db: DatabaseSync) {
   function recordTurn({
@@ -125,15 +228,35 @@ export function runtimeRepository(db: DatabaseSync) {
             )
             .get(req.agentId, req.binding)?.session_id ?? null,
         );
-      case "runtime.chat.history":
-        return chatHistory.parse(
-          db
-            .prepare(
-              "SELECT data FROM runtime_chat_turns WHERE agent_id = ? ORDER BY rowid",
-            )
-            .all(req.agentId)
-            .map(({ data }) => JSON.parse(String(data))),
-        );
+      case "runtime.chat.page": {
+        // Newest first, one extra row to know whether an older page exists.
+        const rows = db
+          .prepare(
+            `SELECT rowid, data FROM runtime_chat_turns
+            WHERE agent_id = ? AND rowid < ? ${req.remembered ? "AND " + remembered : ""}
+            ORDER BY rowid DESC LIMIT ?`,
+          )
+          .all(
+            req.agentId,
+            req.before ?? Number.MAX_SAFE_INTEGER,
+            req.limit + 1,
+          );
+        const page = rows.slice(0, req.limit).reverse();
+        return chatPage.parse({
+          turns: page.map(({ data }) => JSON.parse(String(data))),
+          before: rows.length > req.limit ? Number(page[0]!.rowid) : null,
+        });
+      }
+      case "runtime.chat.turn": {
+        const row = db
+          .prepare(
+            `SELECT data FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ? ${req.remembered ? "AND " + remembered : ""}`,
+          )
+          .get(req.agentId, req.turnId);
+        return chatTurn.parse(row ? JSON.parse(String(row.data)) : null);
+      }
+      case "runtime.chat.search":
+        return historyHits.parse(searchTurns(db, req));
       case "runtime.chat.times":
         return chatTimes.parse(
           (req.turnIds

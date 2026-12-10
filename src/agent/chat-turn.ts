@@ -16,7 +16,12 @@ import {
 import type { MemoryService } from "../memory/service";
 import type { Recall } from "../memory/store";
 import { memoryTools } from "../memory/tools";
-import type { ChatRequest, SavedChatTurn, TurnEvent } from "../shared/chat";
+import type {
+  ChatRequest,
+  HistoryReader,
+  SavedChatTurn,
+  TurnEvent,
+} from "../shared/chat";
 import type { RuntimeId, Selection } from "../shared/runtimes";
 import { bridge } from "../tools/bridge";
 import { ToolCatalogue } from "../tools/catalogue";
@@ -27,7 +32,8 @@ import { clockTools } from "../tools/clock";
 export interface TurnServices {
   agent(): Promise<z.infer<(typeof registryReplies)["registry.get"]>>;
   session(binding: string): Promise<string | null>;
-  history(): Promise<SavedChatTurn[]>;
+  /** The agent's own remembered history, read a piece at a time. */
+  history: HistoryReader;
   save(write: {
     binding: string;
     sessionId: string;
@@ -169,11 +175,9 @@ export async function runTurn({
     let recalled: Recall | undefined;
     if (sandbox && memory && !noMemory) {
       stage = "memory";
-      const history = async () =>
-        (await services.history()).filter((turn) => !turn.noMemory);
       const clean = safeText(prompt);
       const preceding = isFollowUp(clean)
-        ? (await history()).at(-1)
+        ? await services.history.last()
         : undefined;
       const prior = preceding
         ? safeText(

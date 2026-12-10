@@ -5,7 +5,7 @@ import {
   type RegistryRequest,
 } from "../agent-registry/protocol";
 import { Bus } from "../core/bus";
-import { chatHistory } from "../shared/chat";
+import { chatPage, historyHits, type HistoryQuery } from "../shared/chat";
 import type { Manifest } from "../core/modules";
 import {
   snapshotReply,
@@ -17,6 +17,7 @@ import {
 import {
   chatSession,
   chatTimes,
+  chatTurn,
   runtimeList,
   runtimeWrite,
   type RuntimeRequest,
@@ -63,14 +64,39 @@ export function loadStorage(workerPath: string, databasePath: string) {
             type:
               | "runtime.list"
               | "runtime.chat.get"
-              | "runtime.chat.history"
+              | "runtime.chat.page"
+              | "runtime.chat.turn"
+              | "runtime.chat.search"
               | "runtime.chat.times";
           }
         >,
       ) => call(request, runtimeWrite, null),
     },
-    chatHistory: (agentId: string) =>
-      call({ type: "runtime.chat.history", agentId }, chatHistory),
+    /** A page of the agent's chat, newest page first: pass the previous
+     *  page's `before` to get the one before it. `remembered` keeps only
+     *  turns with memory on. */
+    chatPage: (
+      agentId: string,
+      page: { before?: number; limit: number; remembered?: true },
+    ) => call({ type: "runtime.chat.page", agentId, ...page }, chatPage),
+    chatTurn: (agentId: string, turnId: string, remembered?: true) =>
+      call(
+        {
+          type: "runtime.chat.turn",
+          agentId,
+          turnId,
+          ...(remembered && { remembered }),
+        },
+        chatTurn,
+      ),
+    /** Searches the agent's remembered messages inside the storage worker. */
+    chatSearch: (agentId: string, query: HistoryQuery) =>
+      call(
+        { type: "runtime.chat.search", agentId, ...query },
+        historyHits,
+        // A long history scan may take longer than a keyed read.
+        15_000,
+      ),
     /** [turn ID, sentAt] pairs of the agent's turns, or of `turnIds`. */
     chatTimes: (agentId: string, turnIds?: string[]) =>
       call(

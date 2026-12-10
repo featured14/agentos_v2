@@ -14,6 +14,8 @@ import {
 } from "../src/tools/catalogue";
 import { clockOutput, clockTools, readClock } from "../src/tools/clock";
 
+const noHistory = { turn: async () => null, search: async () => [] };
+
 const who = (origin: Origin = "user"): Identity => ({
   agentId: randomUUID(),
   turnId: randomUUID(),
@@ -130,7 +132,7 @@ describe("tool catalogue", () => {
   it("serves core tools on every origin regardless of the turn's grants", async () => {
     const catalogue = new ToolCatalogue()
       .register(clockTools(() => new Date(0)))
-      .register(memoryTools({ call: vi.fn() }, async () => []));
+      .register(memoryTools({ call: vi.fn() }, noHistory));
     for (const origin of allOrigins) {
       const context = { who: who(origin), families: new Set<string>() };
       expect(names(catalogue.list(context))).toEqual(["now"]);
@@ -151,7 +153,7 @@ describe("tool-use preamble", () => {
   const full = () =>
     new ToolCatalogue()
       .register(clockTools(() => new Date(0)))
-      .register(memoryTools({ call: vi.fn() }, async () => []));
+      .register(memoryTools({ call: vi.fn() }, noHistory));
   const memoryOn = new Set(["memory"]);
 
   it("tells the agent to use AgentOS tools first, with the prefer-over lines of its visible tools", () => {
@@ -213,7 +215,7 @@ describe("tool-use preamble", () => {
 
 describe("memory family", () => {
   const catalogue = (call = vi.fn()) =>
-    new ToolCatalogue().register(memoryTools({ call }, async () => []));
+    new ToolCatalogue().register(memoryTools({ call }, noHistory));
   const memory = new Set(["memory"]);
 
   it("keeps the memory tool names, order and origin rules", () => {
@@ -246,7 +248,7 @@ describe("memory family", () => {
   it("loads the clock and memory search and get up front, the rest on demand", () => {
     const tools = new ToolCatalogue()
       .register(clockTools())
-      .register(memoryTools({ call: vi.fn() }, async () => []));
+      .register(memoryTools({ call: vi.fn() }, noHistory));
     const hot = tools
       .list({ who: who(), families: memory })
       .filter((tool) => "_meta" in tool);
@@ -261,7 +263,7 @@ describe("memory family", () => {
     const turn = (at: number, origin: Origin = "user") => {
       const tools = new ToolCatalogue()
         .register(clockTools(() => new Date(at)))
-        .register(memoryTools({ call: vi.fn() }, async () => []));
+        .register(memoryTools({ call: vi.fn() }, noHistory));
       const context = { who: who(origin), families: memory };
       return JSON.stringify([tools.list(context), tools.preamble(context)]);
     };

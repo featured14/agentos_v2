@@ -9,7 +9,7 @@ import type { Identity } from "../memory/protocol";
 import type { MemoryService } from "../memory/service";
 import type { Recall } from "../memory/store";
 import type { ChatSettings } from "../shared/agent-protocol";
-import { chatHistory, type TurnEvent } from "../shared/chat";
+import { historyHits, savedChatTurn, type TurnEvent } from "../shared/chat";
 import { runTurn, type SandboxPrepare, type TurnServices } from "./chat-turn";
 import { launchTarget, type HostRequest } from "./protocol";
 import { RunQueue } from "./run-queue";
@@ -125,7 +125,13 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
     agent: () => call({ type: "agent.get" }, registryReplies["registry.get"]),
     session: (binding) =>
       call({ type: "chat.session", binding }, z.uuid().nullable()),
-    history: () => call({ type: "chat.history" }, chatHistory),
+    history: {
+      last: () => call({ type: "chat.last" }, savedChatTurn.nullable()),
+      turn: (turnId) =>
+        call({ type: "chat.turn", turnId }, savedChatTurn.nullable()),
+      search: (query) =>
+        call({ type: "chat.search", ...query }, historyHits, 20_000),
+    },
     save: (write) => call({ type: "chat.save", ...write }, written, null),
     record: (write) => call({ type: "chat.record", ...write }, written, null),
     launch: (choice) =>

@@ -2,7 +2,9 @@ import { ipcMain, type WebContents } from "electron";
 import type { AgentProcess } from "../core/agent-process";
 import type { Supervisor } from "../core/supervisor";
 import {
+  chatPageSize,
   chatRequest,
+  historyCursor,
   type ChatEvent,
   type ChatRequest,
   type SavedChatTurn,
@@ -25,7 +27,7 @@ const busy = "The agent cannot accept another turn right now.";
 
 type Storage = Pick<
   ReturnType<typeof loadStorage>,
-  "registry" | "runtimes" | "chatHistory"
+  "registry" | "runtimes" | "chatPage" | "chatTurn"
 >;
 
 const processState = ({
@@ -148,8 +150,12 @@ export function installChatIpc(
   }
 
   ipcMain.handle(channels.chatHistory, (event, ...args: unknown[]) => {
-    authorize(event, args, 1);
-    return storage.chatHistory(chatRequest.shape.agentId.parse(args[0]));
+    authorize(event, args, 2);
+    const before = historyCursor.nullable().parse(args[1]);
+    return storage.chatPage(chatRequest.shape.agentId.parse(args[0]), {
+      limit: chatPageSize,
+      ...(before !== null && { before }),
+    });
   });
   ipcMain.handle(channels.chatSend, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
@@ -198,9 +204,7 @@ export function installChatIpc(
         // The host died or dropped the turn. If it saved the turn before
         // dying, report what was saved so the chat matches its history.
         turn.finished = true;
-        const saved = (await storage.chatHistory(agentId).catch(() => [])).find(
-          (entry) => entry.turnId === turnId,
-        );
+        const saved = await storage.chatTurn(agentId, turnId).catch(() => null);
         if (saved) {
           turn.emit(
             !saved.state
