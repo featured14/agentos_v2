@@ -20,7 +20,7 @@ type Turn = Selection & {
   prompt: string;
   sessionId?: string;
   /** The `agentos` MCP stdio helper, launched by the CLI. */
-  toolBridge?: { command: string; script: string };
+  toolBridge?: { command: string };
   context: Parameters<RuntimeLaunch>[1];
   env: ProcessOptions["env"];
   signal: AbortSignal;
@@ -127,7 +127,7 @@ export function runtimeAdapter(
                       agentos: {
                         type: "stdio",
                         command: mcp.command,
-                        args: [mcp.script],
+                        args: [],
                       },
                     },
                   }),
@@ -170,9 +170,7 @@ export function runtimeAdapter(
                   "-c",
                   "mcp_servers.agentos={command=" +
                     JSON.stringify(mcp.command) +
-                    ",args=[" +
-                    JSON.stringify(mcp.script) +
-                    '],env_vars=["AGENTOS_TOOLS_URL","AGENTOS_TOOLS_TOKEN"]}',
+                    ',args=[],env_vars=["AGENTOS_TOOLS_URL","AGENTOS_TOOLS_TOKEN"]}',
                 ]
               : []),
             "--model",

@@ -1,14 +1,8 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
-import {
-  detectRuntime,
-  findNode,
-  searchPaths,
-} from "../src/main/runtime-checks";
+import { detectRuntime, searchPaths } from "../src/main/runtime-checks";
 
 const { spawn, signalGroup } = vi.hoisted(() => ({
   spawn: vi.fn(),
@@ -51,34 +45,4 @@ it("reports an absent CLI without launching it", async () => {
   spawn.mockClear();
   expect(await detectRuntime("claude", async () => undefined)).toBeNull();
   expect(spawn).not.toHaveBeenCalled();
-});
-
-it("finds Node for the tool bridge on PATH, else the newest Node 22+ from a version manager", async () => {
-  const home = await mkdtemp(join(tmpdir(), "agentos-node-"));
-  try {
-    const install = async (dir: string) => {
-      await mkdir(dirname(join(home, dir)), { recursive: true });
-      await writeFile(join(home, dir), "");
-      await chmod(join(home, dir), 0o755);
-      return join(home, dir);
-    };
-    const none = async () => undefined;
-    expect(await findNode(home, none)).toBeUndefined();
-    await install(".nvm/versions/node/v20.19.0/bin/node");
-    await install(".nvm/versions/node/v22.9.0/bin/node");
-    // Not executable: skipped.
-    await mkdir(join(home, ".nvm/versions/node/v24.0.0/bin"), {
-      recursive: true,
-    });
-    await writeFile(join(home, ".nvm/versions/node/v24.0.0/bin/node"), "");
-    const newest = await install(
-      ".local/share/fnm/node-versions/v22.12.0/installation/bin/node",
-    );
-    expect(await findNode(home, none)).toBe(newest);
-    expect(await findNode(home, async () => "/usr/bin/node")).toBe(
-      "/usr/bin/node",
-    );
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
 });

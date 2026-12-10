@@ -139,7 +139,7 @@ function kernel({
       tempDir: tmpdir(),
       executableDirs: [],
       workspaceRoot: root,
-      toolScript: resolve("out/tools/stdio.js"),
+      toolHelper: resolve("out/tools/agentos-mcp"),
       ...(memory && { memory: true }),
     }),
     host: agentServices({ storage, runtimes: { chatLaunch }, memory }),

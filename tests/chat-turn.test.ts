@@ -63,7 +63,7 @@ async function turn(
     sandbox?: SandboxPrepare;
     signal?: AbortSignal;
     workspaceRoot?: string;
-    toolScript?: string;
+    toolHelper?: string;
     noMemory?: boolean;
     onEvent?: (event: TurnEvent) => void;
   } = {},
@@ -81,7 +81,7 @@ async function turn(
     services,
     sandbox: "sandbox" in options ? options.sandbox : nodeSandbox(),
     workspaceRoot: options.workspaceRoot ?? process.cwd(),
-    toolScript: options.toolScript,
+    toolHelper: options.toolHelper,
     signal: options.signal ?? new AbortController().signal,
     emit: (event) => {
       events.push(event);
@@ -282,7 +282,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
     const first = await turn(services, prompt, {
       agentId,
       sandbox: prepare,
-      toolScript: resolve("out/tools/stdio.js"),
+      toolHelper: resolve("out/tools/agentos-mcp"),
     });
     expect(memory.recall).toHaveBeenCalledWith(
       expect.objectContaining({ agentId, turnId: first.turnId }),
@@ -291,7 +291,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
     );
     expect(bridge).toHaveBeenCalledTimes(1);
     expect(bridge.mock.calls[0]![1].families).toEqual(new Set(["memory"]));
-    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(2);
+    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(1);
     const broker = await bridge.mock.results[0]!.value;
     await expect(
       fetch(broker.env.AGENTOS_TOOLS_URL, {
@@ -313,7 +313,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
     await turn(services, prompt, {
       agentId,
       sandbox: prepare,
-      toolScript: resolve("out/tools/stdio.js"),
+      toolHelper: resolve("out/tools/agentos-mcp"),
       noMemory: true,
     });
     expect(memory.recall).toHaveBeenCalledTimes(1);
@@ -321,7 +321,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and keeps onl
     // The clock is core: the opted-out turn still gets a bridge, without memory.
     expect(bridge).toHaveBeenCalledTimes(2);
     expect(bridge.mock.calls[1]![1].families).toEqual(new Set());
-    expect(prepare.mock.calls[1]![0].bridgeFiles).toHaveLength(2);
+    expect(prepare.mock.calls[1]![0].bridgeFiles).toHaveLength(1);
     expect(services.session.mock.calls[1]![0]).not.toBe(
       services.session.mock.calls[0]![0],
     );
@@ -344,7 +344,7 @@ it("serves the core now tool to an agent without memory and records the call in 
     env: { AGENTOS_EXPECT_TOOLS: "now" },
   });
   const { events } = await turn(services, "tools-contract", {
-    toolScript: resolve("out/tools/stdio.js"),
+    toolHelper: resolve("out/tools/agentos-mcp"),
   });
   expect(events.at(-1)).toEqual({ type: "final", text: "Hello world" });
   expect(services.save).toHaveBeenCalledWith(

@@ -7,7 +7,6 @@ import {
   unavailableRuntimeLaunch,
 } from "../core/runtime-adapter";
 import type { seatbeltLauncher } from "../core/seatbelt";
-import { findNode } from "../main/runtime-checks";
 import {
   isFollowUp,
   privateSpans,
@@ -55,7 +54,7 @@ export async function runTurn({
   services,
   sandbox,
   workspaceRoot,
-  toolScript,
+  toolHelper,
   signal,
   emit,
 }: {
@@ -68,7 +67,7 @@ export async function runTurn({
   sandbox: SandboxPrepare | undefined;
   workspaceRoot: string;
   /** The `agentos` MCP stdio helper; without it the turn has no tools. */
-  toolScript?: string;
+  toolHelper?: string;
   signal: AbortSignal;
   emit: (event: TurnEvent) => void;
 }): Promise<void> {
@@ -142,13 +141,9 @@ export async function runTurn({
     ]);
     const sessionId = await services.session(binding);
     stage = "sandbox launcher";
-    const node = sandbox && toolScript ? await findNode() : undefined;
     const toolBridge =
-      node && toolScript
-        ? {
-            command: await realpath(node),
-            script: await realpath(toolScript),
-          }
+      sandbox && toolHelper
+        ? { command: await realpath(toolHelper) }
         : undefined;
     const prepared = sandbox
       ? await sandbox({
@@ -158,9 +153,7 @@ export async function runTurn({
           cwd,
           folders: config.folders,
           fullAccess: config.fullAccess,
-          bridgeFiles: toolBridge
-            ? [toolBridge.command, toolBridge.script]
-            : undefined,
+          bridgeFiles: toolBridge ? [toolBridge.command] : undefined,
         })
       : { launch: unavailableRuntimeLaunch, env: {} };
     signal.throwIfAborted();

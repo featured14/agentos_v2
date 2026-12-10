@@ -80,10 +80,7 @@ describe.each(["claude", "codex"] as const)(
       origin: "user" as const,
       grants: [],
     });
-    const toolBridge = {
-      command: process.execPath,
-      script: resolve("out/tools/stdio.js"),
-    };
+    const toolBridge = { command: resolve("out/tools/agentos-mcp") };
     const memoryNames = [
       "memory_search",
       "memory_get",

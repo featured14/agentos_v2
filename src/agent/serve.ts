@@ -193,7 +193,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
               : { ...services, memory: undefined },
             sandbox: request.sandbox ? chat.sandbox : undefined,
             workspaceRoot: settings.workspaceRoot,
-            toolScript: settings.toolScript,
+            toolHelper: settings.toolHelper,
             signal: current.abort.signal,
             emit: events.emit,
           });

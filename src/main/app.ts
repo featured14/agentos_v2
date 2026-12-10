@@ -73,7 +73,7 @@ export function startApp(
       tempDir: tmpdir(),
       executableDirs: searchPaths(),
       workspaceRoot: join(app.getPath("userData"), "agent-workspaces"),
-      toolScript: join(output, "tools/stdio.js"),
+      toolHelper: join(output, "tools/agentos-mcp"),
       memory: true,
     }),
     host: agentServices({ storage, runtimes, memory }),

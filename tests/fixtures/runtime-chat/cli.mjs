@@ -82,7 +82,7 @@ if (claude) {
 // through the stdio helper, and reports the call as that CLI's trace event.
 // AGENTOS_EXPECT_TOOLS (comma-separated) pins the exact tool list.
 if (/\btools-contract$/.test(prompt)) {
-  let command, script;
+  let command, helperArgs;
   let envVars;
   if (claude) {
     flag("--mcp-config");
@@ -91,23 +91,23 @@ if (/\btools-contract$/.test(prompt)) {
     const server = mcpServers.agentos;
     assert.equal(server.type, "stdio");
     command = server.command;
-    [script] = server.args;
+    helperArgs = server.args;
     // Claude's stdio server receives the turn's bridge environment.
     envVars = ["AGENTOS_TOOLS_URL", "AGENTOS_TOOLS_TOKEN"];
   } else {
     const servers = args.filter((arg) => arg.startsWith("mcp_servers."));
     assert.equal(servers.length, 1);
     const match =
-      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=\[("(?:[^"\\]|\\.)*")\],env_vars=(\[[^\]]*\])\}$/.exec(
+      /^mcp_servers\.agentos=\{command=("(?:[^"\\]|\\.)*"),args=(\[[^\]]*\]),env_vars=(\[[^\]]*\])\}$/.exec(
         servers[0],
       );
     assert(match);
     command = JSON.parse(match[1]);
-    script = JSON.parse(match[2]);
+    helperArgs = JSON.parse(match[2]);
     envVars = JSON.parse(match[3]);
   }
   const rpc = (requests) => {
-    const child = spawnSync(command, [script], {
+    const child = spawnSync(command, helperArgs, {
       input:
         requests
           .map((request, id) =>

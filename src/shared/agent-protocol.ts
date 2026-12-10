@@ -49,7 +49,7 @@ export const chatSettings = z.strictObject({
   /** Default workspace parent when an agent has no granted folder. */
   workspaceRoot: absolute,
   /** The `agentos` MCP stdio helper, or absent when tools are off. */
-  toolScript: absolute.optional(),
+  toolHelper: absolute.optional(),
   /** Whether the kernel serves memory (recall and the memory tools). */
   memory: z.boolean().optional(),
 });

@@ -11,7 +11,6 @@ await build({
     "src/storage/worker.ts",
     "src/memory/worker.ts",
     "src/memory/inference.ts",
-    "src/tools/stdio.ts",
     "src/preload/index.ts",
     "src/agent/host.ts",
     "src/agent/workload.ts",
@@ -111,5 +110,17 @@ if (process.platform === "darwin") {
     "src/native/runtime-pty.c",
     "-o",
     "out/core/runtime-pty",
+  ]);
+  // The agentos MCP stdio helper the runtime CLIs launch.
+  await mkdir("out/tools", { recursive: true });
+  await promisify(execFile)("/usr/bin/xcrun", [
+    "clang",
+    "-O2",
+    "-Wall",
+    "-Wextra",
+    "-Werror",
+    "src/native/tool-bridge.c",
+    "-o",
+    "out/tools/agentos-mcp",
   ]);
 }
