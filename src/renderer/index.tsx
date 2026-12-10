@@ -246,9 +246,7 @@ function App() {
   const blocked =
     limited || listStatus !== "ready"
       ? "Resolve startup or registry failures before activating."
-      : !status?.confirmationAvailable
-        ? "Touch ID confirmation is unavailable on this Mac."
-        : undefined;
+      : undefined;
   return (
     <SidebarProvider
       className="h-svh"
@@ -407,6 +405,7 @@ function App() {
                 <Wizard
                   edit={form ?? undefined}
                   blocked={blocked}
+                  touchId={!!status?.confirmationAvailable}
                   runtimeState={runtimeState}
                   setWorking={setWorking}
                   setDirty={setDirty}

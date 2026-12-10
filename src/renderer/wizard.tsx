@@ -43,7 +43,8 @@ const steps = [
 
 export function Wizard({
   edit,
-  blocked,
+  blocked: unavailable,
+  touchId,
   runtimeState,
   cancel,
   activated,
@@ -52,6 +53,8 @@ export function Wizard({
 }: {
   edit?: AgentEdit;
   blocked?: string;
+  /** Whether native Touch ID confirmation is available on this Mac. */
+  touchId: boolean;
   runtimeState?: RuntimeState;
   cancel(): void;
   activated(agent: ChatAgent): void;
@@ -108,6 +111,13 @@ export function Wizard({
     Object.entries(slots.current).map(([state, { id }]) => [state, id]),
   ]);
   const [initial] = useState(snapshot);
+  // Only turning Full access on asks for native confirmation.
+  const enablesFullAccess = draft.fullAccess && !edit?.draft.fullAccess;
+  const blocked =
+    unavailable ??
+    (enablesFullAccess && !touchId
+      ? "Touch ID confirmation is unavailable on this Mac. Turn off Full access to save without it."
+      : undefined);
   const dirty = snapshot !== initial;
   useEffect(() => setDirty(dirty), [dirty, setDirty]);
   const [step, setStep] = useState(0);
@@ -337,6 +347,7 @@ export function Wizard({
                 draft={draft}
                 folders={folders}
                 account={account}
+                confirm={enablesFullAccess}
                 blocked={
                   blocked ??
                   (!bindingReady
@@ -383,8 +394,14 @@ export function Wizard({
             >
               {step === 4 ? (
                 <>
-                  {busy ? "Confirming…" : edit ? "Save changes" : "Activate"}
-                  <Lock />
+                  {busy
+                    ? enablesFullAccess
+                      ? "Confirming…"
+                      : "Saving…"
+                    : edit
+                      ? "Save changes"
+                      : "Activate"}
+                  {enablesFullAccess && <Lock />}
                 </>
               ) : (
                 <>

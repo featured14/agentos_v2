@@ -37,6 +37,15 @@ function launch(directory: string) {
   });
 }
 
+/** Reasons of the native confirmations the fixture granted so far. */
+function confirmations(app: ElectronApplication) {
+  return app.evaluate(
+    () =>
+      (globalThis as { agentosConfirmations?: string[] })
+        .agentosConfirmations ?? [],
+  );
+}
+
 async function expectBackground(app: ElectronApplication) {
   expect(
     await app.evaluate(({ app, BrowserWindow }) => ({
@@ -795,6 +804,10 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(personaPreview.locator("h2")).toHaveText("Style");
     await expect(personaPreview.locator("li")).toHaveCount(2);
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
+    // Without Full access the agent saves without a native prompt.
+    await expect(page.getByText("Native confirmation is required")).toHaveCount(
+      0,
+    );
     await capture("06-review", app);
     cspErrors.length = 0;
     await captureSequence(
@@ -805,6 +818,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     );
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
+    expect(await confirmations(app)).toEqual([]);
     // The dialog lands in the new agent's card; focus moves to its Chat.
     const card = page
       .getByRole("main")
@@ -993,11 +1007,16 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     );
     await expect(editDialog).toHaveCount(0);
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
+    expect(await confirmations(app)).toEqual([]);
     expect(await readdir(avatars)).toHaveLength(2);
     expect(cspErrors).toEqual([]);
     await test.step("creates and chats with several agents", async () => {
       const cards = page.getByRole("main").getByRole("region", { name: /./ });
-      async function create(name: string, sequence?: string) {
+      async function create(
+        name: string,
+        sequence?: string,
+        fullAccess = false,
+      ) {
         await addAgent.click();
         await expect(dialog).toBeVisible();
         await page
@@ -1008,7 +1027,13 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           await expect(
             dialog.getByRole("listitem").filter({ hasText: step }),
           ).toHaveAttribute("aria-current", "step");
+          if (step === "Access" && fullAccess)
+            await page.getByRole("switch", { name: "Full access" }).click();
         }
+        // Only turning Full access on asks for native confirmation.
+        await expect(
+          page.getByText("Native confirmation is required"),
+        ).toHaveCount(fullAccess ? 1 : 0);
         const activate = page.getByRole("button", {
           name: "Activate",
           exact: true,
@@ -1025,9 +1050,13 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
             .getByRole("button", { name: "Chat", exact: true }),
         ).toBeFocused();
       }
-      await create("Atlas");
+      await create("Atlas", undefined, true);
+      expect(await confirmations(app!)).toEqual([
+        "turn on Full access for an AgentOS agent",
+      ]);
       // Two agents already: the dialog lands in the third card's place.
       await create("Nova", "seq-morph-new-card");
+      expect(await confirmations(app!)).toHaveLength(1);
       await expect(cards).toHaveCount(3);
       await expect(cards).toHaveText([/Mira/, /Atlas/, /Nova/]);
       await capture("09d-agents-3-real", app!);

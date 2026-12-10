@@ -155,7 +155,8 @@ no static fallback for these runtimes. Sign-out deletes local credentials and
 does not revoke the authorization on the provider's website.
 
 The shell only offers verified accounts for a detected runtime. Activation
-checks the explicit account/model/effort binding again after native confirmation.
+checks the explicit account/model/effort binding again at save time, after the
+native confirmation that turning Full access on requires.
 Changing a default never changes a saved agent's account. Older agent revisions
 without an account binding remain readable and are not given an account
 automatically. Avatar previews use local object URLs, while validated clips
