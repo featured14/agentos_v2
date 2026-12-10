@@ -1081,6 +1081,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(editDialog.getByRole("alert")).toHaveText(
         "Enter a name for your agent.",
       );
+      // Above the tall persona editor, not hidden below it.
+      await expect(editDialog.getByRole("alert")).toBeInViewport();
       await capture("09e-edit-invalid", app!);
       await nameField.fill("Mira");
       await expect(editDialog.getByRole("alert")).toHaveCount(0);

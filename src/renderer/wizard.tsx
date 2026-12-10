@@ -276,6 +276,17 @@ export function Wizard({
     }
   }
 
+  const errorNote = (
+    <Reveal show={!!(error || sectionMessage)}>
+      <p
+        id="setup-error"
+        className={edit ? "fail small pb-4" : "fail small field-note"}
+        role="alert"
+      >
+        {error || sectionMessage}
+      </p>
+    </Reveal>
+  );
   return (
     <>
       <DialogHeader
@@ -382,6 +393,8 @@ export function Wizard({
               </h3>
               <p className="muted">{description}</p>
             </header>
+            {/* Editing sections can be tall, so their errors come first. */}
+            {edit && errorNote}
             {step === 0 && (
               <IdentityStep
                 draft={draft}
@@ -442,15 +455,7 @@ export function Wizard({
                 </Notice>
               </div>
             )}
-            <Reveal show={!!(error || sectionMessage)}>
-              <p
-                id="setup-error"
-                className="fail small field-note"
-                role="alert"
-              >
-                {error || sectionMessage}
-              </p>
-            </Reveal>
+            {!edit && errorNote}
           </motion.div>
         </div>
         <footer className="wizard-footer row spread">
