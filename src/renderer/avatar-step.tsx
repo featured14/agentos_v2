@@ -1,5 +1,5 @@
-import { useId, useState, type DragEvent } from "react";
-import { Film, ImageUp, X } from "lucide-react";
+import { useId, useRef, useState, type DragEvent } from "react";
+import { Film, ImageUp, Pause, Play, X } from "lucide-react";
 import {
   avatarExt,
   avatarMatches,
@@ -100,6 +100,8 @@ function UploadSlot({
 }) {
   const id = useId();
   const [over, setOver] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const clip = useRef<HTMLVideoElement>(null);
   const image = state === "static";
   const name = label(state);
   const saved = useAvatarAsset(slot && !slot.url ? agentId : undefined, state);
@@ -129,8 +131,11 @@ function UploadSlot({
               src={src}
               muted
               preload="metadata"
+              ref={clip}
               aria-label={name + " preview"}
               className="size-10 shrink-0 rounded-md bg-muted object-cover"
+              onPlay={() => setPlaying(true)}
+              onPause={() => setPlaying(false)}
             />
           ) : (
             <span className="grid size-10 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
@@ -140,6 +145,18 @@ function UploadSlot({
           <span className="min-w-0 flex-1 truncate text-sm" title={slot.name}>
             {slot.name ?? (image ? "Saved image" : "Saved clip")}
           </span>
+          {src && !image && (
+            <IconButton
+              aria-label={`${playing ? "Pause" : "Play"} ${name} clip`}
+              icon={playing ? <Pause /> : <Play />}
+              onClick={() => {
+                const video = clip.current;
+                if (!video) return;
+                if (video.paused) void video.play().catch(() => undefined);
+                else video.pause();
+              }}
+            />
+          )}
           <IconButton
             aria-label={`Remove ${name}`}
             icon={<X />}

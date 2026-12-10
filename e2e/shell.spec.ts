@@ -460,6 +460,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       page.locator("video[aria-label='Listening preview']"),
     ).toBeVisible();
     await expect(page.getByText("listening.webm")).toBeVisible();
+    await page.getByRole("button", { name: "Play Listening clip" }).click();
+    await expect(
+      page.getByRole("button", { name: "Pause Listening clip" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Pause Listening clip" }).click();
     await expect(page.getByText("avatar.png")).toBeVisible();
     await capture("04e-avatar-chosen", app);
     await next.click();

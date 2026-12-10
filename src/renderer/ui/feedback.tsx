@@ -63,7 +63,8 @@ export function Avatar({
   );
 }
 
-/** The agent's big round avatar: its static image, else its initial on its colour. */
+/** The agent's round avatar: its static image, else its initial on its colour.
+ *  Decorative (hidden from assistive tech) unless `alt` is given. */
 export function AgentAvatar({
   name,
   color,
@@ -81,10 +82,11 @@ export function AgentAvatar({
   return (
     <ShadcnAvatar
       className={cn("size-20 text-2xl", className)}
-      aria-hidden={!src}
+      aria-hidden={!alt}
     >
       {src && <AvatarImage src={src} alt={alt} className="object-cover" />}
       <AvatarFallback
+        aria-hidden="true"
         className="text-[length:inherit] font-semibold text-background"
         style={{ backgroundColor: agentColour(color) }}
       >
