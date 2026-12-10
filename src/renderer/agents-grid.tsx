@@ -112,6 +112,13 @@ function AgentCard({
 // The add card mirrors an agent card's structure with muted placeholders,
 // so it lines up with its neighbours. The whole card is one button.
 function AddCard({ add, morph }: { add(): void; morph: Morph }) {
+  // Keyed by its layoutId: once the dialog has landed in a new agent's card,
+  // a fresh add card fades in at the end. Inside the presence child, so the
+  // old one leaves at once instead of holding its grid cell while it exits.
+  return <AddCardBody key={morph.layoutId} add={add} morph={morph} />;
+}
+
+function AddCardBody({ add, morph }: { add(): void; morph: Morph }) {
   const cardMotion = useCardMotion(morph);
   return (
     <MotionCard
@@ -223,15 +230,7 @@ export function AgentsGrid({
                 chat={() => chat(agent)}
               />
             ))}
-            {/* Keyed by its layoutId: once the dialog has landed in a new
-                agent's card, a fresh add card fades in at the end. */}
-            {add && (
-              <AddCard
-                key={morph("add").layoutId}
-                add={add}
-                morph={morph("add")}
-              />
-            )}
+            {add && <AddCard key="add" add={add} morph={morph("add")} />}
           </AnimatePresence>
         </motion.div>
       )}

@@ -773,7 +773,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       "seq-morph-first-card",
       app,
       () => page.getByRole("button", { name: "Activate", exact: true }).click(),
-      700,
+      1000,
     );
     await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
@@ -961,7 +961,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       app,
       () =>
         page.getByRole("button", { name: "Save changes", exact: true }).click(),
-      700,
+      1000,
     );
     await expect(editDialog).toHaveCount(0);
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
@@ -987,7 +987,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         });
         if (sequence) {
           await capture(`${sequence}-before`, app!);
-          await captureSequence(sequence, app!, () => activate.click(), 700);
+          await captureSequence(sequence, app!, () => activate.click(), 1000);
         } else await activate.click();
         await expect(dialog).toHaveCount(0);
         await expect(
