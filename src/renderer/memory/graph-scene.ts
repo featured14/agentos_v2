@@ -204,11 +204,17 @@ async function mount(
   }
 
   function labels(inView: (i: number) => boolean) {
-    data.groups.forEach((group, g) => {
+    // Each group's chip sits just above its topmost node.
+    const top = new Float32Array(data.groups.length).fill(Infinity);
+    for (let i = 0; i < layout.count; i++) {
+      const g = layout.group[i]!;
+      top[g] = Math.min(top[g]!, layout.y[i]!);
+    }
+    data.groups.forEach((_, g) => {
       const element = groupLabels[g]!;
       const anchor = layout.anchors[g];
-      if (!anchor) return;
-      place(element, anchor.x, anchor.y - anchor.radius, -6);
+      if (!anchor || top[g] === Infinity) return;
+      place(element, anchor.x, top[g]!, -nodeRadius * scale() - 8);
     });
     const shown: number[] = [];
     for (const i of [selected, hovered])
