@@ -247,6 +247,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(page.getByText("No custom persona")).toBeVisible();
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
+    const cspErrors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        /content.security.policy/i.test(message.text())
+      ) {
+        cspErrors.push(message.text());
+      }
+    });
     await page.getByRole("button", { name: "Activate", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
     await expect(
@@ -258,7 +267,46 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     expect(
       await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
     ).toEqual(avatarClip);
+    const chat = page.getByRole("region", { name: "Conversation with Mira" });
+    const divider = page.getByRole("separator", { name: "Resize chat panel" });
+    await test.step("shows the headerless right-hand chat and its empty state", async () => {
+      await expect(
+        chat.getByRole("heading", { name: "No messages yet" }),
+      ).toBeVisible();
+      await expect(
+        chat.getByRole("button", { name: "Send message" }),
+      ).toBeDisabled();
+      expect((await chat.boundingBox())?.y).toBe(0);
+      await expect(divider).toHaveAttribute("aria-valuenow", "512");
+      expect(cspErrors).toEqual([]);
+    });
     await capture("07-chat", app);
+    await test.step("preserves a multiline draft when chat execution is blocked", async () => {
+      const composer = chat.getByRole("textbox", { name: "Message Mira" });
+      await composer.fill("Hello");
+      await composer.press("Shift+Enter");
+      await composer.press("a");
+      await composer.press("Enter");
+      await expect(chat.getByRole("alert")).toContainText(
+        "Live chat isn't enabled yet",
+      );
+      await expect(composer).toHaveValue("Hello\na");
+      await expect(
+        chat.getByRole("button", { name: "Send message" }),
+      ).toBeDisabled();
+    });
+    await test.step("resizes the panel by dragging its left border", async () => {
+      const box = (await divider.boundingBox())!;
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(
+        box.x + box.width / 2 + 64,
+        box.y + box.height / 2,
+        { steps: 4 },
+      );
+      await page.mouse.up();
+      await expect(divider).toHaveAttribute("aria-valuenow", "448");
+    });
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -271,6 +319,14 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
       .toBe(48);
     await capture("08-agents", app);
+    await test.step("opens the same chat and width from the Agents list", async () => {
+      await page
+        .getByRole("main")
+        .getByRole("button", { name: /Mira/ })
+        .click();
+      await expect(chat).toBeVisible();
+      await expect(divider).toHaveAttribute("aria-valuenow", "448");
+    });
     await expectBackground(app);
     await app.close();
     app = await launch(directory);
@@ -280,6 +336,14 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       reopened.getByRole("button", { name: "Expand sidebar" }),
     ).toBeVisible();
     await reopened.getByRole("button", { name: "Open Mira" }).click();
+    await test.step("restores the resized width after restart from the sidebar", async () => {
+      await expect(
+        reopened.getByRole("region", { name: "Conversation with Mira" }),
+      ).toBeVisible();
+      await expect(
+        reopened.getByRole("separator", { name: "Resize chat panel" }),
+      ).toHaveAttribute("aria-valuenow", "448");
+    });
     await expect(
       reopened.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();

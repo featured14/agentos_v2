@@ -130,7 +130,11 @@ describe.each(["claude", "codex"] as const)(
         await runtimeAdapter(runtime, unavailableRuntimeLaunch).run(turn, emit),
       ).toBeUndefined();
       expect(emit.mock.lastCall).toEqual([
-        { type: "error", message: "The runtime executor is unavailable." },
+        {
+          type: "error",
+          message: "The sandbox launcher is not available.",
+          code: "sandbox-unavailable",
+        },
       ]);
     });
   },

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { accountRecord, runtimeId, selection } from "../shared/runtimes";
+import { chatHistory, savedChatTurn } from "../shared/chat";
 import { transaction } from "../storage/migrations";
 
 export const runtimeRequest = z.discriminatedUnion("type", [
@@ -15,6 +16,18 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     agentId: z.uuid(),
     binding: z.string().max(8192),
     sessionId: z.uuid(),
+    turn: savedChatTurn,
+    retryId: z.uuid().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("runtime.chat.record"),
+    agentId: z.uuid(),
+    turn: savedChatTurn,
+    retryId: z.uuid().optional(),
+  }),
+  z.strictObject({
+    type: z.literal("runtime.chat.history"),
+    agentId: z.uuid(),
   }),
   z.strictObject({ type: z.literal("runtime.save"), account: accountRecord }),
   z.strictObject({ type: z.literal("runtime.delete"), id: z.uuid() }),
@@ -33,6 +46,41 @@ export const chatSession = z.uuid().nullable();
 export const runtimeWrite = z.literal(true);
 
 export function runtimeRepository(db: DatabaseSync) {
+  function recordTurn({
+    agentId,
+    turn,
+    retryId,
+  }: Extract<
+    RuntimeRequest,
+    { type: "runtime.chat.record" | "runtime.chat.save" }
+  >) {
+    if (retryId) {
+      const previous = db
+        .prepare(
+          "SELECT data FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ?",
+        )
+        .get(agentId, retryId);
+      if (previous) {
+        const failed = savedChatTurn.parse(JSON.parse(String(previous.data)));
+        if (failed.state !== "failed" || failed.prompt !== turn.prompt)
+          throw new Error("Chat turn cannot be retried");
+        db.prepare(
+          "UPDATE runtime_chat_turns SET turn_id = ?, data = ? WHERE agent_id = ? AND turn_id = ?",
+        ).run(
+          turn.turnId,
+          JSON.stringify({ ...turn, sentAt: failed.sentAt }),
+          agentId,
+          retryId,
+        );
+        return;
+      }
+    }
+    db.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+      turn.turnId,
+      agentId,
+      JSON.stringify(turn),
+    );
+  }
   return (req: RuntimeRequest) => {
     switch (req.type) {
       case "runtime.list":
@@ -64,11 +112,26 @@ export function runtimeRepository(db: DatabaseSync) {
             )
             .get(req.agentId, req.binding)?.session_id ?? null,
         );
+      case "runtime.chat.history":
+        return chatHistory.parse(
+          db
+            .prepare(
+              "SELECT data FROM runtime_chat_turns WHERE agent_id = ? ORDER BY rowid",
+            )
+            .all(req.agentId)
+            .map(({ data }) => JSON.parse(String(data))),
+        );
+      case "runtime.chat.record":
+        recordTurn(req);
+        return true;
       case "runtime.chat.save":
-        db.prepare(
-          `INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)
-          ON CONFLICT(agent_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id`,
-        ).run(req.agentId, req.binding, req.sessionId);
+        transaction(db, () => {
+          db.prepare(
+            `INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)
+            ON CONFLICT(agent_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id`,
+          ).run(req.agentId, req.binding, req.sessionId);
+          recordTurn(req);
+        });
         return true;
       case "runtime.save":
         transaction(db, () => {

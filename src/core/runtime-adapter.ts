@@ -156,7 +156,6 @@ export function runtimeAdapter(
         if (typeof value === "string" && value)
           emit({ type: "delta", text: value });
       };
-      emit({ type: "start" });
       try {
         turn.signal.throwIfAborted();
         let command: Command;
@@ -165,10 +164,19 @@ export function runtimeAdapter(
         } catch {
           emit({
             type: "error",
-            message: "The runtime executor is unavailable.",
+            ...(launch === unavailableRuntimeLaunch
+              ? {
+                  code: "sandbox-unavailable",
+                  message: "The sandbox launcher is not available.",
+                }
+              : {
+                  code: "turn-unavailable",
+                  message: "The runtime executor is unavailable.",
+                }),
           });
           return;
         }
+        emit({ type: "start" });
         await session(
           command.bin,
           command.args,
