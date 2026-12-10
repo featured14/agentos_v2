@@ -1027,6 +1027,51 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await agents.getByRole("button", { name: "Agents", exact: true }).click();
       await expect(cards).toHaveCount(3);
     });
+    await test.step("only fades the dialog in with Reduce Motion", async () => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await page.evaluate(() => {
+        const samples: { opacity: number; transform: string }[] = [];
+        (window as unknown as { dialogSamples: typeof samples }).dialogSamples =
+          samples;
+        const start = performance.now();
+        const tick = () => {
+          const panel = document.querySelector<HTMLElement>('[role="dialog"]');
+          if (panel) {
+            const style = getComputedStyle(panel);
+            samples.push({
+              opacity: Number(style.opacity),
+              transform: style.transform,
+            });
+          }
+          if (performance.now() - start < 600) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+      await page
+        .getByRole("main")
+        .getByRole("region", { name: "Nova", exact: true })
+        .getByRole("button", { name: "Edit", exact: true })
+        .click();
+      await expect(editDialog).toBeVisible();
+      await page.waitForTimeout(700);
+      const samples = await page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              dialogSamples: { opacity: number; transform: string }[];
+            }
+          ).dialogSamples,
+      );
+      expect(
+        samples.some(({ opacity }) => opacity > 0.05 && opacity < 0.95),
+      ).toBe(true);
+      expect(samples.filter(({ transform }) => transform !== "none")).toEqual(
+        [],
+      );
+      await page.keyboard.press("Escape");
+      await expect(editDialog).toHaveCount(0);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+    });
     expect(cspErrors).toEqual([]);
     await expect(page.locator("style")).toHaveCount(0);
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
