@@ -419,4 +419,25 @@ describe("agentos MCP stdio helper", () => {
       broker.close();
     }
   });
+
+  it("forwards a line of exactly 64 KB and ends at the first byte past it", async () => {
+    const broker = await bridge(new ToolCatalogue(), {
+      who: who(),
+      families: new Set(),
+    });
+    try {
+      const head = '{"jsonrpc":"2.0","id":1,"method":"ping","pad":"';
+      const full = head + "x".repeat(65536 - head.length - 2) + '"}';
+      expect(full.length).toBe(65536);
+      const ok = await run(broker.env, full + "\r\n" + line("ping"));
+      expect([ok.status, ok.stdout.trim().split("\n").length]).toEqual([0, 2]);
+      // With stdin left open, the helper must not wait for more bytes.
+      for (const input of ["x".repeat(65537), "x".repeat(65536) + "\rx"]) {
+        const over = await run(broker.env, input, true);
+        expect([over.status, over.stdout]).toEqual([0, ""]);
+      }
+    } finally {
+      broker.close();
+    }
+  });
 });

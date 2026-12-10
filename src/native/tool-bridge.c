@@ -88,19 +88,18 @@ int main(void) {
       url[end] != '\0' || port <= 0 || port > 65535 || !token ||
       strlen(token) != 64 || strspn(token, "0123456789abcdef") != 64)
     return 1;
-  // One line plus its "\r\n": a longer line ends the session as soon as
-  // it crosses the limit, without buffering the rest.
-  static char line[MAX_LINE + 2];
+  // One line plus an optional "\r" before its "\n". A longer line ends the
+  // session at the first byte past the limit, without reading any further.
+  static char line[MAX_LINE + 1];
   for (;;) {
     size_t size = 0;
     int c;
     while ((c = getchar()) != EOF && c != '\n') {
-      if (size == sizeof(line)) return 0;
+      if (size == MAX_LINE + 1 || (size == MAX_LINE && c != '\r')) return 0;
       line[size++] = (char)c;
     }
     if (c == EOF && size == 0) break;
     if (size && line[size - 1] == '\r') size--;
-    if (size > MAX_LINE) break;
     char *body = NULL;
     size_t body_size = 0;
     int status = post(port, token, line, size, &body, &body_size);
