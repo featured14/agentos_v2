@@ -1350,7 +1350,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         );
       const main = view.getByRole("main");
       const cards = main.getByRole("region", { name: /./ });
-      await expect(cards).toHaveText([/Mira/, /Atlas/, /Nova/]);
+      // Cards come in registry order (by ID), not creation order.
+      await expect(cards).toHaveCount(3);
       expect(await history(atlasId)).toHaveLength(1);
       const atlas = main.getByRole("region", { name: "Atlas", exact: true });
       const menu = atlas.getByRole("button", { name: "Actions for Atlas" });
@@ -1381,7 +1382,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         600,
       );
       await expect(atlas).toHaveCount(0);
-      await expect(cards).toHaveText([/Mira/, /Nova/]);
+      await expect(cards).toHaveCount(2);
       await expect(
         view.getByRole("button", { name: "Open Atlas" }),
       ).toHaveCount(0);
@@ -1419,8 +1420,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(edit).toHaveCount(0);
       await expect(nova).toHaveCount(0);
       await expect(cards).toHaveText([/Mira/]);
+      // Focus moves to the neighbouring card.
       await expect(
-        main.getByRole("button", { name: "Add agent" }),
+        main
+          .getByRole("region", { name: "Mira", exact: true })
+          .getByRole("button", { name: "Chat", exact: true }),
       ).toBeFocused();
       expect(cspErrors).toEqual([]);
       await expect(view.locator("style")).toHaveCount(0);
