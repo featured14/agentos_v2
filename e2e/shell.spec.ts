@@ -683,26 +683,28 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       reopened.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();
     await test.step("lays out 3 and 5 agent cards", async () => {
-      async function addAgents(names: string[]) {
-        await reopened.evaluate(async (names) => {
-          const { shell } = window as unknown as { shell: Shell };
-          const [first] = await shell.agents();
-          const form = first && (await shell.agentEdit(first.id));
-          if (!form) throw new Error("Fixture agent missing");
-          const palette = ["Violet", "Amber", "Teal", "#e5484d"] as const;
-          for (const [index, name] of names.entries()) {
-            const result = await shell.activate({
-              ...form.draft,
-              name,
-              color: palette[index % palette.length]!,
-              edit: undefined,
-              avatars: undefined,
-              folders: [],
-              revisionId: crypto.randomUUID(),
-            });
-            if (!("agent" in result)) throw new Error(result.error);
-          }
-        }, names);
+      // This release allows one active agent, so the extra cards come from a
+      // test-only stub of the agents list; the real agent stays first.
+      const [real] = await reopened.evaluate(() =>
+        (window as unknown as { shell: Shell }).shell.agents(),
+      );
+      async function showAgents(names: string[]) {
+        const palette = ["Violet", "Amber", "Teal", "#e5484d"];
+        const extra = names.map((name, index) => ({
+          ...real!,
+          id: crypto.randomUUID(),
+          name,
+          color: palette[index % palette.length],
+          staticAvatar: false,
+          effort: index % 2 ? "high" : real!.effort,
+        }));
+        await app!.evaluate(
+          ({ ipcMain }, agents) => {
+            ipcMain.removeHandler("shell:agents");
+            ipcMain.handle("shell:agents", () => agents);
+          },
+          [real!, ...extra],
+        );
         await reopened.reload();
         await expect(
           reopened.getByRole("button", { name: "Add agent" }),
@@ -711,7 +713,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       const cards = reopened
         .getByRole("main")
         .getByRole("region", { name: /./ });
-      await addAgents(["Atlas", "Nova"]);
+      await showAgents(["Atlas", "Nova"]);
       await expect(cards).toHaveCount(3);
       await capture("10-agents-3", app!);
       const widths = await cards.evaluateAll((elements) =>
@@ -721,7 +723,12 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         expect(width).toBeGreaterThanOrEqual(200);
         expect(width).toBeLessThanOrEqual(256);
       }
-      await addAgents(["Orion", "Juniper — a very long agent name"]);
+      await showAgents([
+        "Atlas",
+        "Nova",
+        "Orion",
+        "Juniper with a very long agent name",
+      ]);
       await expect(cards).toHaveCount(5);
       await capture("11-agents-5", app!);
       await reopened

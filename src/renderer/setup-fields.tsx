@@ -148,11 +148,11 @@ export function ReviewStep({
         {[
           [
             "Identity",
-            <span className="flex items-center gap-3">
+            <span className="flex h-6 items-center gap-2">
               <AgentAvatar
                 name={draft.name}
                 color={draft.color}
-                className="size-8 text-sm"
+                className="size-6 text-xs"
               />
               <span className="font-medium">{draft.name}</span>
               <span className="font-mono text-xs text-muted-foreground">
@@ -200,7 +200,7 @@ export function ReviewStep({
           ["Network", "Always-on public web access"],
         ].map(([label, value], index) => (
           <div
-            className="grid grid-cols-[7rem_minmax(0,1fr)] items-baseline gap-4 px-4 py-3"
+            className="grid grid-cols-[7rem_minmax(0,1fr)] items-start gap-4 px-4 py-3 leading-6"
             key={index}
           >
             <dt className="text-muted-foreground">{label}</dt>

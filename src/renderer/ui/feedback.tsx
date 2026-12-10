@@ -79,10 +79,13 @@ export function AgentAvatar({
 }) {
   const initial = Array.from(name.trim())[0]?.toLocaleUpperCase();
   return (
-    <ShadcnAvatar className={cn("size-20", className)} aria-hidden={!src}>
+    <ShadcnAvatar
+      className={cn("size-20 text-2xl", className)}
+      aria-hidden={!src}
+    >
       {src && <AvatarImage src={src} alt={alt} className="object-cover" />}
       <AvatarFallback
-        className="text-2xl font-semibold text-background"
+        className="text-[length:inherit] font-semibold text-background"
         style={{ backgroundColor: agentColour(color) }}
       >
         {initial ?? <Bot className="size-1/3" />}
