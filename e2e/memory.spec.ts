@@ -449,8 +449,10 @@ test(
         await page.keyboard.press("+");
         await page.keyboard.press("+");
         expect(await frames()).toBeGreaterThan(last);
-        await page.getByRole("combobox", { name: "Group the graph" }).click();
-        await page.getByRole("option", { name: "Group by scope" }).click();
+        await graph
+          .getByRole("group", { name: "Group the graph" })
+          .getByRole("button", { name: "By scope" })
+          .click();
         await expect(graph.getByText(/^Private 1503$/)).toBeVisible();
         await page
           .getByRole("searchbox", { name: "Search memories" })

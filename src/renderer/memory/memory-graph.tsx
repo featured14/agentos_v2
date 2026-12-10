@@ -141,15 +141,19 @@ export function MemoryGraph({
             Follow a thread. Zoom in to see individual memories.
           </p>
         </div>
-        <Picker
-          label="Group the graph"
-          value={groupBy}
-          onChange={(value) => setGroupBy(value as "agent" | "scope")}
-          options={[
-            { value: "agent", label: "Group by agent" },
-            { value: "scope", label: "Group by scope" },
-          ]}
-        />
+        <div role="group" aria-label="Group the graph" className="flex gap-1">
+          {(["agent", "scope"] as const).map((value) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={groupBy === value ? "secondary" : "ghost"}
+              aria-pressed={groupBy === value}
+              onClick={() => setGroupBy(value)}
+            >
+              By {value}
+            </Button>
+          ))}
+        </div>
       </header>
       <div
         ref={host}
