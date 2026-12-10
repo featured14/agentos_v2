@@ -21,6 +21,7 @@ import { Splash } from "./splash";
 import { Button } from "./ui/controls";
 import { EmptyState, Notice } from "./ui/feedback";
 import { AgentsGrid, type Morph } from "./agents-grid";
+import { agentAvatars } from "./avatar-asset";
 import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
 import { DeleteAgent } from "./delete-agent";
@@ -170,6 +171,8 @@ function App() {
     const index = list.findIndex((entry) => entry.id === id);
     const next = list[index + 1] ?? list[index - 1];
     setAgents(list.filter((entry) => entry.id !== id));
+    // Freed once the card has animated out: until then it shows the image.
+    setTimeout(() => agentAvatars.forget(id), 1000);
     // Focus moves to the neighbouring card, or to Add agent.
     requestAnimationFrame(() =>
       document
@@ -581,6 +584,9 @@ function App() {
                   setDirty={setDirty}
                   cancel={request}
                   activated={(entry) => {
+                    // Every avatar on screen follows the saved image.
+                    if (entry.staticAvatar) void agentAvatars.reload(entry.id);
+                    else agentAvatars.forget(entry.id);
                     if (editId)
                       setAgents((current) =>
                         current.map((agent) =>

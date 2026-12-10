@@ -42,7 +42,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "./components/ui/tooltip";
-import { Avatar, Notice } from "./ui/feedback";
+import { AgentAvatar, Notice } from "./ui/feedback";
+import { useAgentAvatar } from "./avatar-asset";
 import type { useChat } from "./use-chat";
 
 const clock = new Intl.DateTimeFormat(undefined, {
@@ -110,6 +111,7 @@ const ChatTurn = memo(function ChatTurn({
   newDay,
   name,
   color,
+  avatar,
   retryDisabled,
   retry,
   recall,
@@ -121,6 +123,7 @@ const ChatTurn = memo(function ChatTurn({
   newDay: boolean;
   name: string;
   color: ChatAgent["color"];
+  avatar?: string;
   retryDisabled: boolean;
   retry: (turn: DisplayTurn) => void;
   recall?: RecallEntry;
@@ -157,7 +160,13 @@ const ChatTurn = memo(function ChatTurn({
         className="flex min-w-0 gap-2.5 pr-4 outline-none"
       >
         <div className="mt-[23px]">
-          <Avatar color={color} mini />
+          <AgentAvatar
+            name={name}
+            color={color}
+            src={avatar}
+            icon
+            className="size-7"
+          />
         </div>
         <div className="flex min-w-0 max-w-full flex-col items-start">
           <Stamp name={name} at={turn.repliedAt} />
@@ -231,6 +240,7 @@ export function ChatPanel({
   revealed?: () => void;
 }) {
   const { turns, history, draft, unavailable } = chat;
+  const avatar = useAgentAvatar(agent);
   // Recall entries per turn, for the traces, looked up by exact turn in
   // batches the IPC accepts. Reloaded after engine activity and when a turn
   // starts or ends: the host logs a turn's recall once the runtime starts it.
@@ -381,7 +391,13 @@ export function ChatPanel({
                 )}
                 {...rise}
               >
-                <Avatar large color={agent.color} />
+                <AgentAvatar
+                  name={agent.name}
+                  color={agent.color}
+                  src={avatar}
+                  icon
+                  className="size-10"
+                />
                 <h2 className="mt-3 mb-1 text-base font-semibold">
                   No messages yet
                 </h2>
@@ -411,6 +427,7 @@ export function ChatPanel({
                         newDay={newDay}
                         name={agent.name}
                         color={agent.color}
+                        avatar={avatar}
                         retryDisabled={
                           turn.state === "failed" && (!!active || !!unavailable)
                         }
