@@ -111,3 +111,10 @@ it("keeps a fence whose info string has a line separator", () => {
   const draft = "~~~lang\u2028note\n:tada:";
   expect(typedEmoji(draft, draft.length, ":")).toBeUndefined();
 });
+
+it("closes a CRLF fence so shortcodes after it convert", () => {
+  for (const fence of ["~~~\r\n:tada:\r\n~~~", "```js\r\n:tada:\r\n``` "]) {
+    expect(replaceShortcodes(fence + "\r\n:tada:")).toBe(fence + "\r\n🎉");
+    expect(replaceShortcodes(fence)).toBe(fence);
+  }
+});
