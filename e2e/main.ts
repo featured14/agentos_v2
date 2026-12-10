@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog } from "electron";
 import { mkdirSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { startApp } from "../src/main/app";
+import { sandboxCheck } from "../src/main/runtime-checks";
 
 const directory = process.env.AGENTOS_E2E_USER_DATA;
 if (
@@ -60,5 +61,14 @@ startApp(
       chatEnvironment: () => Promise.resolve({}),
       clear: () => Promise.resolve(),
     };
+  },
+  // The fixture runtimes can't run real turns, so e2e always covers the
+  // "live chat isn't enabled yet" state, whatever the host supports.
+  {
+    ...sandboxCheck,
+    run: () => ({
+      state: "warning",
+      detail: "Seatbelt is unavailable. Live chat is disabled.",
+    }),
   },
 );

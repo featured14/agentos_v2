@@ -43,6 +43,9 @@ export function startApp(
     data,
     helpers,
   ) => provider(data, helpers, encryptedCredentials(safeStorage)),
+  // Lets the e2e fixture pin the sandbox state, so tests don't depend on
+  // whether Seatbelt is usable on the machine running them.
+  sandbox = sandboxCheck,
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -88,7 +91,7 @@ export function startApp(
               : { state: "pass", detail: "Required modules healthy" };
           },
         },
-        sandboxCheck,
+        sandbox,
       ],
       load: () => ({
         start: () => supervisor.start(),
