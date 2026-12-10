@@ -268,7 +268,13 @@ export function startApp(
             : undefined,
         { service: memory, script: join(output, "memory/stdio.js") },
       );
-      installMemoryIpc(authorize, storage.registry, memory);
+      installMemoryIpc(
+        authorize,
+        storage.registry,
+        memory,
+        storage.chatHistory,
+        window.webContents,
+      );
       stopChat = chatControl.stop;
       installAgentIpc(
         window,

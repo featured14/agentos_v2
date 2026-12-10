@@ -1,4 +1,9 @@
-import type { MemoryRequest } from "./memory";
+import type {
+  MemoryActivity,
+  MemoryRequest,
+  MemoryViewRequest,
+  MemoryViewResponse,
+} from "./memory";
 import type { ChatEvent, ChatRequest, SavedChatTurn } from "./chat";
 import type { avatarExt, avatarState, Draft } from "./draft";
 
@@ -21,6 +26,8 @@ export const channels = {
   chatSend: "shell:chat-send",
   chatInterrupt: "shell:chat-interrupt",
   memory: "shell:memory",
+  memoryView: "shell:memory-view",
+  memoryActivity: "shell:memory-activity",
   chatEvent: "shell:chat-event",
 } as const;
 
@@ -81,6 +88,10 @@ export interface Shell {
   }): Promise<string | null>;
   avatarDiscard(id: string): Promise<void>;
   memory(request: MemoryRequest): Promise<unknown>;
+  memoryView<R extends MemoryViewRequest>(
+    request: R,
+  ): Promise<MemoryViewResponse[R["kind"]]>;
+  onMemoryActivity(listener: (activity: MemoryActivity) => void): () => void;
   chatHistory(agentId: string): Promise<SavedChatTurn[]>;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;

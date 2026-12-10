@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ChatEvent } from "../shared/chat";
+import type { MemoryActivity } from "../shared/memory";
 import { channels, type Shell } from "../shared/shell";
 
 const shell: Shell = {
@@ -14,6 +15,14 @@ const shell: Shell = {
   avatarStage: (input) => ipcRenderer.invoke(channels.avatarStage, input),
   avatarDiscard: (id) => ipcRenderer.invoke(channels.avatarDiscard, id),
   memory: (request) => ipcRenderer.invoke(channels.memory, request),
+  memoryView: (request) => ipcRenderer.invoke(channels.memoryView, request),
+  onMemoryActivity(listener) {
+    const receive = (_event: unknown, value: MemoryActivity) => listener(value);
+    ipcRenderer.on(channels.memoryActivity, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.memoryActivity, receive);
+    };
+  },
   chatHistory: (agentId) => ipcRenderer.invoke(channels.chatHistory, agentId),
   chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
   chatInterrupt: (agentId, turnId) =>

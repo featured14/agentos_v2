@@ -476,6 +476,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and skips mem
   const memory = {
     recall: vi.fn().mockResolvedValue(recalled),
     call: vi.fn().mockResolvedValue(null),
+    onActivity: vi.fn(),
     stop: vi.fn(),
   } satisfies MemoryService;
   const chatSession = vi.fn().mockResolvedValue(null);

@@ -1,0 +1,71 @@
+# Memory UI
+
+The renderer shows memory in three places. It reads and writes only through
+typed shell IPC and never opens a memory database.
+
+- **Memory** in the sidebar: Memories (search, agent, scope, kind and status
+  filters, a list and detail with provenance, connections, revisions and recall
+  usage, plus edit, pin and mark obsolete), Inbox, Recall log and Health.
+  The Inbox lists proposals from `memory_proposals`, which stays empty until
+  distillation lands.
+- The agent page: **Chat**, **Memory** and **Overview** tabs under the agent's
+  name, with no breadcrumbs. The Memory tab shows the agent's private store and
+  the shared scopes it was granted. A scope is read-only unless the grant allows
+  writes. The tab also has the profile block and the agent's recall log.
+  Beside Memory and Overview, the chat stays in the resizable right-hand column.
+  Below 800 px, the column is hidden beside Memory. The Chat tab gives the chat
+  the whole page.
+- Chat replies: a collapsed **Trace** before the reply. Its Recall step lists the
+  injected memories with their scores (cosine when the embedder answered, else
+  matched terms) and the reason. Tool activities follow as their own entries.
+  The trace opens the full recall log, and the recall log's **View reply**
+  returns to the reply with its trace open.
+
+## IPC
+
+`shell:memory-view` takes one validated request:
+
+| kind        | input                                 | returns                                            |
+| ----------- | ------------------------------------- | -------------------------------------------------- |
+| `library`   | optional `agentId`                    | agents, shaped records, the agent's profile        |
+| `recalls`   | optional `agentId`, optional `turnId` | per-turn recall entries, newest first              |
+| `health`    | none                                  | counts, recall latency and timeouts, engine status |
+| `revisions` | `agentId`, memory `id`                | the revision trail                                 |
+
+Without an `agentId`, a request covers every enabled main agent. With one, it
+covers that agent's private store and granted scopes only. Records name other
+agents only in the global view. Shared entries appear once, edited through an
+agent that has write access to the scope. Writes reuse `shell:memory`
+(`memory_save`, `memory_update`, `memory_forget` and `profile`) as the
+operator.
+
+`shell:memory-activity` pushes one event when an engine operation starts and
+one when it ends (`recall`, `save`, `update`, `forget`). Each event has the
+agent, outcome, latency and injected count. The activity strip animates only
+between those two events. It shows the outcome for 2.5 seconds, then returns
+to "Memory is quiet". The views reload after each finished operation.
+
+For these views the engine adds three read-only worker operations: `list`
+(an operator's visible entries, without soft-deleted ones), `logs` (the newest
+recall log rows, capped at 500 per agent) and `engine` (the embedder id and its
+last reported RSS). The memory service reports activity for recall and the
+three write tools.
+
+## Graph
+
+The Graph view loads `out/renderer/graph.js` on first use, as a script element
+from the app's own origin. That bundle holds PixiJS (WebGL, with the
+`pixi.js/unsafe-eval` shader path, so the CSP needs no `unsafe-eval`). The
+force layout (`src/renderer/memory/graph-layout.ts`) groups nodes by agent or
+scope. It bounds repulsion work with a grid and a per-node neighbour cap.
+A tick at 1,500 nodes and 3,000 links takes a few milliseconds
+(`tests/memory-graph.test.ts`). The scene culls off-screen nodes and edges. At
+overview zoom it samples the edges. It draws labels only on hover, on the
+selection and at close zoom (at most 24), and group labels without a legend.
+It paints only while the layout moves, during a drag or pan, or after a camera
+change. The canvas `data-frames` attribute counts painted frames for tests.
+With Reduce Motion, the layout settles before the first paint and drags move
+only the dragged node. If WebGL fails or the context is lost, the view offers
+the list. The selector under the graph pages through every result, so each
+node is reachable from the keyboard. Arrow keys pan the focused canvas, and
+plus, minus and 0 zoom and fit.

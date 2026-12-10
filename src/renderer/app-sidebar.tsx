@@ -42,6 +42,8 @@ export function AppSidebar({
   showAgents,
   showSettings,
   settingsOpen,
+  memoryOpen,
+  showMemory,
   openAgent,
   working,
 }: {
@@ -52,6 +54,8 @@ export function AppSidebar({
   showAgents(): void;
   showSettings(): void;
   settingsOpen: boolean;
+  memoryOpen: boolean;
+  showMemory(): void;
   openAgent(agent: ChatAgent): void;
 }) {
   const { open } = useSidebar();
@@ -88,23 +92,26 @@ export function AppSidebar({
           <nav aria-label="Primary navigation">
             <SidebarMenu>
               {items.map(([item, Icon]) => {
-                const enabled = item === "Settings" && !working;
+                const live = item === "Settings" || item === "Memory";
+                const enabled = live && !working;
+                const open = item === "Settings" ? showSettings : showMemory;
                 return (
                   <SidebarMenuItem key={item}>
                     <SidebarMenuButton
                       type="button"
-                      aria-label={
-                        item === "Settings" ? item : `${item} · Coming later`
-                      }
+                      aria-label={live ? item : `${item} · Coming later`}
                       aria-disabled={!enabled}
                       className="aria-disabled:pointer-events-auto aria-disabled:hover:bg-transparent aria-disabled:hover:text-inherit aria-disabled:active:bg-transparent aria-disabled:active:text-inherit"
-                      isActive={item === "Settings" && settingsOpen}
-                      tooltip={item === "Settings" ? item : `${item} · Later`}
-                      onClick={enabled ? showSettings : undefined}
+                      isActive={
+                        (item === "Settings" && settingsOpen) ||
+                        (item === "Memory" && memoryOpen)
+                      }
+                      tooltip={live ? item : `${item} · Later`}
+                      onClick={enabled ? open : undefined}
                     >
                       <Icon aria-hidden="true" />
                       <span className={label}>{item}</span>
-                      {item !== "Settings" && (
+                      {!live && (
                         <span
                           className={`ml-auto text-xs text-sidebar-foreground/70 ${label}`}
                         >
