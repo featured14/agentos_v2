@@ -129,8 +129,16 @@ export function memoryService(output: string, root: string) {
       await gate.catch(() => {});
       if (gate === removing) break;
     }
+    // Never start a worker once the service has stopped.
+    const unlessStopped = () => {
+      if (stopped) throw new Error("Memory is stopped");
+    };
+    unlessStopped();
     // A store the writer has not created or migrated yet is read there.
-    const work = reader.send<T>(op).catch(() => writer.send<T>(op));
+    const work = reader.send<T>(op).catch(() => {
+      unlessStopped();
+      return writer.send<T>(op);
+    });
     reading.add(work);
     void work.finally(() => reading.delete(work)).catch(() => {});
     return work;

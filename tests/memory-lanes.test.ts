@@ -201,3 +201,16 @@ it("reads views from the writer until it has created and migrated the store", as
     }),
   ).toBeTruthy();
 });
+
+it("starts no worker for a read queued just before stop", async () => {
+  const memory = memoryService(resolve("out"), root);
+  const who = identity();
+  const read = memory.call({
+    kind: "view",
+    request: { kind: "library", agentId: who.agentId },
+    agents: [{ id: who.agentId, name: "Mira", grants: [] }],
+    times: [],
+  });
+  await memory.stop();
+  await expect(read).rejects.toThrow("Memory is stopped");
+});

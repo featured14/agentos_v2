@@ -101,14 +101,17 @@ function searchTurns(
   if (!terms.length) return [];
   // SQL narrows the scan to turns that could match; the exact check below
   // runs on the redacted text. It must never drop a real hit, so only ASCII
-  // terms are pushed down, never the words redaction itself inserts, and the
+  // terms are pushed down, never one found inside the markers redaction
+  // inserts ("[private]", "[redacted]"; matching is by substring), and the
   // text is folded at least as far as JavaScript folds it to ASCII: SQLite's
   // lower() folds ASCII only, and the only other characters JavaScript
   // lowercases to ASCII are the Kelvin sign (to "k") and the dotted capital
   // I (to "i" and a combining dot).
   const pushed = terms.filter(
     (term) =>
-      /^[a-z0-9]+$/.test(term) && !["private", "redacted"].includes(term),
+      /^[a-z0-9]+$/.test(term) &&
+      !"private".includes(term) &&
+      !"redacted".includes(term),
   );
   const folded = `lower(replace(replace(json_extract(data, '$.prompt') || char(10) || json_extract(data, '$.text'), '\u212a', 'k'), '\u0130', 'i'))`;
   // Either message of a turn may fall in the date range; the turn's two

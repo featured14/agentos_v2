@@ -216,6 +216,15 @@ describe("chat history pages", () => {
       const search = (query: string, extra = {}) =>
         storage.chatSearch(agentId!, { query, limit: 10, ...extra });
       expect(await search("kelvin")).toHaveLength(1);
+      // Redaction inserts "[redacted]": part of it matches, as before.
+      await record(
+        storage,
+        agentId!,
+        turn(4, { prompt: "token=sk-secretsecretsecret here" }),
+      );
+      expect((await search("dact")).map((hit) => hit.snippet)).toEqual([
+        "[redacted] here",
+      ]);
       expect(await search("taxi")).toHaveLength(1);
       const skewed = async (extra: object) =>
         (await search("clock skew", extra)).map((hit) => hit.date.slice(0, 10));
