@@ -57,6 +57,7 @@ startApp(
         return checked;
       },
       check: () => Promise.resolve(checked),
+      chatEnvironment: () => Promise.resolve({}),
       clear: () => Promise.resolve(),
     };
   },

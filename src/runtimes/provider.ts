@@ -24,7 +24,7 @@ export interface RuntimeProvider {
   detect(runtime: RuntimeId): Promise<Detection>;
   signIn(profile: Profile, bin: string, login: Login): Promise<Checked>;
   check(profile: Profile, bin: string, signal?: AbortSignal): Promise<Checked>;
-  chatEnvironment?(profile: Profile): Promise<NodeJS.ProcessEnv>;
+  chatEnvironment?(profile: Profile): Promise<NodeJS.ProcessEnv | undefined>;
   clear(profile: Profile): Promise<void>;
 }
 export function provider(
@@ -92,7 +92,7 @@ export function provider(
       const opts = await options(profile);
       if (profile.runtime === "codex") return opts.env;
       const token = await credentials.read(opts.cwd);
-      if (!token) throw new Error("Claude account is no longer connected.");
+      if (!token) return undefined;
       return { ...opts.env, CLAUDE_CODE_OAUTH_TOKEN: token };
     },
     async clear(profile) {

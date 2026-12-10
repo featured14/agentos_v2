@@ -33,54 +33,69 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     .fn()
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce("39d97b84-2c22-4df5-b6d1-1b4e655fbf51");
-  installChatIpc(
-    shellAuthorization(window, frame.url),
-    {
-      registry: {
-        get: vi.fn().mockResolvedValue({
-          agent: { enabled: true },
-          revision: {
-            id: revisionId,
-            definition: {
-              kind: "main",
-              config: {
-                runtime: "codex",
-                accountId: randomUUID(),
-                model: "test-model",
-                effort: "high",
-                folders: [{ path: cwd }],
-              },
+  const chatHistory = vi.fn().mockResolvedValue([]);
+  const storage: Parameters<typeof installChatIpc>[1] = {
+    registry: {
+      get: vi.fn().mockResolvedValue({
+        agent: { enabled: true },
+        revision: {
+          id: revisionId,
+          definition: {
+            kind: "main",
+            config: {
+              runtime: "codex",
+              accountId: randomUUID(),
+              model: "test-model",
+              effort: "high",
+              folders: [{ path: cwd }],
             },
           },
-        }),
-        create: vi.fn(),
-        list: vi.fn(),
-        activate: vi.fn(),
-      },
-      runtimes: { write, list: vi.fn() },
-      chatSession,
-    },
-    {
-      chatLaunch: async () => ({
-        bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
-        // The fixture CLI asserts the launcher's env and command were used.
-        env: { AGENTOS_EXPECT_SANDBOX: "1" },
+        },
       }),
+      create: vi.fn(),
+      list: vi.fn(),
+      activate: vi.fn(),
     },
+    runtimes: { write, list: vi.fn() },
+    chatSession,
+    chatHistory,
+  };
+  const chatLaunch = vi
+    .fn<Parameters<typeof installChatIpc>[2]["chatLaunch"]>()
+    .mockResolvedValue({
+      bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
+      // The fixture CLI asserts the launcher's env and command were used.
+      env: { AGENTOS_EXPECT_SANDBOX: "1" },
+    });
+  const authorize = shellAuthorization(window, frame.url);
+  installChatIpc(
+    authorize,
+    storage,
+    { chatLaunch },
     () => true,
     cwd,
-    async ({ env }) => ({
-      env: { ...env, HOME: cwd, TMPDIR: cwd, AGENTOS_SANDBOX_ENV: "1" },
-      launch: ({ bin, args }) => ({
-        bin: process.execPath,
-        args: ["--title=agentos-sandboxed", bin, ...args],
+    () =>
+      async ({ env }) => ({
+        env: { ...env, HOME: cwd, TMPDIR: cwd, AGENTOS_SANDBOX_ENV: "1" },
+        launch: ({ bin, args }) => ({
+          bin: process.execPath,
+          args: ["--title=agentos-sandboxed", bin, ...args],
+        }),
       }),
-    }),
   );
 
   const send = handlers.get(channels.chatSend);
   const interrupt = handlers.get(channels.chatInterrupt);
-  if (!send || !interrupt) throw new Error("Missing chat handlers.");
+  const history = handlers.get(channels.chatHistory);
+  if (!send || !interrupt || !history)
+    throw new Error("Missing chat handlers.");
+  expect(() => history({ ...event, senderFrame: null }, agentId)).toThrow(
+    "Unauthorized",
+  );
+  expect(() => history(event, "invalid")).toThrow();
+  expect(chatHistory).not.toHaveBeenCalled();
+  await expect(history(event, agentId)).resolves.toEqual([]);
+  expect(chatHistory).toHaveBeenCalledWith(agentId);
   const request = { agentId, turnId: randomUUID(), prompt: "hello" };
   await expect(send({ ...event, senderFrame: null }, request)).rejects.toThrow(
     "Unauthorized",
@@ -107,6 +122,11 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     agentId,
     binding: expect.any(String),
     sessionId,
+    turn: expect.objectContaining({
+      turnId: request.turnId,
+      prompt: request.prompt,
+      text: "Hello world",
+    }),
   });
   const turnId = randomUUID();
   await send(event, { ...request, turnId, prompt: "resume" });
@@ -134,11 +154,53 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
       turnId: live.turnId,
       type: "interrupted",
     });
-    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenLastCalledWith({
+      type: "runtime.chat.record",
+      agentId,
+      turn: expect.objectContaining({
+        state: "interrupted",
+        turnId: live.turnId,
+      }),
+    });
   } finally {
     await interrupt(event, agentId, live.turnId);
     await pending;
   }
+
+  const beforeStart = { ...request, turnId: randomUUID() };
+  const canceled = send(event, beforeStart);
+  await interrupt(event, agentId, beforeStart.turnId);
+  await canceled;
+  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
+    agentId,
+    turnId: beforeStart.turnId,
+    type: "interrupted",
+    beforeStart: true,
+  });
+
+  installChatIpc(authorize, storage, { chatLaunch }, () => true, cwd);
+  const blockedSend = handlers.get(channels.chatSend)!;
+  const noSandbox = { ...request, turnId: randomUUID() };
+  await blockedSend(event, noSandbox);
+  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
+    agentId,
+    turnId: noSandbox.turnId,
+    type: "error",
+    code: "sandbox-unavailable",
+    message: "The sandbox launcher is not available.",
+  });
+  chatLaunch.mockResolvedValueOnce(undefined);
+  const offline = { ...request, turnId: randomUUID() };
+  await blockedSend(event, offline);
+  expect(frame.send).toHaveBeenLastCalledWith(channels.chatEvent, {
+    agentId,
+    turnId: offline.turnId,
+    type: "error",
+    code: "runtime-disconnected",
+    message: "Connect a runtime account to start chatting.",
+  });
+  expect(write).toHaveBeenCalledTimes(3);
 });
 
 it("reports a launcher setup failure without starting the runtime", async () => {
@@ -179,6 +241,7 @@ it("reports a launcher setup failure without starting the runtime", async () => 
         },
         runtimes: { write, list: vi.fn() },
         chatSession: vi.fn().mockResolvedValue(null),
+        chatHistory: vi.fn().mockResolvedValue([]),
       },
       {
         chatLaunch: async () => ({
@@ -188,7 +251,7 @@ it("reports a launcher setup failure without starting the runtime", async () => 
       },
       () => true,
       cwd,
-      async () => {
+      () => async () => {
         throw new Error("Invalid runtime credential location.");
       },
     );
@@ -203,6 +266,7 @@ it("reports a launcher setup failure without starting the runtime", async () => 
           agentId,
           turnId,
           type: "error",
+          code: "turn-unavailable",
           message:
             "The agent turn could not complete. Check the workspace, runtime and storage.",
         },

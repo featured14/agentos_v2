@@ -11,6 +11,7 @@ const shell: Shell = {
   folder: () => ipcRenderer.invoke(channels.folder),
   avatarStage: (input) => ipcRenderer.invoke(channels.avatarStage, input),
   avatarDiscard: (id) => ipcRenderer.invoke(channels.avatarDiscard, id),
+  chatHistory: (agentId) => ipcRenderer.invoke(channels.chatHistory, agentId),
   chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
   chatInterrupt: (agentId, turnId) =>
     ipcRenderer.invoke(channels.chatInterrupt, agentId, turnId),

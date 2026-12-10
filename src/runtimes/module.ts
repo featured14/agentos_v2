@@ -203,16 +203,22 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
     health: () => "healthy" as const,
     state,
     async chatLaunch(choice: Binding) {
-      if (!eligible(await state(), choice)) return undefined;
-      const detected = detection[choice.runtime];
-      if (!detected?.version || !provider.chatEnvironment) return undefined;
-      return {
-        bin: detected.path,
-        env: await provider.chatEnvironment({
-          id: choice.accountId,
-          runtime: choice.runtime,
-        }),
-      };
+      const current = await state();
+      const account = current.accounts.find(
+        (account) =>
+          account.id === choice.accountId && account.runtime === choice.runtime,
+      );
+      if (account?.status !== "connected") return undefined;
+      const detected = current.detection[choice.runtime];
+      if (
+        !detected?.version ||
+        current.checking.includes(account.id) ||
+        !accepts(account, choice) ||
+        !provider.chatEnvironment
+      )
+        throw new Error("The runtime is not ready for chat.");
+      const env = await provider.chatEnvironment(account);
+      return env && { bin: detected.path, env };
     },
     async eligible(choice: Binding) {
       return eligible(await state(), choice);

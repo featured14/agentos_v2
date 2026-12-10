@@ -1,10 +1,18 @@
 import { ipcMain } from "electron";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { runtimeAdapter } from "../core/runtime-adapter";
+import {
+  runtimeAdapter,
+  unavailableRuntimeLaunch,
+} from "../core/runtime-adapter";
 import type { seatbeltLauncher } from "../core/seatbelt";
 import type { Runtimes } from "../runtimes/module";
-import { chatRequest, type ChatEvent, type TurnEvent } from "../shared/chat";
+import {
+  chatRequest,
+  type ChatEvent,
+  type SavedChatTurn,
+  type TurnEvent,
+} from "../shared/chat";
 import { channels } from "../shared/shell";
 import type { loadStorage } from "../storage/module";
 import type { shellAuthorization } from "./agent-ipc";
@@ -13,20 +21,28 @@ export function installChatIpc(
   authorize: ReturnType<typeof shellAuthorization>,
   storage: Pick<
     ReturnType<typeof loadStorage>,
-    "registry" | "runtimes" | "chatSession"
+    "registry" | "runtimes" | "chatSession" | "chatHistory"
   >,
   runtimes: Pick<Runtimes, "chatLaunch">,
   ready: () => boolean,
   workspaceRoot: string,
-  prepare: ReturnType<typeof seatbeltLauncher>,
+  // The Seatbelt launcher, or undefined while Seatbelt is unavailable. Then
+  // the turn fails closed through unavailableRuntimeLaunch, which the chat
+  // panel shows as "sandbox-unavailable" (not enabled yet).
+  sandbox: () => ReturnType<typeof seatbeltLauncher> | undefined = () =>
+    undefined,
 ) {
   const active = new Map<
     string,
     { turnId: string; abort: AbortController; work: Promise<void> }
   >();
+  ipcMain.handle(channels.chatHistory, (event, ...args: unknown[]) => {
+    authorize(event, args, 1);
+    return storage.chatHistory(chatRequest.shape.agentId.parse(args[0]));
+  });
   ipcMain.handle(channels.chatSend, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
-    const { agentId, turnId, prompt } = chatRequest.parse(args[0]);
+    const { agentId, turnId, prompt, retryId } = chatRequest.parse(args[0]);
     const frame = event.senderFrame;
     const frameUrl = frame?.url;
     const emit = (value: TurnEvent) => {
@@ -44,18 +60,58 @@ export function installChatIpc(
       throw new Error("The agent cannot accept another turn right now.");
     }
     const abort = new AbortController();
+    const sentAt = Date.now();
+    const activities = new Map<
+      string,
+      Extract<TurnEvent, { type: "activity" }>
+    >();
+    let started = false;
+    let text = "";
+    let terminal:
+      Extract<TurnEvent, { type: "error" | "interrupted" }> | undefined;
+    const transcript = (reply: string): SavedChatTurn => ({
+      turnId,
+      prompt,
+      text: reply,
+      sentAt,
+      repliedAt: Date.now(),
+      activities: [...activities.values()].map(({ id, kind, phase }) => ({
+        id,
+        kind,
+        phase,
+      })),
+    });
     const work = (async () => {
       let stage = "setup";
       try {
         const entry = await storage.registry.get(agentId);
+        abort.signal.throwIfAborted();
         const revision = entry?.revision;
         const config = revision?.definition.config;
         if (
           !entry?.agent.enabled ||
           revision?.definition.kind !== "main" ||
-          !config?.accountId
+          !config
         )
           throw new Error("Agent is not configured.");
+        const accountId = config.accountId;
+        const target = accountId
+          ? await runtimes.chatLaunch({
+              runtime: config.runtime,
+              accountId,
+              model: config.model,
+              effort: config.effort,
+            })
+          : undefined;
+        abort.signal.throwIfAborted();
+        if (!target || !accountId) {
+          emit({
+            type: "error",
+            code: "runtime-disconnected",
+            message: "Connect a runtime account to start chatting.",
+          });
+          return;
+        }
         const revisionId = revision.id;
         const selected = config.folders[0]?.path;
         const workspace = selected ?? join(workspaceRoot, agentId);
@@ -63,14 +119,6 @@ export function installChatIpc(
         const cwd = await realpath(workspace);
         if ((selected && cwd !== selected) || !(await stat(cwd)).isDirectory())
           throw new Error("Agent workspace changed.");
-        const choice = {
-          runtime: config.runtime,
-          accountId: config.accountId,
-          model: config.model,
-          effort: config.effort,
-        };
-        const target = await runtimes.chatLaunch(choice);
-        if (!target) throw new Error("Runtime unavailable.");
         const binding = JSON.stringify([
           revisionId,
           config.runtime,
@@ -79,22 +127,28 @@ export function installChatIpc(
         ]);
         const sessionId = await storage.chatSession(agentId, binding);
         stage = "sandbox launcher";
-        const sandbox = await prepare({
-          ...target,
-          agentId,
-          accountId: config.accountId,
-          cwd,
-          folders: config.folders,
-          fullAccess: config.fullAccess,
-        });
+        const prepare = sandbox();
+        const prepared = prepare
+          ? await prepare({
+              ...target,
+              agentId,
+              accountId,
+              cwd,
+              folders: config.folders,
+              fullAccess: config.fullAccess,
+            })
+          : { launch: unavailableRuntimeLaunch, env: {} };
         if (!ready()) throw new Error("Chat execution is no longer ready.");
         stage = "runtime";
-        const result = await runtimeAdapter(config.runtime, sandbox.launch).run(
+        const result = await runtimeAdapter(
+          config.runtime,
+          prepared.launch,
+        ).run(
           {
             ...target,
-            env: sandbox.env,
-            model: choice.model,
-            effort: choice.effort,
+            env: prepared.env,
+            model: config.model,
+            effort: config.effort,
             context: { agentId, revisionId, cwd },
             prompt:
               !sessionId && config.persona
@@ -104,7 +158,12 @@ export function installChatIpc(
             signal: abort.signal,
           },
           (value) => {
-            if (value.type !== "final") emit(value);
+            if (value.type === "start") started = true;
+            if (value.type === "delta") text += value.text;
+            if (value.type === "activity") activities.set(value.id, value);
+            if (value.type === "error" || value.type === "interrupted")
+              terminal = value;
+            else if (value.type !== "final") emit(value);
           },
         );
         if (result) {
@@ -113,8 +172,29 @@ export function installChatIpc(
             agentId,
             binding,
             sessionId: result.sessionId,
+            turn: transcript(result.text),
+            ...(retryId && { retryId }),
           });
           emit({ type: "final", text: result.text });
+        } else if (terminal) {
+          if (terminal.type === "interrupted" && !started) {
+            emit({ type: "interrupted", beforeStart: true });
+            return;
+          }
+          if (terminal.type === "interrupted" || !terminal.code) {
+            await storage.runtimes.write({
+              type: "runtime.chat.record",
+              agentId,
+              ...(retryId && { retryId }),
+              turn: {
+                ...transcript(text),
+                state:
+                  terminal.type === "interrupted" ? "interrupted" : "failed",
+                ...(terminal.type === "error" && { error: terminal.message }),
+              },
+            });
+          }
+          emit(terminal);
         }
       } catch (error) {
         // Main-process diagnostics only: the error message, never the turn
@@ -127,9 +207,10 @@ export function installChatIpc(
           );
         emit(
           abort.signal.aborted
-            ? { type: "interrupted" }
+            ? { type: "interrupted", ...(!started && { beforeStart: true }) }
             : {
                 type: "error",
+                ...(!started && { code: "turn-unavailable" }),
                 message:
                   "The agent turn could not complete. Check the workspace, runtime and storage.",
               },

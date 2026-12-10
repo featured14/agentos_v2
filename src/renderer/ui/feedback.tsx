@@ -40,12 +40,18 @@ export function agentColour(color?: string) {
 export function Avatar({
   color,
   large,
+  mini,
 }: {
   color?: Draft["color"];
   large?: boolean;
+  mini?: boolean;
 }) {
   return (
-    <ShadcnAvatar size={large ? "lg" : "default"} aria-hidden="true">
+    <ShadcnAvatar
+      size={large ? "lg" : "default"}
+      className={mini ? "size-7" : undefined}
+      aria-hidden="true"
+    >
       <AvatarFallback
         className="text-primary"
         style={{ color: agentColour(color) }}

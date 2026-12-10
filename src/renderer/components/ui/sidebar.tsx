@@ -55,19 +55,17 @@ function SidebarProvider({
 }) {
   // This is the internal state of the sidebar.
   // We use openProp and setOpenProp for control from outside the component.
-  const [_open, _setOpen] = React.useState(
-    () =>
-      (localStorage.getItem(SIDEBAR_STORAGE_KEY) ?? String(defaultOpen)) ===
-      "true",
+  const [_open, _setOpen] = React.useState(() =>
+    localStorage.getItem(SIDEBAR_STORAGE_KEY),
   );
-  const open = openProp ?? _open;
+  const open = openProp ?? (_open === null ? defaultOpen : _open === "true");
   const setOpen = React.useCallback(
     (value: boolean | ((value: boolean) => boolean)) => {
       const openState = typeof value === "function" ? value(open) : value;
       if (setOpenProp) {
         setOpenProp(openState);
       } else {
-        _setOpen(openState);
+        _setOpen(String(openState));
       }
 
       // The Electron renderer uses file URLs, so persist in local storage.

@@ -247,20 +247,24 @@ export function startApp(
         !starting &&
         checks.ready &&
         storage.health() === "healthy";
+      const seatbelt = seatbeltLauncher(
+        app.getPath("userData"),
+        homedir(),
+        app.getAppPath(),
+        { executableDirs: searchPaths(), tempDir: tmpdir() },
+      );
       stopChat = installChatIpc(
         authorize,
         storage,
         runtimes,
+        ready,
+        join(app.getPath("userData"), "agent-workspaces"),
         () =>
-          ready() &&
           checks.status.some(
             ({ id, state }) => id === "sandbox" && state === "pass",
-          ),
-        join(app.getPath("userData"), "agent-workspaces"),
-        seatbeltLauncher(app.getPath("userData"), homedir(), app.getAppPath(), {
-          executableDirs: searchPaths(),
-          tempDir: tmpdir(),
-        }),
+          )
+            ? seatbelt
+            : undefined,
       );
       installAgentIpc(
         window,
