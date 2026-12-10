@@ -38,5 +38,13 @@ export const runtimeSchema: Schema = {
     DROP TABLE runtime_chat_sessions;
     ALTER TABLE runtime_chat_sessions_v3 RENAME TO runtime_chat_sessions;
   `,
+    `
+    CREATE TABLE runtime_chat_turns (
+      turn_id TEXT PRIMARY KEY NOT NULL,
+      agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+      data TEXT NOT NULL CHECK (json_valid(data))
+    ) STRICT;
+    CREATE INDEX runtime_chat_turns_agent ON runtime_chat_turns(agent_id);
+  `,
   ],
 };

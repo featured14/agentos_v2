@@ -283,9 +283,17 @@ describe("storage worker bus", () => {
   const draft = { author: "owner", reason: "initial", definition };
   const open = () => loadStorage(resolve("out/storage/worker.js"), path);
 
-  it("persists native chat sessions across worker restarts and scopes them to a binding", async () => {
+  it("persists chat turns per agent and native sessions per binding across worker restarts", async () => {
     const agentId = randomUUID();
     const sessionId = randomUUID();
+    const turn = {
+      turnId: randomUUID(),
+      prompt: "Hello",
+      text: "Hello back",
+      sentAt: 123,
+      repliedAt: 456,
+      activities: [{ id: "tool", kind: "Read", phase: "completed" as const }],
+    };
     const storage = open();
     try {
       await storage.start();
@@ -300,6 +308,7 @@ describe("storage worker bus", () => {
         agentId,
         binding: "binding",
         sessionId,
+        turn,
       });
     } finally {
       await storage.stop();
@@ -307,8 +316,45 @@ describe("storage worker bus", () => {
     const reopened = open();
     try {
       await reopened.start();
+      expect(await reopened.chatHistory(agentId)).toEqual([turn]);
+      expect(await reopened.chatHistory(randomUUID())).toEqual([]);
       expect(await reopened.chatSession(agentId, "binding")).toBe(sessionId);
       expect(await reopened.chatSession(agentId, "another binding")).toBeNull();
+      const failed = {
+        ...turn,
+        turnId: randomUUID(),
+        state: "failed" as const,
+        error: "Failed",
+      };
+      await reopened.runtimes.write({
+        type: "runtime.chat.record",
+        agentId,
+        turn: failed,
+      });
+      const retry = { ...turn, turnId: randomUUID(), sentAt: 789 };
+      await reopened.runtimes.write({
+        type: "runtime.chat.save",
+        agentId,
+        binding: "binding",
+        sessionId,
+        turn: retry,
+        retryId: failed.turnId,
+      });
+      expect(await reopened.chatHistory(agentId)).toEqual([
+        turn,
+        { ...retry, sentAt: failed.sentAt },
+      ]);
+      await expect(
+        reopened.runtimes.write({
+          type: "runtime.chat.save",
+          agentId,
+          binding: "binding",
+          sessionId: randomUUID(),
+          turn: retry,
+          retryId: turn.turnId,
+        }),
+      ).rejects.toThrow("Request rejected");
+      expect(await reopened.chatSession(agentId, "binding")).toBe(sessionId);
     } finally {
       await reopened.stop();
     }

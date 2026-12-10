@@ -156,7 +156,6 @@ export function runtimeAdapter(
         if (typeof value === "string" && value)
           emit({ type: "delta", text: value });
       };
-      emit({ type: "start" });
       try {
         turn.signal.throwIfAborted();
         let command: Command;
@@ -166,9 +165,11 @@ export function runtimeAdapter(
           emit({
             type: "error",
             message: "The runtime executor is unavailable.",
+            unavailable: true,
           });
           return;
         }
+        emit({ type: "start" });
         await session(
           command.bin,
           command.args,

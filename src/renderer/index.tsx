@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowUp, Bot, Plus, TriangleAlert } from "lucide-react";
+import { Bot, Plus, TriangleAlert } from "lucide-react";
 import { createRoot } from "react-dom/client";
-import {
-  connectedAccounts,
-  runtimes,
-  type RuntimeState,
-} from "../shared/runtimes";
+import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
 import { RuntimeSettings } from "./runtime-settings";
 import type { ChatAgent, Shell, StartupStatus } from "../shared/shell";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
+import { ChatLayout } from "./chat-layout";
+import { ChatPanel } from "./chat-panel";
+import { useChat } from "./use-chat";
 import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
-import { Button, IconButton } from "./ui/controls";
+import { Button } from "./ui/controls";
 import { Avatar, Badge, EmptyState, Notice } from "./ui/feedback";
 import { Wizard } from "./wizard";
 import { trackHover } from "./lib/track-hover";
@@ -37,6 +36,21 @@ function App() {
     "agents" | "settings" | "wizard" | ChatAgent
   >("agents");
   const [working, setWorking] = useState(false);
+  const agent = typeof screen === "object" ? screen : undefined;
+  const chat = useChat(agent?.id);
+  const [smallWindow, setSmallWindow] = useState(
+    () => matchMedia("(width < 800px)").matches,
+  );
+  useEffect(() => {
+    const query = matchMedia("(width < 800px)");
+    const update = () => setSmallWindow(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const openSettings = () => {
+    chat.clearUnavailable();
+    setScreen("settings");
+  };
 
   useEffect(() => {
     if (!boot) return;
@@ -133,7 +147,6 @@ function App() {
       />
     );
 
-  const agent = typeof screen === "object" ? screen : undefined;
   const adding = screen === "wizard";
   const readyAccount = connectedAccounts(runtimeState).length > 0;
   const settings = screen === "settings";
@@ -149,149 +162,126 @@ function App() {
         ? "Touch ID confirmation is unavailable on this Mac."
         : undefined;
   return (
-    <SidebarProvider className="h-svh">
+    <SidebarProvider className="h-svh" defaultOpen={!agent || !smallWindow}>
       <AppSidebar
         agents={agents}
         selected={agent?.id}
         limited={limited}
         working={working}
         settingsOpen={settings}
-        showSettings={() => setScreen("settings")}
+        showSettings={openSettings}
         showAgents={() => setScreen("agents")}
         openAgent={setScreen}
       />
-      <SidebarInset className="min-w-0 overflow-hidden">
-        <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h1>
-              {agent?.name ??
-                (adding ? "Add agent" : settings ? "Settings" : "Agents")}
-            </h1>
-            <p className="small muted">
-              {agent
-                ? `Local chat agent${agent.runtime ? ` · ${runtimes[agent.runtime].label}` : ""}`
-                : adding
+      {agent ? (
+        <ChatLayout name={agent.name} showAgents={() => setScreen("agents")}>
+          <ChatPanel
+            key={agent.id}
+            agent={agent}
+            chat={chat}
+            openSettings={openSettings}
+          />
+        </ChatLayout>
+      ) : (
+        <SidebarInset className="min-w-0 overflow-hidden">
+          <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
+            <div className="flex min-w-0 flex-col gap-1">
+              <h1>{adding ? "Add agent" : settings ? "Settings" : "Agents"}</h1>
+              <p className="small muted">
+                {adding
                   ? "Set up a local chat agent."
                   : settings
                     ? "Manage this installation."
                     : "Create and open local chat agents."}
-            </p>
-          </div>
-          {agent && (
-            <Badge tone="pass">Active · {agents.length} of 1 agents</Badge>
-          )}
-        </header>
-        {settings ? (
-          <RuntimeSettings
-            state={runtimeState}
-            load={loadRuntimes}
-            exit={() => setScreen("agents")}
-          />
-        ) : adding ? (
-          <Wizard
-            blocked={blocked}
-            runtimeState={runtimeState}
-            setWorking={setWorking}
-            cancel={() => setScreen("agents")}
-            activated={(entry) => {
-              setAgents((current) => [...current, entry]);
-              setScreen(entry);
-            }}
-          />
-        ) : (
-          <div className="work-body">
-            {(limited || listStatus === "error") && (
-              <div className="m-4">
-                <Notice icon={<TriangleAlert />} tone="warning" alert>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <p>
-                      {listStatus === "error"
-                        ? "The agent registry is unavailable."
-                        : "Agent activation is unavailable until startup checks pass."}
-                    </p>
-                    <Button variant="outline" onClick={() => void retry()}>
-                      Retry checks
-                    </Button>
-                  </div>
-                </Notice>
-              </div>
-            )}
-            {agent ? (
-              <>
-                <EmptyState
-                  title="No messages yet"
-                  icon={<Avatar large color={agent.color} />}
-                >
-                  Your conversations with {agent.name} will appear here.
-                </EmptyState>
-                <div
-                  className="mx-auto mb-6 flex w-[min(700px,calc(100%-32px))] items-center justify-between gap-3 rounded-lg border bg-card px-4 py-3"
-                  aria-label="Chat preview"
-                >
-                  <div>
-                    <p className="muted">Message {agent.name}…</p>
-                    <p className="caption muted">
-                      Chat is not available in this release.
-                    </p>
-                  </div>
-                  <IconButton
-                    variant="outline"
-                    aria-label="Send message"
-                    icon={<ArrowUp />}
-                    disabled
-                  />
-                </div>
-              </>
-            ) : listStatus === "loading" ? (
-              <p className="m-4 text-muted-foreground" role="status">
-                Loading agents…
               </p>
-            ) : readyAccount && agents.length > 0 ? (
-              <div className="flex w-full max-w-xl flex-col gap-3 p-8">
-                {agents.map((entry) => (
-                  <Button
-                    key={entry.id}
-                    variant="outline"
-                    className="h-auto justify-start py-2"
-                    onClick={() => setScreen(entry)}
-                  >
-                    <Avatar color={entry.color} />
-                    <span className="flex-1 truncate text-left">
-                      {entry.name}
-                    </span>
-                    <Badge tone="pass">Active</Badge>
-                  </Button>
-                ))}
-                <div>{add}</div>
-              </div>
-            ) : (
-              <EmptyState
-                title={
-                  readyAccount ? "No agents yet" : "Connect a runtime first"
-                }
-                icon={
-                  <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
-                    <Bot aria-hidden="true" className="size-6" />
-                  </span>
-                }
-                action={
-                  readyAccount ? (
-                    add
-                  ) : (
-                    <Button onClick={() => setScreen("settings")}>
-                      Connect a runtime
+            </div>
+          </header>
+          {settings ? (
+            <RuntimeSettings
+              state={runtimeState}
+              load={loadRuntimes}
+              exit={() => setScreen("agents")}
+            />
+          ) : adding ? (
+            <Wizard
+              blocked={blocked}
+              runtimeState={runtimeState}
+              setWorking={setWorking}
+              cancel={() => setScreen("agents")}
+              activated={(entry) => {
+                setAgents((current) => [...current, entry]);
+                setScreen(entry);
+              }}
+            />
+          ) : (
+            <div className="work-body">
+              {(limited || listStatus === "error") && (
+                <div className="m-4">
+                  <Notice icon={<TriangleAlert />} tone="warning" alert>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <p>
+                        {listStatus === "error"
+                          ? "The agent registry is unavailable."
+                          : "Agent activation is unavailable until startup checks pass."}
+                      </p>
+                      <Button variant="outline" onClick={() => void retry()}>
+                        Retry checks
+                      </Button>
+                    </div>
+                  </Notice>
+                </div>
+              )}
+              {listStatus === "loading" ? (
+                <p className="m-4 text-muted-foreground" role="status">
+                  Loading agents…
+                </p>
+              ) : agents.length > 0 ? (
+                <div className="flex w-full max-w-xl flex-col gap-3 p-8">
+                  {agents.map((entry) => (
+                    <Button
+                      key={entry.id}
+                      variant="outline"
+                      className="h-auto justify-start py-2"
+                      onClick={() => setScreen(entry)}
+                    >
+                      <Avatar color={entry.color} />
+                      <span className="flex-1 truncate text-left">
+                        {entry.name}
+                      </span>
+                      <Badge tone="pass">Active</Badge>
                     </Button>
-                  )
-                }
-              >
-                {readyAccount
-                  ? "Add a local chat agent and choose its runtime and workspace access."
-                  : "Connect and verify an account in Settings before adding your first agent."}
-              </EmptyState>
-            )}
-          </div>
-        )}
-      </SidebarInset>
+                  ))}
+                  {readyAccount && <div>{add}</div>}
+                </div>
+              ) : (
+                <EmptyState
+                  title={
+                    readyAccount ? "No agents yet" : "Connect a runtime first"
+                  }
+                  icon={
+                    <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
+                      <Bot aria-hidden="true" className="size-6" />
+                    </span>
+                  }
+                  action={
+                    readyAccount ? (
+                      add
+                    ) : (
+                      <Button onClick={() => setScreen("settings")}>
+                        Connect a runtime
+                      </Button>
+                    )
+                  }
+                >
+                  {readyAccount
+                    ? "Add a local chat agent and choose its runtime and workspace access."
+                    : "Connect and verify an account in Settings before adding your first agent."}
+                </EmptyState>
+              )}
+            </div>
+          )}
+        </SidebarInset>
+      )}
     </SidebarProvider>
   );
 }

@@ -5,6 +5,7 @@ import {
   type RegistryRequest,
 } from "../agent-registry/protocol";
 import { Bus } from "../core/bus";
+import { chatHistory } from "../shared/chat";
 import type { Manifest } from "../core/modules";
 import {
   snapshotReply,
@@ -57,10 +58,12 @@ export function loadStorage(workerPath: string, databasePath: string) {
       write: (
         request: Exclude<
           RuntimeRequest,
-          { type: "runtime.list" | "runtime.chat.get" }
+          { type: "runtime.list" | "runtime.chat.get" | "runtime.chat.history" }
         >,
       ) => call(request, runtimeWrite, null),
     },
+    chatHistory: (agentId: string) =>
+      call({ type: "runtime.chat.history", agentId }, chatHistory),
     chatSession: (agentId: string, binding: string) =>
       call({ type: "runtime.chat.get", agentId, binding }, chatSession),
     registry: {

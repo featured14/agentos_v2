@@ -32,6 +32,7 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     .fn()
     .mockResolvedValueOnce(null)
     .mockResolvedValueOnce("39d97b84-2c22-4df5-b6d1-1b4e655fbf51");
+  const chatHistory = vi.fn().mockResolvedValue([]);
   installChatIpc(
     shellAuthorization(window, frame.url),
     {
@@ -58,6 +59,7 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
       },
       runtimes: { write, list: vi.fn() },
       chatSession,
+      chatHistory,
     },
     {
       chatLaunch: async () => ({
@@ -72,7 +74,16 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
 
   const send = handlers.get(channels.chatSend);
   const interrupt = handlers.get(channels.chatInterrupt);
-  if (!send || !interrupt) throw new Error("Missing chat handlers.");
+  const history = handlers.get(channels.chatHistory);
+  if (!send || !interrupt || !history)
+    throw new Error("Missing chat handlers.");
+  expect(() => history({ ...event, senderFrame: null }, agentId)).toThrow(
+    "Unauthorized",
+  );
+  expect(() => history(event, "invalid")).toThrow();
+  expect(chatHistory).not.toHaveBeenCalled();
+  await expect(history(event, agentId)).resolves.toEqual([]);
+  expect(chatHistory).toHaveBeenCalledWith(agentId);
   const request = { agentId, turnId: randomUUID(), prompt: "hello" };
   await expect(send({ ...event, senderFrame: null }, request)).rejects.toThrow(
     "Unauthorized",
@@ -99,6 +110,11 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
     agentId,
     binding: expect.any(String),
     sessionId,
+    turn: expect.objectContaining({
+      turnId: request.turnId,
+      prompt: request.prompt,
+      text: "Hello world",
+    }),
   });
   const turnId = randomUUID();
   await send(event, { ...request, turnId, prompt: "resume" });
@@ -126,7 +142,15 @@ it("authorizes the sender, streams and resumes, rejects busy sends, and only int
       turnId: live.turnId,
       type: "interrupted",
     });
-    expect(write).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledTimes(3);
+    expect(write).toHaveBeenLastCalledWith({
+      type: "runtime.chat.record",
+      agentId,
+      turn: expect.objectContaining({
+        state: "interrupted",
+        turnId: live.turnId,
+      }),
+    });
   } finally {
     await interrupt(event, agentId, live.turnId);
     await pending;

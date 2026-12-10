@@ -1,4 +1,4 @@
-import type { ChatEvent, ChatRequest } from "./chat";
+import type { ChatEvent, ChatRequest, SavedChatTurn } from "./chat";
 import type { avatarExt, avatarState, Draft } from "./draft";
 
 import type { RuntimeAction, RuntimeState } from "./runtimes";
@@ -13,6 +13,7 @@ export const channels = {
   avatarStage: "shell:avatar-stage",
   avatarDiscard: "shell:avatar-discard",
   activate: "shell:activate",
+  chatHistory: "shell:chat-history",
   chatSend: "shell:chat-send",
   chatInterrupt: "shell:chat-interrupt",
   chatEvent: "shell:chat-event",
@@ -55,6 +56,7 @@ export interface Shell {
     bytes: ArrayBuffer;
   }): Promise<string | null>;
   avatarDiscard(id: string): Promise<void>;
+  chatHistory(agentId: string): Promise<SavedChatTurn[]>;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
   onChatEvent(listener: (event: ChatEvent) => void): () => void;
