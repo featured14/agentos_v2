@@ -123,7 +123,9 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
         });
         if (
           result.status !== "connected" ||
-          (account.identity && result.identity !== account.identity)
+          (account.identity &&
+            result.identity !== account.identity &&
+            (runtime !== "claude" || result.identity !== null))
         )
           throw new Error("Account verification failed.");
         signal.throwIfAborted();
@@ -314,6 +316,13 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
             } catch {
               /* Do not keep an account eligible after a failed verification. */
             }
+          }
+          if (account.runtime === "claude") {
+            checked = {
+              ...checked,
+              identity: checked.identity ?? account.identity,
+              plan: checked.plan ?? account.plan,
+            };
           }
           await save(updated(account, checked));
         }

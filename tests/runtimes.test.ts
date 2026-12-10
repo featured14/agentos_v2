@@ -117,15 +117,24 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
         { id: personal.id, isDefault: true },
       ],
     });
-    vi.mocked(check).mockResolvedValueOnce({
+    expect(check).toHaveBeenCalledTimes(2);
+    check.mockResolvedValueOnce({
       status: "connected",
       identity: null,
       plan: null,
     });
     await module.action({ type: "refresh", id: work.id });
     expect((await module.state()).accounts[0]).toMatchObject({
+      identity: connected.identity,
+      plan: connected.plan,
       modelError: true,
       models: connected.models,
+    });
+    check.mockResolvedValueOnce({ ...connected, identity: null, plan: "max" });
+    await module.action({ type: "refresh", id: work.id });
+    expect((await module.state()).accounts[0]).toMatchObject({
+      identity: connected.identity,
+      plan: "max",
     });
     await module.action({ type: "sign-out", id: work.id });
     expect(clear).toHaveBeenCalledWith(
@@ -136,6 +145,39 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
     expect(await module.eligible({ ...binding, accountId: personal.id })).toBe(
       true,
     );
+    check.mockResolvedValueOnce({
+      ...connected,
+      identity: "different@example.test",
+    });
+    await module.action({ type: "reconnect", id: work.id });
+    await vi.waitFor(async () =>
+      expect((await module.state()).login?.phase).toBe("error"),
+    );
+    expect((await module.state()).accounts[0]).toMatchObject({
+      status: "needs-sign-in",
+      identity: connected.identity,
+    });
+    expect(slots.has(work.id)).toBe(false);
+    await module.action({ type: "reconnect", id: work.id });
+    await vi.waitFor(async () =>
+      expect((await module.state()).login).toBeNull(),
+    );
+    expect((await module.state()).accounts[0]).toMatchObject(connected);
+    await module.action({ type: "sign-out", id: work.id });
+    check.mockResolvedValueOnce({
+      ...connected,
+      identity: null,
+      plan: null,
+    });
+    await module.action({ type: "reconnect", id: work.id });
+    await vi.waitFor(async () =>
+      expect((await module.state()).login).toBeNull(),
+    );
+    expect((await module.state()).accounts[0]).toMatchObject({
+      status: "connected",
+      identity: null,
+      plan: null,
+    });
     await module.action({ type: "remove", id: work.id });
     expect((await module.state()).accounts.map((a) => a.id)).toEqual([
       personal.id,
@@ -467,6 +509,8 @@ const base = {PATH:${JSON.stringify(searchPaths().join(":"))}, LANG:"en_US.UTF-8
 const token = ${JSON.stringify(token)};
 const emit = message => process.stdout.write(JSON.stringify(message) + "\\n");
 `;
+    const fetchProfile = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchProfile);
     try {
       await writeFile(
         dialog,
@@ -491,12 +535,13 @@ if (args[0] === "setup-token") {
     console.log("\\x1b[32m" + token + "\\x1b[0m\\nStore this token securely");
   });
 } else {
-  if (!envMatches({...base, CLAUDE_CODE_OAUTH_TOKEN:token}) || !args.includes("--print")) process.exit(5);
-  if (args.includes("--input-format")) {
+  if (!envMatches({...base, CLAUDE_CODE_OAUTH_TOKEN:token})) process.exit(5);
+  if (!args.includes("--print")) {
+    process.exit(5);
+  } else if (args.includes("--input-format")) {
     const query = JSON.parse(fs.readFileSync(0, "utf8"));
     if (query.request?.subtype !== "initialize") process.exit(6);
     emit({type:"control_response", response:{subtype:"success", request_id:"models", response:{
-      account:{email:"fixture@example.test"},
       models:[{value:"live-fixture", displayName:"Live fixture", supportedEffortLevels:["medium","high"]}]
     }}});
   } else {
@@ -518,6 +563,11 @@ if (args[0] === "setup-token") {
         void submit();
       });
       const verifying = vi.fn();
+      const oauthProfile = {
+        account: { uuid: "fixture-account", email: "fixture@example.test" },
+        organization: { uuid: "fixture-org", organization_type: "claude_max" },
+      };
+      fetchProfile.mockImplementation(async () => Response.json(oauthProfile));
       const result = await runtime.signIn(profile, bin, {
         signal: AbortSignal.timeout(4000),
         waitForCode,
@@ -533,15 +583,71 @@ if (args[0] === "setup-token") {
       expect(result).toMatchObject({
         status: "connected",
         identity: "fixture@example.test",
+        plan: "max",
         models: [{ id: "live-fixture", efforts: ["medium", "high"] }],
       });
+      expect(fetchProfile).toHaveBeenCalledExactlyOnceWith(
+        "https://api.anthropic.com/api/oauth/profile",
+        expect.objectContaining({
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache",
+          },
+          redirect: "error",
+          signal: expect.any(AbortSignal),
+        }),
+      );
       expect(await runtime.check(profile, bin)).toEqual(result);
+
+      const email = "local@internal";
+      fetchProfile.mockResolvedValueOnce(
+        Response.json({ ...oauthProfile, account: { email } }),
+      );
+      expect(await runtime.check(profile, bin)).toEqual({
+        ...result,
+        identity: email,
+      });
+
+      const noProfile = { ...result, identity: null, plan: null };
+      for (const response of [
+        new Response(null, { status: 401 }),
+        new Response("not JSON"),
+        Response.json({ ...oauthProfile, account: { email: [] } }),
+        Response.json({ ...oauthProfile, account: { email: "" } }),
+        Response.json({ ...oauthProfile, account: { email: "a".repeat(321) } }),
+        Response.json({ ...oauthProfile, padding: "x".repeat(64 * 1024) }),
+      ]) {
+        fetchProfile.mockResolvedValueOnce(response);
+        expect(await runtime.check(profile, bin)).toEqual(noProfile);
+      }
+
+      const timeout = new AbortController();
+      const timeoutSignal = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockReturnValueOnce(timeout.signal);
+      try {
+        fetchProfile.mockImplementationOnce(async (_url, init) => {
+          timeout.abort(new DOMException("Timed out", "TimeoutError"));
+          init?.signal?.throwIfAborted();
+          throw new Error("Expected the request signal to abort");
+        });
+        expect(await runtime.check(profile, bin)).toEqual(noProfile);
+        expect(timeoutSignal).toHaveBeenCalledWith(10_000);
+        expect(fetchProfile.mock.lastCall?.[1]?.signal?.reason).toMatchObject({
+          name: "TimeoutError",
+        });
+      } finally {
+        timeoutSignal.mockRestore();
+      }
       await runtime.clear(profile);
       await expect(stat(credential)).rejects.toMatchObject({ code: "ENOENT" });
       expect(await runtime.check(profile, bin)).toMatchObject({
         status: "needs-sign-in",
       });
     } finally {
+      vi.unstubAllGlobals();
       await rm(dir, { recursive: true, force: true });
     }
   },

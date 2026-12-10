@@ -246,11 +246,13 @@ export function RuntimeSettings({
                     <div className="row spread runtime-card-head">
                       <div>
                         <strong>{entry.label}</strong>
-                        <p className="caption muted">
-                          {[entry.identity, entry.plan]
-                            .filter(Boolean)
-                            .join(" · ") || "No account identity reported"}
-                        </p>
+                        {(entry.identity || entry.plan) && (
+                          <p className="caption muted">
+                            {[entry.identity, entry.plan]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
+                        )}
                       </div>
                       <div className="row">
                         {entry.isDefault && <Badge>Default</Badge>}
