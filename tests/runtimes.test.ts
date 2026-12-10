@@ -117,10 +117,11 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
         { id: personal.id, isDefault: true },
       ],
     });
-    vi.mocked(check).mockResolvedValueOnce({
+    expect(check).toHaveBeenCalledTimes(2);
+    check.mockResolvedValueOnce({
       status: "connected",
-      identity: null,
-      plan: null,
+      identity: connected.identity,
+      plan: connected.plan,
     });
     await module.action({ type: "refresh", id: work.id });
     expect((await module.state()).accounts[0]).toMatchObject({
@@ -136,6 +137,20 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
     expect(await module.eligible({ ...binding, accountId: personal.id })).toBe(
       true,
     );
+    check.mockResolvedValueOnce({
+      ...connected,
+      identity: null,
+      plan: null,
+    });
+    await module.action({ type: "reconnect", id: work.id });
+    await vi.waitFor(async () =>
+      expect((await module.state()).login).toBeNull(),
+    );
+    expect((await module.state()).accounts[0]).toMatchObject({
+      status: "connected",
+      identity: null,
+      plan: null,
+    });
     await module.action({ type: "remove", id: work.id });
     expect((await module.state()).accounts.map((a) => a.id)).toEqual([
       personal.id,
@@ -467,6 +482,8 @@ const base = {PATH:${JSON.stringify(searchPaths().join(":"))}, LANG:"en_US.UTF-8
 const token = ${JSON.stringify(token)};
 const emit = message => process.stdout.write(JSON.stringify(message) + "\\n");
 `;
+    const fetchProfile = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchProfile);
     try {
       await writeFile(
         dialog,
@@ -492,9 +509,7 @@ if (args[0] === "setup-token") {
   });
 } else {
   if (!envMatches({...base, CLAUDE_CODE_OAUTH_TOKEN:token})) process.exit(5);
-  if (args.join(" ") === "auth status --json") {
-    console.log(fs.readFileSync("auth-status-fixture", "utf8"));
-  } else if (!args.includes("--print")) {
+  if (!args.includes("--print")) {
     process.exit(5);
   } else if (args.includes("--input-format")) {
     const query = JSON.parse(fs.readFileSync(0, "utf8"));
@@ -521,12 +536,11 @@ if (args[0] === "setup-token") {
         void submit();
       });
       const verifying = vi.fn();
-      await mkdir(home, { recursive: true, mode: 0o700 });
-      const authStatus = join(home, "auth-status-fixture");
-      await writeFile(
-        authStatus,
-        '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty","email":"fixture@example.test","subscriptionType":"max"}',
-      );
+      const oauthProfile = {
+        account: { uuid: "fixture-account", email: "fixture@example.test" },
+        organization: { uuid: "fixture-org", organization_type: "claude_max" },
+      };
+      fetchProfile.mockImplementation(async () => Response.json(oauthProfile));
       const result = await runtime.signIn(profile, bin, {
         signal: AbortSignal.timeout(4000),
         waitForCode,
@@ -545,22 +559,49 @@ if (args[0] === "setup-token") {
         plan: "max",
         models: [{ id: "live-fixture", efforts: ["medium", "high"] }],
       });
+      expect(fetchProfile).toHaveBeenCalledExactlyOnceWith(
+        "https://api.anthropic.com/api/oauth/profile",
+        expect.objectContaining({
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            "Cache-Control": "no-cache",
+          },
+          redirect: "error",
+          signal: expect.any(AbortSignal),
+        }),
+      );
       expect(await runtime.check(profile, bin)).toEqual(result);
-      for (const [output, plan] of [
-        [
-          '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}',
-          null,
-        ],
-        ['{"loggedIn":true,"email":[],"subscriptionType":"max"}', "max"],
-        ['{"loggedIn":false,"email":"other@example.test"}', null],
-        ["not JSON", null],
-      ] as const) {
-        await writeFile(authStatus, output);
-        expect(await runtime.check(profile, bin)).toEqual({
-          ...result,
-          identity: null,
-          plan,
+
+      const noProfile = { ...result, identity: null, plan: null };
+      for (const response of [
+        new Response(null, { status: 401 }),
+        new Response("not JSON"),
+        Response.json({ ...oauthProfile, account: { email: [] } }),
+        Response.json({ ...oauthProfile, padding: "x".repeat(64 * 1024) }),
+      ]) {
+        fetchProfile.mockResolvedValueOnce(response);
+        expect(await runtime.check(profile, bin)).toEqual(noProfile);
+      }
+
+      const timeout = new AbortController();
+      const timeoutSignal = vi
+        .spyOn(AbortSignal, "timeout")
+        .mockReturnValueOnce(timeout.signal);
+      try {
+        fetchProfile.mockImplementationOnce(async (_url, init) => {
+          timeout.abort(new DOMException("Timed out", "TimeoutError"));
+          init?.signal?.throwIfAborted();
+          throw new Error("Expected the request signal to abort");
         });
+        expect(await runtime.check(profile, bin)).toEqual(noProfile);
+        expect(timeoutSignal).toHaveBeenCalledWith(10_000);
+        expect(fetchProfile.mock.lastCall?.[1]?.signal?.reason).toMatchObject({
+          name: "TimeoutError",
+        });
+      } finally {
+        timeoutSignal.mockRestore();
       }
       await runtime.clear(profile);
       await expect(stat(credential)).rejects.toMatchObject({ code: "ENOENT" });
@@ -568,6 +609,7 @@ if (args[0] === "setup-token") {
         status: "needs-sign-in",
       });
     } finally {
+      vi.unstubAllGlobals();
       await rm(dir, { recursive: true, force: true });
     }
   },

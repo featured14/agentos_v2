@@ -246,13 +246,11 @@ export function RuntimeSettings({
                     <div className="row spread runtime-card-head">
                       <div>
                         <strong>{entry.label}</strong>
-                        {(entry.identity ||
-                          entry.plan ||
-                          entry.status === "connected") && (
+                        {(entry.identity || entry.plan) && (
                           <p className="caption muted">
                             {[entry.identity, entry.plan]
                               .filter(Boolean)
-                              .join(" · ") || "Connected"}
+                              .join(" · ")}
                           </p>
                         )}
                       </div>

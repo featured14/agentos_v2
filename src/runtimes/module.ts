@@ -123,7 +123,9 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
         });
         if (
           result.status !== "connected" ||
-          (account.identity && result.identity !== account.identity)
+          (account.identity &&
+            result.identity !== account.identity &&
+            (runtime !== "claude" || result.identity !== null))
         )
           throw new Error("Account verification failed.");
         signal.throwIfAborted();

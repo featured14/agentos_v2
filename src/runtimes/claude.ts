@@ -12,15 +12,77 @@ const disconnected: Checked = {
   plan: null,
 };
 
-const authStatus = z.object({
-  loggedIn: z.literal(true),
-  email: z.string().email().max(254).nullish().catch(null),
-  subscriptionType: z
-    .string()
-    .regex(/^[\w -]{1,80}$/)
-    .nullish()
-    .catch(null),
+const profileSchema = z.object({
+  account: z.object({ email: z.email().max(254) }),
+  organization: z.object({
+    organization_type: z
+      .enum(["claude_max", "claude_pro", "claude_enterprise", "claude_team"])
+      .nullish()
+      .catch(null),
+  }),
 });
+const profileLimit = 64 * 1024;
+
+async function oauthProfile(token: string, parentSignal?: AbortSignal) {
+  const request = new AbortController();
+  const timeout = AbortSignal.timeout(10_000);
+  const signal = AbortSignal.any([
+    request.signal,
+    timeout,
+    ...(parentSignal ? [parentSignal] : []),
+  ]);
+  try {
+    const response = await fetch(
+      "https://api.anthropic.com/api/oauth/profile",
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "Cache-Control": "no-cache",
+        },
+        redirect: "error",
+        signal,
+      },
+    );
+    if (!response.ok || !response.body) return;
+    if (Number(response.headers.get("content-length")) > profileLimit) return;
+
+    const reader = response.body.getReader();
+    const bytes = new Uint8Array(profileLimit);
+    let offset = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (offset + value.byteLength > profileLimit) return;
+        bytes.set(value, offset);
+        offset += value.byteLength;
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    const profile = profileSchema.safeParse(
+      JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          bytes.subarray(0, offset),
+        ),
+      ),
+    );
+    if (!profile.success) return;
+    return {
+      identity: profile.data.account.email,
+      plan:
+        profile.data.organization.organization_type?.slice("claude_".length) ??
+        null,
+    };
+  } catch {
+    // Profile access is optional and is not proof that the token works.
+  } finally {
+    request.abort();
+  }
+}
 
 const claudeFlags = [
   "--print",
@@ -101,22 +163,9 @@ export async function checkClaude(
     /* The account is verified even when its model catalog is unavailable. */
   }
   if (!checked.identity || !checked.plan) {
-    try {
-      const status = await command(
-        bin,
-        ["auth", "status", "--json"],
-        authorized,
-      );
-      if (status.code === 0) {
-        const info = authStatus.safeParse(JSON.parse(status.output));
-        if (info.success) {
-          checked.identity ??= info.data.email ?? null;
-          checked.plan ??= info.data.subscriptionType ?? null;
-        }
-      }
-    } catch {
-      /* Auth status is optional metadata, not proof that the token works. */
-    }
+    const profile = await oauthProfile(token, opts.signal);
+    checked.identity ??= profile?.identity ?? null;
+    checked.plan ??= profile?.plan ?? null;
   }
   return checked;
 }
