@@ -74,7 +74,12 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "agentos-history-"));
     let app = await launch(directory);
     try {
-      const agentId = await seed(await app.firstWindow());
+      const first = await app.firstWindow();
+      // Storage is ready once the first screen shows.
+      await expect(
+        first.getByRole("heading", { name: "Connect a runtime first" }),
+      ).toBeVisible();
+      const agentId = await seed(first);
       await app.close();
 
       // A long chat (live chat is off in this fixture), and a recall log entry
