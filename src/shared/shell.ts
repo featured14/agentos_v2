@@ -28,7 +28,6 @@ export interface CheckResult {
 
 export interface StartupStatus {
   checks: ({ id: string; label: string } & CheckResult)[];
-  confirmationAvailable: boolean;
 }
 
 export interface Folder {

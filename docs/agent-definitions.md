@@ -43,10 +43,8 @@ cannot switch to a more privileged executor. Keep children on the parent's
 execution machine and in its supervision boundary, or reject the combination.
 
 Only Bogdan can activate a definition or change its grants through the app's
-settings UI. Creating or editing an agent saves directly, without a native
-prompt. Only a save that turns **Full access** on (a new agent with it, or an
-edit that switches it from off to on) requires fresh Touch ID or macOS password
-confirmation through a trusted native prompt. Deny
+settings UI. Saving never asks for Touch ID or another native confirmation,
+including when it turns **Full access** on. Deny
 `appleevent-send` and synthetic event posting in the executor policy in both
 modes. Agent tools may propose text or a draft, but cannot activate, approve or
 mutate referenced accounts, roots, policies or tool groups.
@@ -155,7 +153,7 @@ automatically resurrect a superseded grant.
    including what broadens and what stays blocked.
 5. **Review and activate.** Show the diff, restart or cancellation impact and
    failed checks. Save disabled if provisioning is incomplete. Activation is
-   explicit and asks for native confirmation only when it turns Full access on. Editing reuses the same screens and adds history and rollback.
+   explicit and saves directly, without a native prompt. Editing reuses the same screens and adds history and rollback.
 
 ## Local profile: hybrid access
 

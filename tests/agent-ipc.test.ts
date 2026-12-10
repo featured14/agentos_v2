@@ -52,10 +52,6 @@ function setup(clips = avatars(tmpdir())) {
       .mockResolvedValue([]),
     activate: vi.fn<Parameters<typeof installAgentIpc>[2]["activate"]>(),
   };
-  const confirmation = {
-    available: vi.fn().mockReturnValue(true),
-    confirm: vi.fn().mockResolvedValue(undefined),
-  };
   const ready = vi.fn().mockReturnValue(true);
   const eligible = vi.fn().mockResolvedValue(true);
   const binding = vi.fn().mockResolvedValue(true);
@@ -63,7 +59,6 @@ function setup(clips = avatars(tmpdir())) {
     window,
     shellAuthorization(window, url),
     registry,
-    confirmation,
     ready,
     {
       eligible,
@@ -114,7 +109,6 @@ function setup(clips = avatars(tmpdir())) {
   }
   return {
     registry,
-    confirmation,
     ready,
     eligible,
     binding,
@@ -129,75 +123,42 @@ beforeEach(() => {
   showOpenDialog.mockReset();
 });
 
-it("does not save or activate when Touch ID is refused", async () => {
-  const { activate, registry, confirmation } = setup();
-  confirmation.confirm.mockRejectedValueOnce(new Error("denied"));
-  expect(await activate({ fullAccess: true })).toMatchObject({
-    error: expect.stringContaining("denied"),
-  });
-  expect(registry.create).not.toHaveBeenCalled();
-  expect(registry.activate).not.toHaveBeenCalled();
-});
-
-it("saves without native confirmation unless Full access is turned on", async () => {
-  const { activate, registry, confirmation } = setup();
-  confirmation.available.mockReturnValue(false);
+it("saves Full access directly, for a new agent and an edit that turns it on", async () => {
+  expect(await setup().activate({ fullAccess: true })).toHaveProperty("agent");
+  const { activate, registry, draft, recordSaved } = setup();
   expect(await activate()).toHaveProperty("agent");
-  expect(confirmation.confirm).not.toHaveBeenCalled();
-  expect(registry.activate).toHaveBeenCalledTimes(1);
-
+  recordSaved(true);
+  const original = await registry.get(draft.revisionId);
+  registry.get.mockImplementation(async (_id, revision) =>
+    revision && revision !== draft.revisionId
+      ? original && { ...original, revision: null }
+      : original,
+  );
   expect(
-    await activate({ revisionId: randomUUID(), fullAccess: true }),
-  ).toMatchObject({ error: expect.stringContaining("unavailable") });
-  expect(confirmation.confirm).not.toHaveBeenCalled();
-  expect(registry.create).toHaveBeenCalledTimes(1);
-
-  confirmation.available.mockReturnValue(true);
-  expect(
-    await activate({ revisionId: randomUUID(), fullAccess: true }),
+    await activate({
+      revisionId: randomUUID(),
+      fullAccess: true,
+      edit: { agentId: draft.revisionId, baseRevisionId: draft.revisionId },
+    }),
   ).toHaveProperty("agent");
-  expect(confirmation.confirm).toHaveBeenCalledTimes(1);
   expect(registry.activate).toHaveBeenCalledTimes(2);
-});
-
-it.each([
-  [false, true, 1],
-  [true, true, 0],
-  [true, false, 0],
-  [false, false, 0],
-])(
-  "an edit from Full access %s to %s asks for confirmation %i times",
-  async (before, after, prompts) => {
-    const { activate, registry, confirmation, draft, recordSaved } = setup();
-    expect(await activate({ fullAccess: before })).toHaveProperty("agent");
-    recordSaved(true);
-    const original = await registry.get(draft.revisionId);
-    registry.get.mockImplementation(async (_id, revision) =>
-      revision && revision !== draft.revisionId
-        ? original && { ...original, revision: null }
-        : original,
-    );
-    confirmation.confirm.mockClear();
-    expect(
-      await activate({
-        revisionId: randomUUID(),
-        fullAccess: after,
-        edit: { agentId: draft.revisionId, baseRevisionId: draft.revisionId },
+  expect(registry.create).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      agentId: draft.revisionId,
+      definition: expect.objectContaining({
+        config: expect.objectContaining({ fullAccess: true }),
       }),
-    ).toHaveProperty("agent");
-    expect(confirmation.confirm).toHaveBeenCalledTimes(prompts);
-    expect(registry.activate).toHaveBeenCalledTimes(2);
-  },
-);
+    }),
+  );
+});
 
 it("only grants folders issued by the picker", async () => {
-  const { activate, registry, confirmation } = setup();
+  const { activate, registry } = setup();
   expect(
     await activate({ folders: [{ id: randomUUID(), mode: "write" }] }),
   ).toMatchObject({
     error: expect.stringContaining("folder picker"),
   });
-  expect(confirmation.confirm).not.toHaveBeenCalled();
   expect(registry.create).not.toHaveBeenCalled();
 
   const path = await realpath(tmpdir());
@@ -217,7 +178,7 @@ it("only grants folders issued by the picker", async () => {
 });
 
 it("activates another agent while one is already active", async () => {
-  const { activate, registry, confirmation, draft } = setup();
+  const { activate, registry, draft } = setup();
   const other = randomUUID();
   registry.list.mockResolvedValue([
     { id: other, enabled: true, activeRevisionId: randomUUID() },
@@ -227,22 +188,9 @@ it("activates another agent while one is already active", async () => {
   expect(first).toMatchObject({ agent: { id: draft.revisionId } });
   expect(second).toMatchObject({ agent: { name: "Atlas" } });
   expect(second).not.toMatchObject({ agent: { id: draft.revisionId } });
-  expect(confirmation.confirm).not.toHaveBeenCalled();
   expect(registry.create).toHaveBeenCalledTimes(2);
   expect(registry.activate).toHaveBeenCalledTimes(2);
   expect(registry.activate.mock.calls.map(([id]) => id)).not.toContain(other);
-});
-
-it("rechecks readiness after Touch ID", async () => {
-  const { activate, registry, confirmation, ready } = setup();
-  confirmation.confirm.mockImplementation(async () => {
-    ready.mockReturnValue(false);
-  });
-  expect(await activate({ fullAccess: true })).toMatchObject({
-    error: expect.stringContaining("readiness changed"),
-  });
-  expect(registry.create).not.toHaveBeenCalled();
-  expect(registry.activate).not.toHaveBeenCalled();
 });
 
 it("refuses wrong argument counts, senders, and frames", async () => {
@@ -260,7 +208,7 @@ it("refuses wrong argument counts, senders, and frames", async () => {
 });
 
 it("retries the saved revision without duplicating it or reactivating a confirmed success", async () => {
-  const { activate, registry, confirmation, draft, recordSaved } = setup();
+  const { activate, registry, draft, recordSaved } = setup();
   registry.activate.mockRejectedValueOnce(new Error("write failed"));
   expect(await activate()).toMatchObject({
     error: expect.stringContaining("revision was saved"),
@@ -275,11 +223,10 @@ it("retries the saved revision without duplicating it or reactivating a confirme
   });
   expect(registry.create).toHaveBeenCalledTimes(1);
   expect(registry.activate).toHaveBeenCalledTimes(2);
-  expect(confirmation.confirm).not.toHaveBeenCalled();
 });
 
 it("refuses to activate a changed draft using an existing revision ID", async () => {
-  const { activate, registry, confirmation, recordSaved } = setup();
+  const { activate, registry, recordSaved } = setup();
   registry.activate.mockRejectedValueOnce(new Error("write failed"));
   await activate();
   recordSaved(false);
@@ -288,26 +235,13 @@ it("refuses to activate a changed draft using an existing revision ID", async ()
   });
   expect(registry.create).toHaveBeenCalledTimes(1);
   expect(registry.activate).toHaveBeenCalledTimes(1);
-  expect(confirmation.confirm).not.toHaveBeenCalled();
 });
 
 it("rejects direct activation without a verified account and model", async () => {
-  const { activate, eligible, registry, confirmation } = setup();
+  const { activate, eligible, registry } = setup();
   eligible.mockResolvedValue(false);
   expect(await activate()).toMatchObject({
     error: expect.stringContaining("Connect a runtime account"),
-  });
-  expect(confirmation.confirm).not.toHaveBeenCalled();
-  expect(registry.create).not.toHaveBeenCalled();
-});
-
-it("rejects activation if the account is lost during native confirmation", async () => {
-  const { activate, binding, registry, confirmation } = setup();
-  confirmation.confirm.mockImplementation(async () => {
-    binding.mockResolvedValue(false);
-  });
-  expect(await activate({ fullAccess: true })).toMatchObject({
-    error: expect.stringContaining("no longer available"),
   });
   expect(registry.create).not.toHaveBeenCalled();
 });
@@ -354,7 +288,7 @@ it("copies avatar clips after creating the revision and clears staging only afte
 it("prefills settings and saves an edit as a separate revision of the same agent", async () => {
   const dir = await mkdtemp(join(tmpdir(), "agentos-agent-edit-"));
   const clips = avatars(dir);
-  const { activate, registry, draft, recordSaved, confirmation } = setup(clips);
+  const { activate, registry, draft, recordSaved } = setup(clips);
   const png = Uint8Array.from(
     Buffer.from(
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIurEXAANnAegN//rlAAAAAElFTkSuQmCC",
@@ -423,7 +357,6 @@ it("prefills settings and saves an edit as a separate revision of the same agent
     ).toMatchObject({
       agent: { id: draft.revisionId, name: "Edited", staticAvatar: true },
     });
-    expect(confirmation.confirm).not.toHaveBeenCalled();
     expect(registry.create).toHaveBeenLastCalledWith(
       expect.objectContaining({
         agentId: draft.revisionId,
@@ -455,7 +388,6 @@ it("prefills settings and saves an edit as a separate revision of the same agent
     ).toMatchObject({
       error: expect.stringContaining("active revision changed"),
     });
-    expect(confirmation.confirm).not.toHaveBeenCalled();
   } finally {
     await clips.stop();
     await rm(dir, { recursive: true, force: true });

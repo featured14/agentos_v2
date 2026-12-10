@@ -20,11 +20,6 @@ import {
   type Folder,
 } from "../shared/shell";
 
-export interface Confirmation {
-  available(): boolean;
-  confirm(reason: string): Promise<void>;
-}
-
 export function shellAuthorization(window: BrowserWindow, url: string) {
   return (event: IpcMainInvokeEvent, args: unknown[], arity: number) => {
     if (
@@ -45,7 +40,6 @@ export function installAgentIpc(
     arity: number,
   ) => void,
   registry: ReturnType<typeof loadStorage>["registry"],
-  confirmation: Confirmation,
   ready: () => boolean,
   runtimes: Pick<Runtimes, "eligible" | "withBinding">,
   clips: Avatars,
@@ -264,28 +258,6 @@ export function installAgentIpc(
           existing.agent.activeRevisionId === revisionId
         )
           return { agent };
-        // Only turning Full access on needs native confirmation: a new agent
-        // with it, or an edit that switches it from off to on.
-        if (
-          settings.fullAccess &&
-          !(edit && base?.revision?.definition.config?.fullAccess)
-        ) {
-          if (!confirmation.available())
-            return {
-              error:
-                "Native Touch ID confirmation is unavailable on this Mac. Turn off Full access to save without it.",
-            };
-          try {
-            await confirmation.confirm(
-              "turn on Full access for an AgentOS agent",
-            );
-          } catch {
-            return {
-              error:
-                "Confirmation was canceled or denied. Nothing was activated.",
-            };
-          }
-        }
         if (!ready())
           return {
             error: "Startup readiness changed. Retry the checks first.",

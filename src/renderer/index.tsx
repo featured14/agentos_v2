@@ -405,7 +405,6 @@ function App() {
                 <Wizard
                   edit={form ?? undefined}
                   blocked={blocked}
-                  touchId={!!status?.confirmationAvailable}
                   runtimeState={runtimeState}
                   setWorking={setWorking}
                   setDirty={setDirty}

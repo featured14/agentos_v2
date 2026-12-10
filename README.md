@@ -2,8 +2,7 @@
 
 AgentOS v2 is a modular Electron control plane. The desktop shell checks local
 readiness, sets up a local chat agent, and stores its configuration and active
-revision in the SQLite-backed registry. Activation requires native macOS
-confirmation. Chat, runtime accounts, and agent execution are not available
+revision in the SQLite-backed registry. Chat, runtime accounts, and agent execution are not available
 yet. See [the architecture](docs/architecture.md).
 
 ## Run locally
@@ -65,7 +64,6 @@ typecheck, lint and format checks separately. Use `npm test` and
 
 QA agents must use the background e2e scripts. They create hidden, non-focusable
 windows and hide the Dock icon on macOS. The test uses a
-separate main entry and temporary app data. Native confirmation is stubbed only
-in that entry and cannot be switched off in the normal app. The test captures
+separate main entry and temporary app data. The test captures
 screens using Electron; set `AGENTOS_SCREENSHOT_DIR` to also keep copies in a
 specific directory.

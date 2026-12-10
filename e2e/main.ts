@@ -24,16 +24,7 @@ if (process.platform === "darwin") {
   app.setActivationPolicy("accessory");
   app.dock?.hide();
 }
-// Native confirmation reasons, read by the spec through app.evaluate.
-const confirmations: string[] = [];
-Object.assign(globalThis, { agentosConfirmations: confirmations });
 startApp(
-  {
-    available: () => true,
-    confirm: async (reason) => {
-      confirmations.push(reason);
-    },
-  },
   join(__dirname, "../out"),
   (options) =>
     new BrowserWindow({

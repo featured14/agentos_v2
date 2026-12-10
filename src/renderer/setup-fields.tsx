@@ -135,14 +135,11 @@ export function ReviewStep({
   draft,
   folders,
   blocked,
-  confirm,
   account,
 }: {
   draft: Draft;
   folders: PickedFolder[];
   blocked?: string;
-  /** Whether saving turns Full access on, which needs native confirmation. */
-  confirm: boolean;
   account?: Account;
 }) {
   return (
@@ -211,14 +208,9 @@ export function ReviewStep({
           </div>
         ))}
       </dl>
-      {(blocked || confirm) && (
-        <Notice icon={<Lock />} tone={blocked ? "warning" : ""}>
-          {blocked ?? (
-            <>
-              <strong>Native confirmation is required</strong> to turn on Full
-              access. Saving stores this configuration. No process starts.
-            </>
-          )}
+      {blocked && (
+        <Notice icon={<Lock />} tone="warning">
+          {blocked}
         </Notice>
       )}
     </div>

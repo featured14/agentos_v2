@@ -20,11 +20,7 @@ import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
 import { sandboxCheck, searchPaths } from "./runtime-checks";
-import {
-  installAgentIpc,
-  shellAuthorization,
-  type Confirmation,
-} from "./agent-ipc";
+import { installAgentIpc, shellAuthorization } from "./agent-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
@@ -35,7 +31,6 @@ import {
 } from "./window-state";
 
 export function startApp(
-  confirmation: Confirmation,
   output = join(__dirname, ".."),
   createWindow = (options: Electron.BrowserWindowConstructorOptions) =>
     new BrowserWindow(options),
@@ -215,7 +210,6 @@ export function startApp(
           authorize(event, args, 0);
           return {
             checks: checks.status,
-            confirmationAvailable: confirmation.available(),
           };
         },
       );
@@ -273,7 +267,6 @@ export function startApp(
         window,
         authorize,
         storage.registry,
-        confirmation,
         ready,
         runtimes,
         clips,
