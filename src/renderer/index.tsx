@@ -11,7 +11,9 @@ import type {
   StartupStatus,
 } from "../shared/shell";
 import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
-import { ChatLayout } from "./chat-layout";
+import { ChatLayout, type AgentTab } from "./chat-layout";
+import { MemoryPage, type MemoryTab } from "./memory/memory-page";
+import { AgentMemory, type AgentMemoryTab } from "./memory/agent-memory";
 import { ChatPanel } from "./chat-panel";
 import { useChat } from "./use-chat";
 import { AppSidebar } from "./app-sidebar";
@@ -51,9 +53,18 @@ function App() {
   const [listStatus, setListStatus] = useState<"loading" | "ready" | "error">(
     "loading",
   );
-  const [screen, setScreen] = useState<"agents" | "settings" | ChatAgent>(
-    "agents",
-  );
+  const [screen, setScreen] = useState<
+    "agents" | "settings" | "memory" | ChatAgent
+  >("agents");
+  // Where the Memory views are: the global page's tab and turn, and the
+  // agent page's tab, its Memory tab and turn, and a reply to reveal.
+  const [memoryTab, setMemoryTab] = useState<MemoryTab>("memories");
+  const [memoryTurn, setMemoryTurn] = useState<string>();
+  const [agentTab, setAgentTab] = useState<AgentTab>("overview");
+  const [agentMemoryTab, setAgentMemoryTab] =
+    useState<AgentMemoryTab>("memories");
+  const [agentMemoryTurn, setAgentMemoryTurn] = useState<string>();
+  const [reveal, setReveal] = useState<{ turnId: string; nonce: number }>();
   const [working, setWorking] = useState(false);
   const agent = typeof screen === "object" ? screen : undefined;
   // The add or edit wizard opens as a dialog over the Agents view.
@@ -174,6 +185,16 @@ function App() {
     chat.clearUnavailable();
     setScreen("settings");
   };
+  const clearReveal = useCallback(() => setReveal(undefined), []);
+  const showReply = (turnId: string) =>
+    setReveal({ turnId, nonce: (reveal?.nonce ?? 0) + 1 });
+  function openAgentReply(agentId: string, turnId: string) {
+    const target = agents.find((entry) => entry.id === agentId);
+    if (!target) return;
+    setScreen(target);
+    setAgentTab("chat");
+    showReply(turnId);
+  }
 
   useEffect(() => {
     if (!boot) return;
@@ -305,8 +326,13 @@ function App() {
         working={working}
         settingsOpen={settings}
         showSettings={openSettings}
+        memoryOpen={screen === "memory"}
+        showMemory={() => setScreen("memory")}
         showAgents={() => setScreen("agents")}
-        openAgent={setScreen}
+        openAgent={(entry) => {
+          setReveal(undefined);
+          setScreen(entry);
+        }}
       />
       <div
         className={cn(
@@ -323,16 +349,69 @@ function App() {
           >
             {agent ? (
               <ChatLayout
-                name={agent.name}
-                showAgents={() => setScreen("agents")}
+                agent={agent}
+                tab={agentTab}
+                setTab={setAgentTab}
+                small={smallWindow}
+                memory={
+                  <AgentMemory
+                    key={agent.id}
+                    agent={agent}
+                    tab={agentMemoryTab}
+                    setTab={setAgentMemoryTab}
+                    turn={agentMemoryTurn}
+                    setTurn={setAgentMemoryTurn}
+                    viewReply={(turnId) => {
+                      if (smallWindow) setAgentTab("chat");
+                      showReply(turnId);
+                    }}
+                  />
+                }
+                overview={
+                  <div className="flex flex-col gap-4 px-6 py-5 max-[900px]:px-4">
+                    <h2 className="text-lg">About {agent.name}</h2>
+                    <section className="flex flex-col gap-2 rounded-xl border bg-card p-5">
+                      <h3 className="text-base">Memory</h3>
+                      <p className="text-sm text-muted-foreground">
+                        Inspect {agent.name}’s private store and see what it
+                        recalled beside the chat.
+                      </p>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="w-fit"
+                        onClick={() => setAgentTab("memory")}
+                      >
+                        Open Memory
+                      </Button>
+                    </section>
+                  </div>
+                }
               >
                 <ChatPanel
                   key={agent.id}
                   agent={agent}
                   chat={chat}
                   openSettings={openSettings}
+                  reveal={reveal}
+                  revealed={clearReveal}
+                  openRecall={(turnId) => {
+                    setAgentMemoryTab("recalls");
+                    setAgentMemoryTurn(turnId);
+                    setAgentTab("memory");
+                  }}
                 />
               </ChatLayout>
+            ) : screen === "memory" ? (
+              <SidebarInset className="min-w-0 overflow-hidden">
+                <MemoryPage
+                  tab={memoryTab}
+                  setTab={setMemoryTab}
+                  turn={memoryTurn}
+                  setTurn={setMemoryTurn}
+                  openAgentReply={openAgentReply}
+                />
+              </SidebarInset>
             ) : (
               <SidebarInset className="min-w-0 overflow-hidden">
                 <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">

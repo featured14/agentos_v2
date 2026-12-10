@@ -54,6 +54,15 @@ await build({
   // Radix's scroll lock injects <style> elements, which the CSP blocks.
   alias: { "react-remove-scroll": "./src/renderer/lib/remove-scroll.tsx" },
 });
+// The memory graph (PixiJS) is its own bundle, loaded only when the Graph
+// view opens.
+await build({
+  entryPoints: ["src/renderer/memory/graph-scene.ts"],
+  outfile: "out/renderer/graph.js",
+  bundle: true,
+  minify: true,
+  define: { "process.env.NODE_ENV": '"production"' },
+});
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
 // Tailwind v4 compiles the shadcn theme and every utility class used in src/renderer.
 const tailwindCli = join(

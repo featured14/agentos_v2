@@ -1,14 +1,14 @@
 import {
   memo,
   useCallback,
+  useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import {
-  Check,
-  ChevronRight,
   LoaderCircle,
   Paperclip,
   PlugZap,
@@ -20,13 +20,11 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 import type { ChatAgent } from "../shared/shell";
+import type { RecallEntry } from "../shared/memory";
 import { Button } from "./components/ui/button";
-import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "./components/ui/collapsible";
 import type { DisplayTurn } from "./chat-state";
+import { useMemoryView } from "./memory/api";
+import { ReplyTrace } from "./memory/reply-trace";
 import {
   Fold,
   instant,
@@ -115,6 +113,10 @@ const ChatTurn = memo(function ChatTurn({
   color,
   retryDisabled,
   retry,
+  recall,
+  traceOpen,
+  toggleTrace,
+  openRecall,
 }: {
   turn: DisplayTurn;
   newDay: boolean;
@@ -122,6 +124,10 @@ const ChatTurn = memo(function ChatTurn({
   color: ChatAgent["color"];
   retryDisabled: boolean;
   retry: (turn: DisplayTurn) => void;
+  recall?: RecallEntry;
+  traceOpen: boolean;
+  toggleTrace: (turnId: string, open: boolean) => void;
+  openRecall?: (turnId: string) => void;
 }) {
   return (
     <motion.div
@@ -147,65 +153,28 @@ const ChatTurn = memo(function ChatTurn({
       </article>
       <article
         aria-label={`Reply from ${name}`}
-        className="flex min-w-0 gap-2.5 pr-4"
+        data-turn-id={turn.turnId}
+        tabIndex={-1}
+        className="flex min-w-0 gap-2.5 pr-4 outline-none"
       >
         <div className="mt-[23px]">
           <Avatar color={color} mini />
         </div>
         <div className="flex min-w-0 max-w-full flex-col items-start">
           <Stamp name={name} at={turn.repliedAt} />
+          <ReplyTrace
+            turn={turn}
+            recall={recall}
+            open={traceOpen}
+            setOpen={(open) => toggleTrace(turn.turnId, open)}
+            openRecall={openRecall}
+          />
           {turn.text && (
             <Grow>
               <div className={`${bubble} ${markdownStyles}`}>
                 <SafeMarkdown>{turn.text}</SafeMarkdown>
               </div>
             </Grow>
-          )}
-          {!!turn.activities.length && (
-            <Collapsible className="mt-1.5 max-w-full self-stretch">
-              <CollapsibleTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 px-1.5 text-xs text-muted-foreground [&>svg]:transition-transform [&>svg]:duration-200 [&[data-state=open]>svg]:rotate-90"
-                >
-                  <ChevronRight /> {turn.activities.length}{" "}
-                  {turn.activities.length === 1 ? "action" : "actions"}
-                </Button>
-              </CollapsibleTrigger>
-              <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
-                <ul className="mt-1 rounded-xl border bg-card p-1">
-                  {turn.activities.map(({ id, kind, phase }) => (
-                    <li
-                      key={id}
-                      className="flex min-h-[34px] items-center gap-2 rounded-md px-[7px] py-1 text-xs"
-                    >
-                      {phase === "completed" ? (
-                        <Check
-                          className="size-4 shrink-0 text-success"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <span
-                          className="size-2 shrink-0 rounded-full bg-primary"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                        {kind}
-                      </span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {phase === "completed"
-                          ? "Done"
-                          : turn.state === "streaming"
-                            ? "Running"
-                            : "Not completed"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </CollapsibleContent>
-            </Collapsible>
           )}
           <Reveal show={turn.state === "streaming"}>
             <p
@@ -248,12 +217,53 @@ export function ChatPanel({
   agent,
   chat,
   openSettings,
+  openRecall,
+  reveal,
+  revealed,
 }: {
   agent: ChatAgent;
   chat: ReturnType<typeof useChat>;
   openSettings: () => void;
+  /** Opens the agent's recall log at this turn. */
+  openRecall?: (turnId: string) => void;
+  /** A reply to scroll to with its trace open, e.g. from the recall log. */
+  reveal?: { turnId: string; nonce: number };
+  /** Called once the reply is on screen, so it isn't revealed again. */
+  revealed?: () => void;
 }) {
   const { turns, history, draft, unavailable } = chat;
+  // Recall entries per turn, for the traces. Reloaded when a turn starts or
+  // ends: the host logs a turn's recall once the runtime starts it.
+  const recalls = useMemoryView({ kind: "recalls", agentId: agent.id });
+  const reloadRecalls = recalls.reload;
+  const phases = turns
+    .map((turn) => `${turn.turnId}:${turn.state ?? "done"}:${turn.repliedAt}`)
+    .join();
+  useEffect(() => reloadRecalls(), [phases, reloadRecalls]);
+  const recallByTurn = useMemo(
+    () => new Map((recalls.data ?? []).map((entry) => [entry.turnId, entry])),
+    [recalls.data],
+  );
+  const [openTraces, setOpenTraces] = useState<ReadonlySet<string>>(new Set());
+  const toggleTrace = useCallback((turnId: string, open: boolean) => {
+    setOpenTraces((current) => {
+      const next = new Set(current);
+      if (open) next.add(turnId);
+      else next.delete(turnId);
+      return next;
+    });
+  }, []);
+  useEffect(() => {
+    if (!reveal || history !== "ready") return;
+    stick.current = false;
+    toggleTrace(reveal.turnId, true);
+    const target = document.querySelector<HTMLElement>(
+      `[data-turn-id="${reveal.turnId}"]`,
+    );
+    target?.scrollIntoView({ block: "center" });
+    target?.focus({ preventScroll: true });
+    revealed?.();
+  }, [reveal, toggleTrace, history, revealed]);
   const active = turns.find((turn) => turn.state === "streaming");
   const viewport = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -379,6 +389,10 @@ export function ChatPanel({
                           turn.state === "failed" && (!!active || !!unavailable)
                         }
                         retry={retry}
+                        recall={recallByTurn.get(turn.turnId)}
+                        traceOpen={openTraces.has(turn.turnId)}
+                        toggleTrace={toggleTrace}
+                        openRecall={openRecall}
                       />
                     );
                   })}
