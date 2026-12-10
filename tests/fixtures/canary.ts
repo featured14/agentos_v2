@@ -1,4 +1,4 @@
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, mkdir, readdir, realpath, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 const identity = ({ dev, ino }: { dev: number; ino: number }) =>
@@ -36,4 +36,23 @@ export async function canaryCredential(path: string, home: string) {
     if (dir === dirname(dir)) break;
   }
   return source;
+}
+
+/** Creates the canary-only folder and removes run folders older than
+ *  `stale` ms, left behind by a killed run. Refuses a root that is a symlink
+ *  or not the user's own directory, so the sweep never reaches elsewhere. */
+export async function canaryRoot(root: string, stale: number) {
+  await mkdir(root, { recursive: true, mode: 0o700 });
+  const info = await lstat(root);
+  if (!info.isDirectory() || info.uid !== process.getuid?.())
+    throw new Error(`${root} must be a plain directory owned by this user.`);
+  for (const name of await readdir(root)) {
+    const dir = join(root, name);
+    if (
+      name.startsWith("run-") &&
+      Date.now() - (await lstat(dir)).mtimeMs > stale
+    )
+      await rm(dir, { recursive: true, force: true });
+  }
+  return root;
 }

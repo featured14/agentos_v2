@@ -428,7 +428,8 @@ the token during the run, the refreshed copy is deleted with the folder; when
 the provider rotates refresh tokens, sign the canary in again. For Claude,
 `AGENTOS_CANARY_CLAUDE_TOKEN` takes a `claude setup-token` token, passed only
 in the environment. Run folders older than an hour (left by a killed run) are
-deleted when the suite starts. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
+deleted when the suite starts; the canary folder must be a plain directory
+owned by the user, never a symlink. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
 `AGENTOS_CANARY_CODEX_MODEL` and `AGENTOS_CANARY_CLAUDE_MODEL` override the
 defaults (`~/.local/bin/<cli>`, `gpt-5.6-luna`, `claude-haiku-5-5`).
 

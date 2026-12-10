@@ -4,10 +4,8 @@
 import { spawn } from "node:child_process";
 import {
   copyFile,
-  lstat,
   mkdir,
   mkdtemp,
-  readdir,
   realpath,
   rm,
   writeFile,
@@ -19,7 +17,7 @@ import { runtimeAdapter } from "../src/core/runtime-adapter";
 import { seatbeltLauncher } from "../src/core/seatbelt";
 import type { TurnEvent } from "../src/shared/chat";
 import type { RuntimeId } from "../src/shared/runtimes";
-import { canaryCredential } from "./fixtures/canary-credential";
+import { canaryCredential, canaryRoot } from "./fixtures/canary";
 
 const enabled = process.env.AGENTOS_RUNTIME_CANARY === "1";
 // The login's home, not $HOME, which test runners may point elsewhere.
@@ -50,18 +48,10 @@ const config = {
 // Each run gets its own folder inside a canary-only folder. A killed run
 // skips afterEach and its folder may hold a credential copy, so folders
 // older than any canary run are removed at the next start.
-const canaryRoot = join(home, ".agentos-runtime-canary");
-const stale = 60 * 60_000;
+const runs = join(home, ".agentos-runtime-canary");
 const cleanup: string[] = [];
 beforeAll(async () => {
-  if (!enabled) return;
-  await mkdir(canaryRoot, { recursive: true, mode: 0o700 });
-  for (const name of await readdir(canaryRoot)) {
-    const dir = join(canaryRoot, name);
-    const info = await lstat(dir);
-    if (name.startsWith("run-") && Date.now() - info.mtimeMs > stale)
-      await rm(dir, { recursive: true, force: true });
-  }
+  if (enabled) await canaryRoot(runs, 60 * 60_000);
 });
 afterEach(async () => {
   for (const dir of cleanup.splice(0))
@@ -75,7 +65,7 @@ async function prepare(
   credential?: string,
   bin = config[runtime].bin,
 ) {
-  const data = await realpath(await mkdtemp(join(canaryRoot, "run-")));
+  const data = await realpath(await mkdtemp(join(runs, "run-")));
   cleanup.push(data);
   const accountId = "canary";
   const agentId = "canary-agent";
