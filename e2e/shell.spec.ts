@@ -498,10 +498,6 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await capture("03c-no-agents", app);
-    await addAgent.click();
-    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
-    await agents.getByRole("button", { name: "Agents", exact: true }).click();
-    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(addAgent).toBeVisible();
     cspErrors.length = 0;
     const dialog = page.getByRole("dialog", { name: "Add agent" });
