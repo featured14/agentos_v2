@@ -50,8 +50,8 @@ export function installAgentIpc(
     data: string;
     /** Stops the agent's running turn and refuses new ones until released. */
     hold(agentId: string): Promise<() => void>;
-    /** Moves a folder to the macOS Trash. */
     removeMemory?(agentId: string): Promise<unknown>;
+    /** Moves a folder to the macOS Trash. */
     trash(path: string): Promise<void>;
   },
 ) {

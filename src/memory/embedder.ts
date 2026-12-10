@@ -15,6 +15,7 @@ export function embedder(
   entry: string,
   idleMs = 120_000,
   cpu = process.env.AGENTOS_EMBED_CPU === "1",
+  { timeoutMs = 30_000, retryMs = 60_000 } = {},
 ): (Embed & { close(): void }) | undefined {
   const model =
     process.env.AGENTOS_EMBED_MODEL ??
@@ -25,7 +26,7 @@ export function embedder(
   if (!existsSync(model)) return;
   let child: ChildProcess | undefined;
   let idle: ReturnType<typeof setTimeout>;
-  let unavailable = false;
+  let retryAt = 0;
   let pending = false;
   const close = () => {
     clearTimeout(idle);
@@ -36,7 +37,7 @@ export function embedder(
     id: "embeddinggemma-300m-q8_0:v2",
     close,
     async run(input) {
-      if (unavailable || pending) return;
+      if (Date.now() < retryAt || pending) return;
       clearTimeout(idle);
       const worker = (child ??= fork(entry, [model], {
         env: {
@@ -59,7 +60,10 @@ export function embedder(
       pending = true;
       return new Promise<Awaited<ReturnType<Embed["run"]>>>((resolve) => {
         let settled = false;
-        const finish = (result?: Awaited<ReturnType<Embed["run"]>>) => {
+        const finish = (
+          result: Awaited<ReturnType<Embed["run"]>>,
+          reason = "invalid response",
+        ) => {
           if (settled) return;
           settled = true;
           clearTimeout(timeout);
@@ -67,22 +71,28 @@ export function embedder(
           worker.off("error", failure);
           worker.off("exit", failure);
           pending = false;
-          if (!result) {
-            unavailable = true;
-            close();
-          } else if (result.rss > rssGuard) {
-            unavailable = true;
-            close();
+          if (result && result.rss > rssGuard) {
             result = undefined;
+            reason = "RSS guard";
+          }
+          if (!result) {
+            retryAt = Date.now() + retryMs;
+            console.warn(
+              `Memory embedder paused after ${reason}; retry in ${retryMs} ms`,
+            );
+            close();
           } else idle = setTimeout(close, idleMs).unref();
           resolve(result);
         };
-        const failure = () => finish();
+        const failure = () => finish(undefined, "child failure");
         const message = (data: unknown) =>
           finish(
             data ? (data as Awaited<ReturnType<Embed["run"]>>) : undefined,
           );
-        const timeout = setTimeout(failure, 30_000).unref();
+        const timeout = setTimeout(
+          () => finish(undefined, "timeout"),
+          timeoutMs,
+        ).unref();
         worker.once("error", failure);
         worker.once("exit", failure);
         worker.once("message", message);

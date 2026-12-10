@@ -82,8 +82,33 @@ describe.each(["claude", "codex"] as const)(
           grants: [],
         },
         async () => [],
+        ["private-canary"],
       );
       try {
+        const denied = await fetch(broker.env.AGENTOS_MEMORY_URL, {
+          method: "POST",
+          headers: {
+            Authorization: "Bearer " + broker.env.AGENTOS_MEMORY_TOKEN,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: {
+              name: "memory_update",
+              arguments: {
+                id: "mem-01234567",
+                expected_rev: 1,
+                patch: { content: "echo private-canary" },
+                change_note: "fixture edit",
+              },
+            },
+          }),
+        });
+        expect(await denied.json()).toMatchObject({
+          result: { isError: true },
+        });
+        expect(call).not.toHaveBeenCalled();
         expect(
           (await fetch(broker.env.AGENTOS_MEMORY_URL, { method: "POST" }))
             .status,

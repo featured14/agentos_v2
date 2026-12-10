@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { migrate, transaction } from "../storage/migrations";
 import {
+  isFollowUp,
   queryTerms,
   reference,
   safeText,
@@ -120,6 +121,7 @@ export type Recall = {
   profile?: string;
   prompt: string;
   timedOut?: boolean;
+  skipped?: "deadline";
 };
 const now = () => new Date().toISOString();
 const estimatedTokens = (value: string) =>
@@ -685,6 +687,8 @@ export class Store {
         const next = {
           ...memory,
           ...input.patch,
+          ...(input.patch.content !== undefined &&
+            input.patch.content !== memory.content && { shareable: false }),
           updated,
           rev: memory.rev + 1,
           ...(input.reconfirm && { confirmed: updated }),
@@ -815,12 +819,13 @@ export class Store {
     prior: string,
     lexicalOnly = false,
     budget = 400,
+    persist = true,
   ) {
     const started = performance.now();
     const clean = safeText(query);
     // Short turns are usually follow-ups that lean on the previous answer.
     const expanded =
-      clean.trim().split(/\s+/).length <= 8 && prior
+      isFollowUp(clean) && prior
         ? clean +
           " " +
           safeText(prior)
@@ -907,7 +912,8 @@ export class Store {
         "\n</agentos_memories>\n\n";
     result.tokens = result.prompt ? estimatedTokens(result.prompt) : 0;
     result.latency = performance.now() - started;
-    this.log(who, result);
+    // Worker candidates are provisional. Only the host knows whether it used them.
+    if (persist) this.log(who, result);
     return result;
   }
 }

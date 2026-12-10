@@ -1,5 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  writeFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -89,6 +96,19 @@ describe("memory", () => {
         ids: [memory.id, shared.id],
       }),
     ).toMatchObject({ memories: [{ id: shared.id }] });
+    expect(
+      await store.tool(editor, "memory_update", {
+        id: shared.id,
+        expected_rev: 2,
+        patch: { content: "New content requires a fresh review." },
+        change_note: "Edited content",
+      }),
+    ).toMatchObject({ updated: { shareable: false } });
+    expect(
+      await store.tool(untrusted, "memory_get", { ids: [shared.id] }),
+    ).toEqual({
+      memories: [],
+    });
     await expect(store.tool(untrusted, "memory_save", entry)).rejects.toThrow(
       "unavailable",
     );
@@ -389,6 +409,56 @@ describe("memory", () => {
         {},
       ),
     ).rejects.toThrow();
+  });
+
+  it("does not dedupe recall that expired behind another worker operation", async () => {
+    const output = join(path, "out");
+    mkdirSync(join(output, "memory"), { recursive: true });
+    copyFileSync(
+      resolve("out/memory/worker.js"),
+      join(output, "memory/worker.js"),
+    );
+    const helper = join(output, "memory/inference.js");
+    writeFileSync(
+      helper,
+      `
+      process.on("message", (input) => setTimeout(() => {
+        process.send({ vectors: input.map(() => [1, 0]), rss: 1 });
+      }, 550));
+    `,
+    );
+    vi.stubEnv("AGENTOS_EMBED_MODEL", helper);
+    const worker = memoryService(output, path);
+    const who = identity();
+    try {
+      const memory = await save(store, who);
+      const slow = worker.call({
+        kind: "tool",
+        who,
+        name: "memory_search",
+        args: { query: "canary" },
+      });
+      const recall = await worker.recall(who, "canary", "");
+      expect(recall).toMatchObject({
+        skipped: "deadline",
+        injected: [],
+        prompt: "",
+      });
+      await slow;
+      expect(await worker.call({ kind: "log", who })).toBeNull();
+      await worker.call({ kind: "log", who, value: recall });
+      expect(store.log(who)).toEqual(recall);
+      const next = await worker.recall(
+        { ...who, turnId: randomUUID() },
+        "canary",
+        "",
+      );
+      expect(next.injected).toEqual([{ id: memory.id, rev: 1 }]);
+      expect(store.log(who)).toEqual(recall);
+    } finally {
+      await worker.stop();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("persists and removes owner data through the bundled worker", async () => {

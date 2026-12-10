@@ -16,8 +16,14 @@ import {
 import { channels } from "../shared/shell";
 import type { loadStorage } from "../storage/module";
 import { bridge } from "../memory/bridge";
-import { privateSpans, safeText, type Identity } from "../memory/protocol";
+import {
+  isFollowUp,
+  privateSpans,
+  safeText,
+  type Identity,
+} from "../memory/protocol";
 import type { MemoryService } from "../memory/service";
+import type { Recall } from "../memory/store";
 import { findExecutable } from "./runtime-checks";
 import type { shellAuthorization } from "./agent-ipc";
 
@@ -174,17 +180,17 @@ export function installChatIpc(
           model: config.model,
           grants: config.memoryGrants ?? [],
         };
-        let recalled;
+        let recalled: Recall | undefined;
         if (prepare && memory && !noMemory) {
           stage = "memory";
           const history = async () =>
             (await storage.chatHistory(agentId)).filter(
               (turn) => !turn.noMemory,
             );
-          const preceding =
-            prompt.trim().split(/\s+/).length <= 4
-              ? (await history()).at(-1)
-              : undefined;
+          const clean = safeText(prompt);
+          const preceding = isFollowUp(clean)
+            ? (await history()).at(-1)
+            : undefined;
           const prior = preceding
             ? safeText(
                 preceding.text,
@@ -192,7 +198,7 @@ export function installChatIpc(
               )
             : "";
           recalled = await memory.service
-            .recall(who, safeText(prompt), prior)
+            .recall(who, clean, prior)
             .catch(() => undefined);
           if (memoryBridge)
             broker = await bridge(
@@ -223,7 +229,13 @@ export function installChatIpc(
             signal: abort.signal,
           },
           (value) => {
-            if (value.type === "start") started = true;
+            if (value.type === "start") {
+              started = true;
+              if (memory && recalled)
+                void memory.service
+                  .call({ kind: "log", who, value: recalled })
+                  .catch(() => undefined);
+            }
             if (value.type === "delta") text += value.text;
             if (value.type === "activity") activities.set(value.id, value);
             if (value.type === "error" || value.type === "interrupted")
@@ -234,7 +246,7 @@ export function installChatIpc(
         broker?.close();
         if (result) {
           if (memory && recalled && !sessionId)
-            await memory.service
+            void memory.service
               .call({
                 kind: "log",
                 who: { ...who, session: result.sessionId },

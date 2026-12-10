@@ -13,6 +13,8 @@ const args = process.argv.slice(2);
 const claude = args.includes("--print");
 const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
 const prompt = fs.readFileSync(0, "utf8");
+if (process.env.AGENTOS_EXPECT_PROMPT !== undefined)
+  assert.equal(prompt, process.env.AGENTOS_EXPECT_PROMPT);
 const send = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 const flag = (name, value) => {
   const index = args.indexOf(name);
@@ -59,6 +61,7 @@ if (claude) {
 }
 if (prompt === "memory-contract") {
   let command, script;
+  let envVars;
   if (claude) {
     flag("--mcp-config");
     const { agentos_memory: server } = JSON.parse(
@@ -67,17 +70,20 @@ if (prompt === "memory-contract") {
     assert.equal(server.type, "stdio");
     command = server.command;
     [script] = server.args;
+    // Claude's stdio server receives the turn's bridge environment.
+    envVars = ["AGENTOS_MEMORY_URL", "AGENTOS_MEMORY_TOKEN"];
   } else {
     const mcp = args.find((arg) =>
       arg.startsWith("mcp_servers.agentos_memory="),
     );
     const match =
-      /command=("(?:[^"\\]|\\.)*"),args=\[("(?:[^"\\]|\\.)*")\],env_vars=/.exec(
+      /command=("(?:[^"\\]|\\.)*"),args=\[("(?:[^"\\]|\\.)*")\],env_vars=(\[[^\]]*\])\}$/.exec(
         mcp,
       );
     assert(match);
     command = JSON.parse(match[1]);
     script = JSON.parse(match[2]);
+    envVars = JSON.parse(match[3]);
   }
   const input =
     [
@@ -93,6 +99,7 @@ if (prompt === "memory-contract") {
   const child = spawnSync(command, [script], {
     input,
     encoding: "utf8",
+    env: Object.fromEntries(envVars.map((key) => [key, process.env[key]])),
     timeout: 3500,
   });
   assert.equal(child.status, 0);

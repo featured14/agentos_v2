@@ -25,18 +25,23 @@ if (!port || typeof workerData !== "string")
   throw new Error("Missing memory worker configuration");
 const embed = embedder(join(__dirname, "inference.js"));
 const store = new Store(workerData, embed);
-function execute(op: Operation) {
+async function execute(op: Operation) {
   switch (op.kind) {
     case "tool":
       return store.tool(op.who, op.name, op.args);
-    case "recall":
-      return store.recall(
+    case "recall": {
+      const remaining = op.deadline - Date.now();
+      if (remaining <= 0) return;
+      const result = await store.recall(
         op.who,
         op.query,
         op.prior,
         false,
-        Math.max(0, op.deadline - Date.now()),
+        remaining,
+        false,
       );
+      return Date.now() < op.deadline ? result : undefined;
+    }
     case "log":
       return store.log(op.who, op.value);
     case "profile":

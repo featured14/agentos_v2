@@ -2,7 +2,7 @@ import { Worker } from "node:worker_threads";
 import { join } from "node:path";
 import type { Operation } from "./worker";
 import type { Recall } from "./store";
-import type { Identity } from "./protocol";
+import { safeText, type Identity } from "./protocol";
 
 export function memoryService(output: string, root: string) {
   let worker: Worker | undefined;
@@ -58,18 +58,31 @@ export function memoryService(output: string, root: string) {
     call,
     async recall(who: Identity, query: string, prior: string) {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      return Promise.race([
-        call<Recall>({
+      const started = Date.now();
+      const result = await Promise.race([
+        call<Recall | undefined>({
           kind: "recall",
           who,
           query,
           prior,
-          deadline: Date.now() + 380,
+          deadline: started + 380,
         }),
         new Promise<undefined>((resolve) => {
           timer = setTimeout(() => resolve(undefined), 400);
         }),
       ]).finally(() => clearTimeout(timer));
+      return (
+        result ?? {
+          query: safeText(query),
+          candidates: [],
+          injected: [],
+          tokens: 0,
+          latency: Date.now() - started,
+          prompt: "",
+          timedOut: true,
+          skipped: "deadline" as const,
+        }
+      );
     },
     async stop() {
       if (worker) {

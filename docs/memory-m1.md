@@ -5,7 +5,7 @@ under `userData/memory/<agent-id>.sqlite` and explicitly granted stores under
 `userData/memory/shared-<scope>.sqlite`. The app chooses both files and
 provenance from the active definition and turn, never from MCP claims.
 Shared grants default to none. Only the operator can mark a shared entry
-shareable for untrusted reads. Revision snapshots are immutable. Retirement
+shareable for untrusted reads. Editing the content clears that approval. Revision snapshots are immutable. Retirement
 and soft deletion keep the revision trail. Removing an agent removes its
 private store and snapshots but does not touch shared stores.
 
@@ -16,7 +16,8 @@ items and approximately 700 tokens for the items, plus an operator profile of
 up to approximately 500 tokens. The conservative byte-based token estimate is
 not the runtime tokenizer. Entries already injected at the same revision in
 the current native session are skipped. The recall log records candidates,
-scores, injected revisions, prompt text, estimated tokens and latency.
+scores, injected revisions, prompt text, estimated tokens and latency. A recall
+that misses the deadline is logged as skipped and never counts toward dedupe.
 The backend accepts a per-turn `noMemory` flag. Opted-out turns use a separate
 native session binding and are excluded from memory history tools. No renderer
 controls are part of this milestone.
@@ -88,7 +89,9 @@ About 330 MB of it is the clean, mapped model file. Host measurements on an M1
 Max with Metal: 620 to 690 MB after warmup, 683 MB after the gold set, and
 886 MB after max-length 254-token inputs (physical footprint about 220 MB and
 440 MB). The 1,100,000,000-byte guard leaves over 200 MB above that worst case.
-Exceeding it disables embeddings for the worker lifetime. It's checked after
+Exceeding it, a child failure, or a request timeout stops the helper, logs the
+reason, and pauses embeddings for one minute before retrying on demand. The
+guard is checked after
 inference responses, not a hard peak-memory cap. Disabling Metal offload with
 `gpuLayers: 0` costs about 300 MB more because the weights are repacked into
 anonymous memory, and it is not faster.

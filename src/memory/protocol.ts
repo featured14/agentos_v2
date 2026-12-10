@@ -1,5 +1,10 @@
 import { z } from "zod";
 
+export const followUpMaxWords = 8;
+export function isFollowUp(text: string) {
+  return text.trim().split(/\s+/).length <= followUpMaxWords;
+}
+
 export const kinds = z.enum([
   "preference",
   "decision",
