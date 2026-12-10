@@ -73,7 +73,7 @@ runtimes' prompt caches hit; per-turn data (recall, the message) follows them.
 A unit test checks two turns with different identities and clocks.
 
 Measured 2026-12-10 ("What time is it?", time from turn start to the `now`
-call, outside Seatbelt, `npm run canary:tools` with and without
+call, outside Seatbelt, the canary with and without
 `AGENTOS_CANARY_DEFERRED=1`): Claude Sonnet 5.5 hot median 1.39 s (no
 `ToolSearch` in 6 of 6) vs deferred 2.61 s (`ToolSearch` in 4 of 6); Codex
 gpt-5.6-luna hot median 4.02 s vs deferred 6.16 s (3 runs each).
@@ -99,12 +99,16 @@ Tool calls show in the reply trace as `mcp__agentos__<tool>` on every runtime
   family rules, `now` with fixed clocks and time zones.
 - `tests/runtime-adapter.test.ts`: the shared capability contract per runtime
   adapter with the fake CLI (`prompt: tools-contract`).
-- `canary/tools.test.ts` (opt-in, `npm run canary:tools`): asks the real
-  Claude and Codex CLIs "What time is it?" and "What day is it today?" through
-  `runTurn` with the bridge, outside Seatbelt, and asserts each turn called
-  `mcp__agentos__now` and no shell. It uses the CLIs' own logins (`HOME`,
+- `canary/tools.test.ts` (opt-in,
+  `AGENTOS_CANARY_UNSANDBOXED=1 npm run canary:tools`): asks the real Claude
+  and Codex CLIs "What time is it?" and "What day is it today?" through
+  `runTurn` with the bridge and asserts the bridge served `now` on each turn
+  and no shell ran. It runs the CLIs outside Seatbelt with their full-access
+  flags (a model could touch host files), so it refuses to start without that
+  variable; it moves under the Seatbelt launcher once Codex networking works
+  there. It uses the CLIs' own logins (`HOME`,
   `CODEX_HOME`) and the network, a temporary workspace and no AgentOS data.
-  It logs the time to the first `now` call; `AGENTOS_CANARY_DEFERRED=1` drops
+  It logs the time to the first `now` the bridge served; `AGENTOS_CANARY_DEFERRED=1` drops
   the hot-tool switches to measure the deferred path. A shell command Codex
   runs inside its `exec` tool does not always show in its JSON stream, so the
   no-shell check can miss one there.

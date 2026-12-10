@@ -1,10 +1,18 @@
 // Opt-in real-CLI canary: asks the real Claude and Codex CLIs neutral
-// questions through runTurn with the agentos tool bridge and checks that they
-// call `now` instead of a shell. Run with `npm run canary:tools`. It uses the
-// CLIs' own logins and the network, and never the AgentOS data folder.
-// It logs the time to the first `now` call. AGENTOS_CANARY_DEFERRED=1 removes
-// the hot-tool switches (Claude's per-tool alwaysLoad, Codex's per-server
-// omit_tools_from) to measure the deferred path for comparison.
+// questions through runTurn with the agentos tool bridge and checks that the
+// bridge served them `now` and that they used no shell. It uses the CLIs' own
+// logins and the network, and never the AgentOS data folder.
+//
+// It runs the CLIs OUTSIDE Seatbelt, with their usual full-access flags, in a
+// temporary workspace: a model could still touch host files. So it refuses to
+// start without AGENTOS_CANARY_UNSANDBOXED=1. Run it only on a machine where
+// that is acceptable: `AGENTOS_CANARY_UNSANDBOXED=1 npm run canary:tools`.
+// Move it under the app's Seatbelt launcher once Codex networking works there.
+//
+// It logs the time to the first `now` the bridge served. With
+// AGENTOS_CANARY_DEFERRED=1 it removes the hot-tool switches (Claude's
+// per-tool alwaysLoad, Codex's per-server omit_tools_from) to measure the
+// deferred path for comparison.
 import { randomUUID } from "node:crypto";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
@@ -30,8 +38,25 @@ const questions = ["What time is it?", "What day is it today?"];
 const bin = (name: string) => join(homedir(), ".local/bin", name);
 
 const deferred = process.env.AGENTOS_CANARY_DEFERRED === "1";
+// Successful tool calls at the bridge, with their time.
+const served: { name: string; at: number }[] = [];
 
 beforeAll(() => {
+  if (process.env.AGENTOS_CANARY_UNSANDBOXED !== "1")
+    throw new Error(
+      "The tools canary runs real CLIs outside Seatbelt; set AGENTOS_CANARY_UNSANDBOXED=1 to accept that.",
+    );
+  const call = ToolCatalogue.prototype.call;
+  vi.spyOn(ToolCatalogue.prototype, "call").mockImplementation(async function (
+    this: ToolCatalogue,
+    context,
+    name,
+    args,
+  ) {
+    const value = await call.call(this, context, name, args);
+    served.push({ name, at: Date.now() });
+    return value;
+  });
   if (!deferred) return;
   const list = ToolCatalogue.prototype.list;
   vi.spyOn(ToolCatalogue.prototype, "list").mockImplementation(function (
@@ -69,8 +94,8 @@ for (const { runtime, model, shell } of runtimes)
           await mkdtemp(join(tmpdir(), "agentos-canary-")),
         );
         const events: TurnEvent[] = [];
+        served.length = 0;
         const started = Date.now();
-        const at: Record<string, number> = {};
         try {
           const agentId = randomUUID();
           await runTurn({
@@ -120,14 +145,7 @@ for (const { runtime, model, shell } of runtimes)
             workspaceRoot: root,
             toolHelper: resolve("out/tools/agentos-mcp"),
             signal: AbortSignal.timeout(170_000),
-            emit: (event) => {
-              events.push(event);
-              const mark =
-                event.type === "activity" && event.phase === "started"
-                  ? event.kind
-                  : event.type;
-              at[mark] ??= Date.now() - started;
-            },
+            emit: (event) => events.push(event),
           });
         } finally {
           await rm(root, { recursive: true, force: true });
@@ -138,20 +156,22 @@ for (const { runtime, model, shell } of runtimes)
             : [],
         );
         const final = events.find((event) => event.type === "final");
+        const clock = served.find(({ name }) => name === "now");
         console.log(
           JSON.stringify({
             runtime,
             mode: deferred ? "deferred" : "hot",
             question,
             tools: kinds,
-            // Milliseconds from the turn's start: CLI ready, first `now`.
-            startMs: at.start,
-            nowMs: at.mcp__agentos__now,
+            // Milliseconds from the turn's start to the first `now` served.
+            nowMs: clock ? clock.at - started : undefined,
             totalMs: Date.now() - started,
             final,
           }),
         );
         expect(final).toBeDefined();
+        // Served by the bridge, not just attempted.
+        expect(clock).toBeDefined();
         expect(kinds).toContain("mcp__agentos__now");
         expect(kinds).not.toContain(shell);
       },
