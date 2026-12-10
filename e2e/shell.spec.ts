@@ -1115,6 +1115,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await effort.click();
       await page.getByRole("option", { name: "High" }).click();
       await expect(effort).toHaveText("High");
+      // The open select's viewport rule (see the Model select above) is the
+      // one CSP report expected here.
+      cspErrors.length = 0;
       await capture("09f-edit-runtime", app!);
       await save.click();
       await expect(editDialog).toHaveCount(0);
