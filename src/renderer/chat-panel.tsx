@@ -3,7 +3,6 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -23,7 +22,7 @@ import type { ChatAgent } from "../shared/shell";
 import type { RecallEntry } from "../shared/memory";
 import { Button } from "./components/ui/button";
 import type { DisplayTurn } from "./chat-state";
-import { useMemoryView } from "./memory/api";
+import { useMemoryActivity } from "./memory/api";
 import { ReplyTrace } from "./memory/reply-trace";
 import {
   Fold,
@@ -232,24 +231,45 @@ export function ChatPanel({
   revealed?: () => void;
 }) {
   const { turns, history, draft, unavailable } = chat;
-  // Recall entries per turn, for the traces. Reloaded when a turn starts or
-  // ends: the host logs a turn's recall once the runtime starts it.
-  // Exact turns, so old replies keep their trace past the browsing cap.
-  const turnIds = turns.slice(-2000).map((turn) => turn.turnId);
-  const recalls = useMemoryView(
-    turnIds.length
-      ? { kind: "recalls", agentId: agent.id, turnIds }
-      : undefined,
-  );
-  const reloadRecalls = recalls.reload;
+  // Recall entries per turn, for the traces, looked up by exact turn in
+  // batches the IPC accepts. Reloaded after engine activity and when a turn
+  // starts or ends: the host logs a turn's recall once the runtime starts it.
+  const { version } = useMemoryActivity();
   const phases = turns
     .map((turn) => `${turn.turnId}:${turn.state ?? "done"}:${turn.repliedAt}`)
     .join();
-  useEffect(() => reloadRecalls(), [phases, reloadRecalls]);
-  const recallByTurn = useMemo(
-    () => new Map((recalls.data ?? []).map((entry) => [entry.turnId, entry])),
-    [recalls.data],
-  );
+  const [recallByTurn, setRecallByTurn] = useState<
+    ReadonlyMap<string, RecallEntry>
+  >(new Map());
+  useEffect(() => {
+    const ids = phases
+      ? phases.split(",").map((key) => key.split(":")[0]!)
+      : [];
+    let live = true;
+    const batches: string[][] = [];
+    for (let i = 0; i < ids.length; i += 2000)
+      batches.push(ids.slice(i, i + 2000));
+    Promise.all(
+      batches.map((turnIds) =>
+        window.shell.memoryView({
+          kind: "recalls",
+          agentId: agent.id,
+          turnIds,
+        }),
+      ),
+    ).then(
+      (results) => {
+        if (live)
+          setRecallByTurn(
+            new Map(results.flat().map((entry) => [entry.turnId, entry])),
+          );
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [agent.id, phases, version]);
   const [openTraces, setOpenTraces] = useState<ReadonlySet<string>>(new Set());
   const toggleTrace = useCallback((turnId: string, open: boolean) => {
     setOpenTraces((current) => {

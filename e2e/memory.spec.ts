@@ -388,6 +388,8 @@ test(
             }),
           ids,
         );
+        // The open detail has received the agent's revision before the save.
+        await expect(detail.getByText("v4", { exact: true })).toBeVisible();
         await detail.getByRole("button", { name: "Save changes" }).click();
         await expect(detail.getByRole("alert")).toHaveText(
           "This memory changed in the meantime. Reload it and try again.",
