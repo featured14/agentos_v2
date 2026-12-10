@@ -27,11 +27,10 @@ import {
   fade,
   layer,
   Presence,
-  rise,
   Reveal,
   stack,
   transition,
-  View,
+  CrossFade,
 } from "./lib/motion";
 import { cn } from "./lib/utils";
 
@@ -252,10 +251,10 @@ function App() {
     setBoot(true);
   }
 
-  // One key per main view: the old view fades out while the new one fades in
-  // over it, in the same grid cell. Each visit gets its own key, so coming back to a view that is
+  // One id per visit of a main view: the old view fades out while the new one
+  // rises in over it, in the same grid cell. Each visit gets its own key, so coming back to a view that is
   // still fading out mounts it afresh instead of reviving the old one.
-  const view = agent ? `agent:${agent.id}` : screen;
+  const view = typeof screen === "string" ? screen : `agent:${screen.id}`;
   const [visit, setVisit] = useState({ view, count: 0 });
   if (visit.view !== view) {
     setVisit({ view, count: visit.count + 1 });
@@ -301,143 +300,126 @@ function App() {
         showAgents={() => setScreen("agents")}
         openAgent={setScreen}
       />
-      <div
-        className={cn(
-          stack,
-          "min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]",
-        )}
+      <CrossFade
+        id={`${view}#${visit.count}`}
+        view={view}
+        className="min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]"
+        layerClassName="flex min-h-0 min-w-0"
       >
-        <AnimatePresence initial={false}>
-          <View
-            key={`${view}#${visit.count}`}
-            data-view={view}
-            className={cn("flex min-h-0 min-w-0", layer)}
-            {...rise}
-          >
-            {agent ? (
-              <ChatLayout
-                name={agent.name}
-                showAgents={() => setScreen("agents")}
-              >
-                <ChatPanel
-                  key={agent.id}
-                  agent={agent}
-                  chat={chat}
-                  openSettings={openSettings}
-                />
-              </ChatLayout>
+        {agent ? (
+          <ChatLayout name={agent.name} showAgents={() => setScreen("agents")}>
+            <ChatPanel
+              key={agent.id}
+              agent={agent}
+              chat={chat}
+              openSettings={openSettings}
+            />
+          </ChatLayout>
+        ) : (
+          <SidebarInset className="min-w-0 overflow-hidden">
+            <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
+              <div className="flex min-w-0 flex-col gap-1">
+                <h1>{settings ? "Settings" : "Agents"}</h1>
+                <p className="small muted">
+                  {settings
+                    ? "Manage this installation."
+                    : "Create and open local chat agents."}
+                </p>
+              </div>
+            </header>
+            {settings ? (
+              <RuntimeSettings state={runtimeState} load={loadRuntimes} />
             ) : (
-              <SidebarInset className="min-w-0 overflow-hidden">
-                <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
-                  <div className="flex min-w-0 flex-col gap-1">
-                    <h1>{settings ? "Settings" : "Agents"}</h1>
-                    <p className="small muted">
-                      {settings
-                        ? "Manage this installation."
-                        : "Create and open local chat agents."}
-                    </p>
-                  </div>
-                </header>
-                {settings ? (
-                  <RuntimeSettings state={runtimeState} load={loadRuntimes} />
-                ) : (
-                  <div className="work-body">
-                    <Reveal show={limited || listStatus === "error"}>
-                      <div className="m-4">
-                        <Notice icon={<TriangleAlert />} tone="warning" alert>
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <p>
-                              {listStatus === "error"
-                                ? "The agent registry is unavailable."
-                                : "Agent activation is unavailable until startup checks pass."}
-                            </p>
-                            <Button
-                              variant="outline"
-                              onClick={() => void retry()}
-                            >
-                              Retry checks
-                            </Button>
-                          </div>
-                        </Notice>
+              <div className="work-body">
+                <Reveal show={limited || listStatus === "error"}>
+                  <div className="m-4">
+                    <Notice icon={<TriangleAlert />} tone="warning" alert>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p>
+                          {listStatus === "error"
+                            ? "The agent registry is unavailable."
+                            : "Agent activation is unavailable until startup checks pass."}
+                        </p>
+                        <Button variant="outline" onClick={() => void retry()}>
+                          Retry checks
+                        </Button>
                       </div>
-                    </Reveal>
-                    <Reveal show={!!removalWarning}>
-                      <div className="m-4">
-                        <Notice icon={<TriangleAlert />} tone="warning" alert>
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <p className="min-w-0 break-words">
-                              {removalWarning}
-                            </p>
-                            <Button
-                              variant="outline"
-                              onClick={() => setRemovalWarning(undefined)}
-                            >
-                              Dismiss
-                            </Button>
-                          </div>
-                        </Notice>
-                      </div>
-                    </Reveal>
-                    <div className={cn(stack, "flex-1")}>
-                      <AnimatePresence initial={false}>
-                        {listStatus === "loading" ? (
-                          <motion.p
-                            key="loading"
-                            className={cn("m-4 text-muted-foreground", layer)}
-                            role="status"
-                            {...fade}
-                          >
-                            Loading agents…
-                          </motion.p>
-                        ) : agents.length > 0 || readyAccount ? (
-                          <AgentsGrid
-                            key="grid"
-                            agents={agents}
-                            morph={morph}
-                            add={
-                              readyAccount
-                                ? () => openDialog({ kind: "add" })
-                                : undefined
-                            }
-                            edit={({ id }) => openDialog({ kind: "edit", id })}
-                            remove={(entry) =>
-                              setRemoval({ agent: entry, from: "card" })
-                            }
-                            chat={setScreen}
-                          />
-                        ) : (
-                          <Presence
-                            key="empty"
-                            className={cn("flex min-h-0 flex-col", layer)}
-                            {...fade}
-                          >
-                            <EmptyState
-                              title="Connect a runtime first"
-                              icon={
-                                <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
-                                  <Bot aria-hidden="true" className="size-6" />
-                                </span>
-                              }
-                              action={
-                                <Button onClick={openSettings}>
-                                  Connect a runtime
-                                </Button>
-                              }
-                            >
-                              Connect and verify an account in Settings before
-                              adding your first agent.
-                            </EmptyState>
-                          </Presence>
-                        )}
-                      </AnimatePresence>
-                    </div>
+                    </Notice>
                   </div>
-                )}
-              </SidebarInset>
+                </Reveal>
+                <Reveal show={!!removalWarning}>
+                  <div className="m-4">
+                    <Notice icon={<TriangleAlert />} tone="warning" alert>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <p className="min-w-0 break-words">{removalWarning}</p>
+                        <Button
+                          variant="outline"
+                          onClick={() => setRemovalWarning(undefined)}
+                        >
+                          Dismiss
+                        </Button>
+                      </div>
+                    </Notice>
+                  </div>
+                </Reveal>
+                <div className={cn(stack, "flex-1")}>
+                  <AnimatePresence initial={false}>
+                    {listStatus === "loading" ? (
+                      <motion.p
+                        key="loading"
+                        className={cn("m-4 text-muted-foreground", layer)}
+                        role="status"
+                        {...fade}
+                      >
+                        Loading agents…
+                      </motion.p>
+                    ) : agents.length > 0 || readyAccount ? (
+                      <AgentsGrid
+                        key="grid"
+                        agents={agents}
+                        morph={morph}
+                        add={
+                          readyAccount
+                            ? () => openDialog({ kind: "add" })
+                            : undefined
+                        }
+                        edit={({ id }) => openDialog({ kind: "edit", id })}
+                        remove={(entry) =>
+                          setRemoval({ agent: entry, from: "card" })
+                        }
+                        chat={setScreen}
+                      />
+                    ) : (
+                      <Presence
+                        key="empty"
+                        className={cn("flex min-h-0 flex-col", layer)}
+                        {...fade}
+                      >
+                        <EmptyState
+                          title="Connect a runtime first"
+                          icon={
+                            <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
+                              <Bot aria-hidden="true" className="size-6" />
+                            </span>
+                          }
+                          action={
+                            <Button onClick={openSettings}>
+                              Connect a runtime
+                            </Button>
+                          }
+                        >
+                          Connect and verify an account in Settings before
+                          adding your first agent.
+                        </EmptyState>
+                      </Presence>
+                    )}
+                  </AnimatePresence>
+                </div>
+              </div>
             )}
-          </View>
-        </AnimatePresence>
-      </div>
+          </SidebarInset>
+        )}
+      </CrossFade>
       <AnimatePresence
         onExitComplete={() => {
           const id = removeAfterDialog.current;
