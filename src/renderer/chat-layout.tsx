@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
+import { motion } from "motion/react";
 import { Button } from "./components/ui/button";
 import { SidebarInset } from "./components/ui/sidebar";
 import { clampChatWidth, defaultChatWidth, minChatWidth } from "./chat-state";
+import { glide } from "./lib/motion";
 
 const key = "chat_panel_width";
 
@@ -73,9 +75,13 @@ export function ChatLayout({
           </span>
         </nav>
       </SidebarInset>
-      <div
+      {/* Keyboard steps and the double-click reset glide; a drag follows the
+          pointer directly. */}
+      <motion.div
         className="relative flex min-h-0 shrink-0 flex-col border-l"
-        style={{ width }}
+        initial={false}
+        animate={{ width }}
+        transition={dragWidth === undefined ? glide : { duration: 0 }}
         id="agent-chat"
       >
         <div
@@ -147,7 +153,7 @@ export function ChatLayout({
           the limits. Double-click resets the width.
         </span>
         {children}
-      </div>
+      </motion.div>
     </div>
   );
 }

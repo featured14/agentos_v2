@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { Page } from "@playwright/test";
 import type { Shell } from "../src/shared/shell";
 
 const avatarImage = Buffer.from(
@@ -115,6 +116,40 @@ async function expectAgentsLayout(main: Locator) {
   }
 }
 
+// Samples the newest main view (the one AnimatePresence brings in) on every
+// frame while `action` runs: its opacity and its vertical offset.
+async function sampleView(page: Page, action: () => Promise<void>) {
+  type Sample = { view: string; opacity: number; y: number };
+  type Probe = { samples: Sample[]; done: boolean };
+  await page.evaluate(() => {
+    const probe: Probe = { samples: [], done: false };
+    (window as unknown as { probe: Probe }).probe = probe;
+    const start = performance.now();
+    const tick = () => {
+      const views = document.querySelectorAll<HTMLElement>("[data-view]");
+      const view = views[views.length - 1];
+      if (view) {
+        const style = getComputedStyle(view);
+        probe.samples.push({
+          view: view.dataset.view ?? "",
+          opacity: Number(style.opacity),
+          y: new DOMMatrixReadOnly(style.transform).m42,
+        });
+      }
+      if (performance.now() - start < 700) requestAnimationFrame(tick);
+      else probe.done = true;
+    };
+    requestAnimationFrame(tick);
+  });
+  await action();
+  await page.waitForFunction(
+    () => (window as unknown as { probe: Probe }).probe.done,
+  );
+  return page.evaluate(
+    () => (window as unknown as { probe: Probe }).probe.samples,
+  );
+}
+
 const coverage = {
   tag: [
     "@main",
@@ -134,15 +169,19 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await instance.evaluate(async ({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) throw new Error("Electron window missing");
-        // A hidden window can hand back its previous frame; let it paint first.
+        // Let enter animations (up to 250 ms) settle, then let the hidden
+        // window paint: it can hand back its previous frame otherwise.
         await window.webContents.executeJavaScript(
-          "new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))",
+          "new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 300))",
         );
         const capture = await window.webContents.capturePage();
         if (capture.isEmpty()) throw new Error("Background capture is empty");
         return [...capture.toPNG()];
       }),
     );
+    await save(name, png);
+  }
+  async function save(name: string, png: Buffer) {
     const path = info.outputPath(`${name}.png`);
     await writeFile(path, png);
     await info.attach(name, { path, contentType: "image/png" });
@@ -155,6 +194,33 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await mkdir(output, { recursive: true });
       await writeFile(join(output, `${name}.png`), png);
     }
+  }
+  // Captures frames as fast as the window allows while `action` runs, to
+  // check the intermediate states of a transition. Frame 00 is the start.
+  async function captureSequence(
+    name: string,
+    instance: ElectronApplication,
+    action: () => Promise<void>,
+  ) {
+    const frames = instance.evaluate(async ({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      if (!window) throw new Error("Electron window missing");
+      const shots: string[] = [];
+      const start = Date.now();
+      while (Date.now() - start < 450)
+        shots.push(
+          (await window.webContents.capturePage()).toPNG().toString("base64"),
+        );
+      return shots;
+    });
+    await action();
+    const shots = await frames;
+    expect(shots.length).toBeGreaterThan(3);
+    for (const [index, shot] of shots.entries())
+      await save(
+        `${name}-${String(index).padStart(2, "0")}`,
+        Buffer.from(shot, "base64"),
+      );
   }
 
   try {
@@ -197,7 +263,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           gap.setAttribute("data-width-duration", String(event.elapsedTime));
       });
     });
-    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    await captureSequence("seq-sidebar-collapse", app, () =>
+      page.getByRole("button", { name: "Collapse sidebar" }).click(),
+    );
     await expect
       .poll(async () => Math.round((await gap.boundingBox())?.width ?? 0))
       .toBe(48);
@@ -209,9 +277,22 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const agents = sidebar.getByRole("region", { name: "Agents" });
     // No Add agent anywhere until a runtime account is verified.
     await expect(addAgent).toHaveCount(0);
-    await page
-      .getByRole("button", { name: "Connect a runtime", exact: true })
-      .click();
+    await test.step("fades and lifts the next view in", async () => {
+      let samples: Awaited<ReturnType<typeof sampleView>> = [];
+      await captureSequence("seq-view-settings", app!, async () => {
+        samples = await sampleView(page, () =>
+          page
+            .getByRole("button", { name: "Connect a runtime", exact: true })
+            .click(),
+        );
+      });
+      const settings = samples.filter(({ view }) => view === "settings");
+      expect(
+        settings.some(({ opacity }) => opacity > 0.05 && opacity < 0.95),
+      ).toBe(true);
+      expect(settings.some(({ y }) => y > 0.5 && y < 5.5)).toBe(true);
+      expect(settings.at(-1)).toMatchObject({ opacity: 1, y: 0 });
+    });
     await expect(
       page.getByRole("heading", { name: "Accounts", level: 2 }),
     ).toBeVisible();
@@ -373,9 +454,18 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(page.getByRole("alert")).toHaveCount(0);
     await writeFile(versionFile, "1.2.5");
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
-    await sidebar
-      .getByRole("button", { name: "Settings", exact: true })
-      .click();
+    await test.step("follows Reduce Motion: fades only, no movement", async () => {
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      const samples = await sampleView(page, () =>
+        sidebar.getByRole("button", { name: "Settings", exact: true }).click(),
+      );
+      await page.emulateMedia({ reducedMotion: "no-preference" });
+      const settings = samples.filter(({ view }) => view === "settings");
+      expect(
+        settings.some(({ opacity }) => opacity > 0.05 && opacity < 0.95),
+      ).toBe(true);
+      expect(settings.filter(({ y }) => y > 0.5 && y < 5.5)).toEqual([]);
+    });
     await expect(codex.getByText("v1.2.5")).toBeVisible();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
@@ -496,7 +586,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(persona.locator("li")).toHaveCount(2);
     await capture("04c-identity-filled", app);
     expect(cspErrors).toEqual([]);
-    await next.click();
+    await captureSequence("seq-wizard-step", app, () => next.click());
+    // Motion styles elements through the DOM style API: no <style> elements.
+    await expect(page.locator("style")).toHaveCount(0);
     await capture("04d-avatar-empty", app);
     await expect(page.getByText("No file chosen")).toHaveCount(0);
     for (const state of [
@@ -620,7 +712,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(
         chat.getByRole("button", { name: "Send message" }),
       ).toBeDisabled();
-      expect((await chat.boundingBox())?.y).toBe(0);
+      await expect.poll(async () => (await chat.boundingBox())?.y).toBe(0);
       await expect(divider).toHaveAttribute("aria-valuenow", "512");
       expect(cspErrors).toEqual([]);
     });
@@ -652,7 +744,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(divider).toHaveAttribute("aria-valuenow", "448");
     });
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
-    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await captureSequence("seq-cards", app, () =>
+      agents.getByRole("button", { name: "Agents", exact: true }).click(),
+    );
     const card = page
       .getByRole("main")
       .getByRole("region", { name: "Mira", exact: true });
@@ -697,6 +791,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .poll(async () => Math.round((await sidebar.boundingBox())?.width ?? 0))
       .toBe(48);
     await expectAgentsLayout(page.getByRole("main"));
+    await expect(page.locator("style")).toHaveCount(0);
     await capture("08-agents", app);
     await test.step("opens the same chat and width from the Agents list", async () => {
       await card.getByRole("button", { name: "Chat", exact: true }).click();
@@ -832,6 +927,22 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         );
         await expectAgentsLayout(reopened.getByRole("main"));
         await capture("11b-agents-5-narrow", app!);
+        // Opening the sidebar here drops a column: the cards glide over.
+        const rail = reopened.getByRole("complementary", {
+          name: "AgentOS sidebar",
+        });
+        await captureSequence("seq-cards-glide", app!, () =>
+          rail.getByRole("button", { name: "Expand sidebar" }).click(),
+        );
+        await expect(cards.first().locator("..")).toHaveCSS(
+          "grid-template-columns",
+          /^(?:[\d.]+px ){2}[\d.]+px$/,
+        );
+        await expectAgentsLayout(reopened.getByRole("main"));
+        await rail.getByRole("button", { name: "Collapse sidebar" }).click();
+        await expect
+          .poll(async () => Math.round((await rail.boundingBox())?.width ?? 0))
+          .toBe(48);
         await resize(1200);
       });
       await reopened

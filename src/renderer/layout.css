@@ -179,8 +179,8 @@
     color: var(--muted-foreground);
     font-size: 13px;
   }
+  /* The current step's background is the gliding highlight in wizard.tsx. */
   .step-item[aria-current] {
-    background: var(--accent);
     color: var(--foreground);
     font-weight: 600;
   }

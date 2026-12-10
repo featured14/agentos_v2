@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Lock } from "lucide-react";
+import { motion } from "motion/react";
 import { draft as validate, name, type Draft } from "../shared/draft";
 import {
   accepts,
@@ -11,6 +12,7 @@ import { AvatarStep, uploadAvatar, type AvatarSlots } from "./avatar-step";
 import type { AgentEdit, ChatAgent } from "../shared/shell";
 import { AccessStep, type PickedFolder } from "./access-step";
 import { IdentityStep, ReviewStep, RuntimeStep } from "./setup-fields";
+import { glide, Reveal, slide } from "./lib/motion";
 import { Button } from "./ui/controls";
 import { Badge } from "./ui/feedback";
 
@@ -96,6 +98,8 @@ export function Wizard({
   );
   const [folders, setFolders] = useState<PickedFolder[]>(edit?.folders ?? []);
   const [step, setStep] = useState(0);
+  // +1 going forward, -1 going back: the next step slides in from that side.
+  const [direction, setDirection] = useState(1);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -173,6 +177,7 @@ export function Wizard({
       return;
     }
     if (step < steps.length - 1) {
+      setDirection(1);
       setStep(step + 1);
       return;
     }
@@ -232,22 +237,40 @@ export function Wizard({
                 {steps.map(([label], index) => (
                   <li
                     key={label}
-                    className="step-item"
+                    className="step-item relative transition-colors duration-200"
                     aria-current={index === step ? "step" : undefined}
                   >
-                    <span className="step-index">
+                    {/* The highlight glides from step to step. */}
+                    {index === step && (
+                      <motion.span
+                        layoutId="wizard-step"
+                        aria-hidden="true"
+                        className="absolute inset-0 rounded-md bg-accent"
+                        transition={glide}
+                      />
+                    )}
+                    <span className="step-index relative transition-colors duration-200">
                       {index < step ? (
                         <Check aria-label="Completed" />
                       ) : (
                         index + 1
                       )}
                     </span>
-                    <span className="step-name">{label}</span>
+                    <span className="step-name relative">{label}</span>
                   </li>
                 ))}
               </ol>
             </nav>
-            <div className="form-page">
+            {/* Keyed by step: each step slides in from the side it comes
+                from. No exit animation, so nothing waits on the old step. */}
+            <motion.div
+              key={step}
+              className="form-page"
+              custom={direction}
+              variants={slide}
+              initial="enter"
+              animate="center"
+            >
               <header className="form-head stack">
                 <h2 id="step-title" ref={heading} tabIndex={-1}>
                   {edit && step === 4 ? "Review and save" : current[1]}
@@ -302,7 +325,7 @@ export function Wizard({
                   }
                 />
               )}
-              {error && (
+              <Reveal show={!!error}>
                 <p
                   id="setup-error"
                   className="fail small field-note"
@@ -310,8 +333,8 @@ export function Wizard({
                 >
                   {error}
                 </p>
-              )}
-            </div>
+              </Reveal>
+            </motion.div>
           </div>
           <footer className="wizard-footer row spread">
             <Button variant="ghost" disabled={busy || picking} onClick={cancel}>
@@ -324,6 +347,7 @@ export function Wizard({
                   disabled={busy || picking}
                   onClick={() => {
                     setError("");
+                    setDirection(-1);
                     setStep(step - 1);
                   }}
                 >

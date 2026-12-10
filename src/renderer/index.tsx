@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Bot, TriangleAlert } from "lucide-react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
 import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
 import { RuntimeSettings } from "./runtime-settings";
@@ -20,6 +21,7 @@ import { EmptyState, Notice } from "./ui/feedback";
 import { AgentsGrid } from "./agents-grid";
 import { Wizard } from "./wizard";
 import { trackHover } from "./lib/track-hover";
+import { fade, rise, Reveal, transition } from "./lib/motion";
 
 declare global {
   interface Window {
@@ -184,6 +186,15 @@ function App() {
   const settings = screen === "settings";
   const form = editResult?.id === editId ? editResult?.form : undefined;
   const editing = !!editId;
+  // One key per main view: AnimatePresence fades the old view out, then the
+  // new one in.
+  const view = agent
+    ? `agent:${agent.id}`
+    : editId
+      ? `edit:${editId}`
+      : typeof screen === "string"
+        ? screen
+        : "agents";
   const blocked =
     limited || listStatus !== "ready"
       ? "Resolve startup or registry failures before activating."
@@ -202,129 +213,172 @@ function App() {
         showAgents={() => setScreen("agents")}
         openAgent={setScreen}
       />
-      {agent ? (
-        <ChatLayout name={agent.name} showAgents={() => setScreen("agents")}>
-          <ChatPanel
-            key={agent.id}
-            agent={agent}
-            chat={chat}
-            openSettings={openSettings}
-          />
-        </ChatLayout>
-      ) : (
-        <SidebarInset className="min-w-0 overflow-hidden">
-          <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
-            <div className="flex min-w-0 flex-col gap-1">
-              <h1>
-                {editing
-                  ? "Edit agent"
-                  : adding
-                    ? "Add agent"
-                    : settings
-                      ? "Settings"
-                      : "Agents"}
-              </h1>
-              <p className="small muted">
-                {editing
-                  ? "Update this agent’s configuration."
-                  : adding
-                    ? "Set up a local chat agent."
-                    : settings
-                      ? "Manage this installation."
-                      : "Create and open local chat agents."}
-              </p>
-            </div>
-          </header>
-          {settings ? (
-            <RuntimeSettings state={runtimeState} load={loadRuntimes} />
-          ) : editing && !form ? (
-            <div className="p-4">
-              {form === null ? (
-                <div className="flex items-center gap-3" role="alert">
-                  This agent could not be loaded for editing.
-                  <Button variant="outline" onClick={() => setScreen("agents")}>
-                    Back to Agents
-                  </Button>
-                </div>
-              ) : (
-                <p role="status">Loading agent settings…</p>
-              )}
-            </div>
-          ) : adding || editing ? (
-            <Wizard
-              key={editId ?? "new"}
-              edit={form ?? undefined}
-              blocked={blocked}
-              runtimeState={runtimeState}
-              setWorking={setWorking}
-              cancel={() => setScreen("agents")}
-              activated={(entry) => {
-                setAgents((current) =>
-                  editing
-                    ? current.map((agent) =>
-                        agent.id === entry.id ? entry : agent,
-                      )
-                    : [...current, entry],
-                );
-                setEditResult(undefined);
-                setScreen(editing ? "agents" : entry);
-              }}
-            />
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.div
+          key={view}
+          data-view={view}
+          className="flex min-h-0 min-w-0 flex-1"
+          {...rise}
+        >
+          {agent ? (
+            <ChatLayout
+              name={agent.name}
+              showAgents={() => setScreen("agents")}
+            >
+              <ChatPanel
+                key={agent.id}
+                agent={agent}
+                chat={chat}
+                openSettings={openSettings}
+              />
+            </ChatLayout>
           ) : (
-            <div className="work-body">
-              {(limited || listStatus === "error") && (
-                <div className="m-4">
-                  <Notice icon={<TriangleAlert />} tone="warning" alert>
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <p>
-                        {listStatus === "error"
-                          ? "The agent registry is unavailable."
-                          : "Agent activation is unavailable until startup checks pass."}
-                      </p>
-                      <Button variant="outline" onClick={() => void retry()}>
-                        Retry checks
+            <SidebarInset className="min-w-0 overflow-hidden">
+              <header className="flex min-h-[70px] shrink-0 flex-wrap items-center justify-between gap-3 border-b px-8 py-3 max-[900px]:px-4">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <h1>
+                    {editing
+                      ? "Edit agent"
+                      : adding
+                        ? "Add agent"
+                        : settings
+                          ? "Settings"
+                          : "Agents"}
+                  </h1>
+                  <p className="small muted">
+                    {editing
+                      ? "Update this agent’s configuration."
+                      : adding
+                        ? "Set up a local chat agent."
+                        : settings
+                          ? "Manage this installation."
+                          : "Create and open local chat agents."}
+                  </p>
+                </div>
+              </header>
+              {settings ? (
+                <RuntimeSettings state={runtimeState} load={loadRuntimes} />
+              ) : editing && !form ? (
+                <div className="p-4">
+                  {form === null ? (
+                    <div className="flex items-center gap-3" role="alert">
+                      This agent could not be loaded for editing.
+                      <Button
+                        variant="outline"
+                        onClick={() => setScreen("agents")}
+                      >
+                        Back to Agents
                       </Button>
                     </div>
-                  </Notice>
+                  ) : (
+                    <p role="status">Loading agent settings…</p>
+                  )}
                 </div>
-              )}
-              {listStatus === "loading" ? (
-                <p className="m-4 text-muted-foreground" role="status">
-                  Loading agents…
-                </p>
-              ) : agents.length > 0 || readyAccount ? (
-                <AgentsGrid
-                  agents={agents}
-                  add={readyAccount ? () => setScreen("wizard") : undefined}
-                  edit={({ id }) => {
+              ) : adding || editing ? (
+                <Wizard
+                  key={editId ?? "new"}
+                  edit={form ?? undefined}
+                  blocked={blocked}
+                  runtimeState={runtimeState}
+                  setWorking={setWorking}
+                  cancel={() => setScreen("agents")}
+                  activated={(entry) => {
+                    setAgents((current) =>
+                      editing
+                        ? current.map((agent) =>
+                            agent.id === entry.id ? entry : agent,
+                          )
+                        : [...current, entry],
+                    );
                     setEditResult(undefined);
-                    setScreen({ editId: id });
+                    setScreen(editing ? "agents" : entry);
                   }}
-                  chat={setScreen}
                 />
               ) : (
-                <EmptyState
-                  title="Connect a runtime first"
-                  icon={
-                    <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
-                      <Bot aria-hidden="true" className="size-6" />
-                    </span>
-                  }
-                  action={
-                    <Button onClick={openSettings}>Connect a runtime</Button>
-                  }
-                >
-                  Connect and verify an account in Settings before adding your
-                  first agent.
-                </EmptyState>
+                <div className="work-body">
+                  <Reveal show={limited || listStatus === "error"}>
+                    <div className="m-4">
+                      <Notice icon={<TriangleAlert />} tone="warning" alert>
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <p>
+                            {listStatus === "error"
+                              ? "The agent registry is unavailable."
+                              : "Agent activation is unavailable until startup checks pass."}
+                          </p>
+                          <Button
+                            variant="outline"
+                            onClick={() => void retry()}
+                          >
+                            Retry checks
+                          </Button>
+                        </div>
+                      </Notice>
+                    </div>
+                  </Reveal>
+                  <AnimatePresence mode="wait" initial={false}>
+                    {listStatus === "loading" ? (
+                      <motion.p
+                        key="loading"
+                        className="m-4 text-muted-foreground"
+                        role="status"
+                        {...fade}
+                      >
+                        Loading agents…
+                      </motion.p>
+                    ) : agents.length > 0 || readyAccount ? (
+                      <AgentsGrid
+                        key="grid"
+                        agents={agents}
+                        add={
+                          readyAccount ? () => setScreen("wizard") : undefined
+                        }
+                        edit={({ id }) => {
+                          setEditResult(undefined);
+                          setScreen({ editId: id });
+                        }}
+                        chat={setScreen}
+                      />
+                    ) : (
+                      <motion.div
+                        key="empty"
+                        className="flex min-h-0 flex-1 flex-col"
+                        {...fade}
+                      >
+                        <EmptyState
+                          title="Connect a runtime first"
+                          icon={
+                            <span className="grid size-13 place-items-center rounded-lg border bg-popover text-primary">
+                              <Bot aria-hidden="true" className="size-6" />
+                            </span>
+                          }
+                          action={
+                            <Button onClick={openSettings}>
+                              Connect a runtime
+                            </Button>
+                          }
+                        >
+                          Connect and verify an account in Settings before
+                          adding your first agent.
+                        </EmptyState>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+                </div>
               )}
-            </div>
+            </SidebarInset>
           )}
-        </SidebarInset>
-      )}
+        </motion.div>
+      </AnimatePresence>
     </SidebarProvider>
   );
 }
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App />);
+// reducedMotion="user" follows the macOS Reduce Motion setting: Motion then
+// skips transform and layout animations and keeps the opacity fades.
+if (root)
+  createRoot(root).render(
+    <MotionConfig reducedMotion="user" transition={transition}>
+      <App />
+    </MotionConfig>,
+  );
