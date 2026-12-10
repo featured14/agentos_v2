@@ -54,13 +54,10 @@ export function createAvatarStore(
     },
     /** Reads it again; the old image stays on screen until the new one is in. */
     reload: (agentId: string) => fetch(agentId),
-    /** Drops the agent's image. `quiet` (for a deleted agent) leaves the
-     *  avatars still on screen as they are, so a leaving card keeps its image
-     *  while it animates out. */
-    forget(agentId: string, { quiet = false } = {}) {
+    forget(agentId: string) {
       latest.delete(agentId);
       const previous = urls.get(agentId);
-      if (urls.delete(agentId) && !quiet) notify();
+      if (urls.delete(agentId)) notify();
       if (previous) revoke(previous);
     },
   };

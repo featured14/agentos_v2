@@ -171,7 +171,8 @@ function App() {
     const index = list.findIndex((entry) => entry.id === id);
     const next = list[index + 1] ?? list[index - 1];
     setAgents(list.filter((entry) => entry.id !== id));
-    agentAvatars.forget(id, { quiet: true });
+    // Freed once the card has animated out: until then it shows the image.
+    setTimeout(() => agentAvatars.forget(id), 1000);
     // Focus moves to the neighbouring card, or to Add agent.
     requestAnimationFrame(() =>
       document

@@ -135,14 +135,3 @@ it("keeps the shown image when a new one can't be converted", async () => {
   expect(avatars.get("mira")).toBe("blob:1");
   expect(revoked).toEqual([]);
 });
-
-it("frees a deleted agent's image without redrawing the leaving avatars", async () => {
-  const { avatars, revoked, changes } = store(async () => png(1));
-  avatars.load("mira");
-  await settle();
-  changes.mockClear();
-  avatars.forget("mira", { quiet: true });
-  expect(changes).not.toHaveBeenCalled();
-  expect(revoked).toEqual(["blob:1"]);
-  expect(avatars.get("mira")).toBeUndefined();
-});
