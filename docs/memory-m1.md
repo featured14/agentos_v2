@@ -24,11 +24,11 @@ native session binding and are excluded from memory history tools. The renderer 
 
 ## Runtime bridge and permissions
 
-Only a prepared local turn receives the MCP configuration. Claude takes a
-strict inline `--mcp-config`. Codex takes a per-invocation
-`mcp_servers.agentos_memory` override. Both launch the same bundled stdio
-helper with a host-resolved Node executable (Node 22 or newer should be on the
-app's PATH). The helper forwards MCP requests to a listener on
+The memory tools are the `memory` family of the generic `agentos` tool bridge
+([tools.md](tools.md)). Only a prepared local turn receives the MCP
+configuration. Claude takes a strict inline `--mcp-config`. Codex takes a
+per-invocation `mcp_servers.agentos` override. Both launch the same bundled native stdio
+helper (`out/tools/agentos-mcp`, no Node needed). The helper forwards MCP requests to a listener on
 `127.0.0.1` using a random, per-turn bearer capability supplied in the
 environment. The listener runs in the agent's own host process, not in the
 Electron main process. It captures the host's immutable turn identity, rejects
@@ -37,11 +37,9 @@ engine and chat history through the kernel's agent services, bound to the
 agent. The capability is scoped to the
 turn, not to the individual helper process inside that turn's sandbox.
 
-The helper needs execute/read access to the resolved Node binary, its
-existing runtime dependencies, and read access to the bundled
-`out/memory/stdio.js`. It also needs the existing loopback outbound IP
-allowance. Seatbelt reopens only the two exact bridge files for read and denies
-writes. Nothing reopens the memory or chat database directories. The listener
+The helper links only libSystem. It needs read access to its own binary and
+the existing loopback outbound IP allowance. Seatbelt reopens only that exact
+file for read and denies writes. Nothing reopens the memory or chat database directories. The listener
 needs no public interface and the helper needs no inbound network allowance.
 QA should test both CLI configurations and a canary read/write under actual
 Seatbelt, in Workspace and Full modes, including denial of direct database

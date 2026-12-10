@@ -1,5 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { bridge } from "../src/memory/bridge";
+import { memoryTools } from "../src/memory/tools";
+import { bridge } from "../src/tools/bridge";
+import { ToolCatalogue } from "../src/tools/catalogue";
+import { clockTools } from "../src/tools/clock";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -68,27 +71,78 @@ describe.each(["claude", "codex"] as const)(
       ).toEqual(result);
     });
 
+    const who = () => ({
+      agentId: randomUUID(),
+      turnId: randomUUID(),
+      session: randomUUID(),
+      runtime,
+      model: turn.model,
+      origin: "user" as const,
+      grants: [],
+    });
+    const toolBridge = { command: resolve("out/tools/agentos-mcp") };
+    const memoryNames = [
+      "memory_search",
+      "memory_get",
+      "memory_save",
+      "memory_update",
+      "memory_forget",
+      "memory_proposals",
+      "history_search",
+      "history_get",
+    ];
+
+    it("lists and calls the core now tool through the agentos bridge with no grants", async () => {
+      const call = vi.fn();
+      const catalogue = new ToolCatalogue()
+        .register(clockTools())
+        .register(memoryTools({ call }, async () => []));
+      const broker = await bridge(catalogue, {
+        who: who(),
+        families: new Set(),
+      });
+      try {
+        const events: TurnEvent[] = [];
+        expect(
+          await adapter.run(
+            {
+              ...turn,
+              prompt: "tools-contract",
+              env: { ...broker.env, AGENTOS_EXPECT_TOOLS: "now" },
+              toolBridge,
+            },
+            (event) => events.push(event),
+          ),
+        ).toMatchObject({ text: "Hello world" });
+        // The same trace entry on every runtime.
+        for (const phase of ["started", "completed"])
+          expect(events).toContainEqual({
+            type: "activity",
+            id: "now",
+            kind: "mcp__agentos__now",
+            phase,
+          });
+        expect(call).not.toHaveBeenCalled();
+      } finally {
+        broker.close();
+      }
+    });
+
     it("attaches the same authenticated stdio memory tools", async () => {
       const call = vi.fn().mockResolvedValue({ hits: [{ title: "canary" }] });
+      const catalogue = new ToolCatalogue()
+        .register(clockTools())
+        .register(memoryTools({ call }, async () => []));
       const broker = await bridge(
-        { call },
-        {
-          agentId: randomUUID(),
-          turnId: randomUUID(),
-          session: randomUUID(),
-          runtime,
-          model: turn.model,
-          origin: "user",
-          grants: [],
-        },
-        async () => [],
+        catalogue,
+        { who: who(), families: new Set(["memory"]) },
         ["private-canary"],
       );
       try {
-        const denied = await fetch(broker.env.AGENTOS_MEMORY_URL, {
+        const denied = await fetch(broker.env.AGENTOS_TOOLS_URL, {
           method: "POST",
           headers: {
-            Authorization: "Bearer " + broker.env.AGENTOS_MEMORY_TOKEN,
+            Authorization: "Bearer " + broker.env.AGENTOS_TOOLS_TOKEN,
           },
           body: JSON.stringify({
             jsonrpc: "2.0",
@@ -110,19 +164,19 @@ describe.each(["claude", "codex"] as const)(
         });
         expect(call).not.toHaveBeenCalled();
         expect(
-          (await fetch(broker.env.AGENTOS_MEMORY_URL, { method: "POST" }))
+          (await fetch(broker.env.AGENTOS_TOOLS_URL, { method: "POST" }))
             .status,
         ).toBe(404);
         expect(
           await adapter.run(
             {
               ...turn,
-              prompt: "memory-contract",
-              env: broker.env,
-              memoryBridge: {
-                command: process.execPath,
-                script: resolve("out/memory/stdio.js"),
+              prompt: "tools-contract",
+              env: {
+                ...broker.env,
+                AGENTOS_EXPECT_TOOLS: ["now", ...memoryNames].join(","),
               },
+              toolBridge,
             },
             () => {},
           ),

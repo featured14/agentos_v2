@@ -139,7 +139,8 @@ function kernel({
       tempDir: tmpdir(),
       executableDirs: [],
       workspaceRoot: root,
-      ...(memory && { memoryScript: resolve("out/memory/stdio.js") }),
+      toolHelper: resolve("out/tools/agentos-mcp"),
+      ...(memory && { memory: true }),
     }),
     host: agentServices({ storage, runtimes: { chatLaunch }, memory }),
   });
@@ -522,13 +523,13 @@ it("serves the memory tool bridge from the agent process through kernel memory",
   const k = kernel({ enabled: new Set([agentId]), memory });
   try {
     const turnId = randomUUID();
-    await k.send({ agentId, turnId, prompt: "memory-contract" });
-    // The fixture CLI called memory_search through the stdio shim and the
-    // agent process's bridge, and asserted the reply carried "canary".
+    await k.send({ agentId, turnId, prompt: "tools-contract" });
+    // The fixture CLI called now and memory_search through the stdio helper
+    // and the agent process's bridge.
     expect(k.events(agentId, turnId).at(-1)).toMatchObject({ type: "final" });
     expect(memory.recall).toHaveBeenCalledWith(
       expect.objectContaining({ agentId, turnId }),
-      "memory-contract",
+      "tools-contract",
       "",
     );
     expect(memory.call).toHaveBeenCalledWith({

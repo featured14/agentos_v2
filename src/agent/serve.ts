@@ -28,7 +28,7 @@ export const seatbelt = (chat: ChatSettings): SandboxPrepare =>
 /**
  * The agent host: one Node-mode process per main agent, leader of its own
  * process group. It runs the agent's chat turns (runtime CLI, output parsing,
- * recall, the memory tool bridge) and its subagent run queue. Storage,
+ * recall, the `agentos` tool bridge) and its subagent run queue. Storage,
  * credentials and the memory engine stay with the kernel and are reached
  * through `HostRequest`s on the private IPC bus.
  */
@@ -188,10 +188,12 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           await runTurn({
             agentId: settings.agentId,
             request: request.request,
-            services,
+            services: settings.memory
+              ? services
+              : { ...services, memory: undefined },
             sandbox: request.sandbox ? chat.sandbox : undefined,
             workspaceRoot: settings.workspaceRoot,
-            memoryScript: settings.memoryScript,
+            toolHelper: settings.toolHelper,
             signal: current.abort.signal,
             emit: events.emit,
           });

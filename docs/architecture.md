@@ -9,7 +9,7 @@ React shell → sandboxed preload → Electron kernel (main process)
                                      │     └─ embedder child (nice 10)
                                      └─ process supervisor
                                           ├─ IPC → agent host A (POSIX group A)
-                                          │         ├─ chat turns, recall, memory MCP bridge
+                                          │         ├─ chat turns, recall, agentos MCP bridge
                                           │         ├─ runtime CLI (own group, reported to kernel)
                                           │         └─ subagent run children
                                           └─ IPC → agent host B (POSIX group B) …
@@ -34,7 +34,7 @@ readiness and that the agent is an enabled main agent, starts its host if
 needed, and forwards the turn (`turn.start`, with whether the Seatbelt check
 passed). The host (`src/agent/serve.ts`, `src/agent/chat-turn.ts`) resolves
 the agent's definition, session and workspace, injects recall, serves the
-memory MCP listener, spawns the runtime CLI through the Seatbelt launcher,
+`agentos` MCP listener (see [tools.md](tools.md)), spawns the runtime CLI through the Seatbelt launcher,
 parses its output and saves the turn. Stream deltas are coalesced in the host
 (30 ms or 4 KiB) before they cross to the kernel, which relays every event to
 the window unchanged. `shell:chat-interrupt` becomes `turn.cancel`.

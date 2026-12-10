@@ -8,7 +8,7 @@ import {
   type SandboxPrepare,
   type TurnServices,
 } from "../src/agent/chat-turn";
-import * as memoryBridge from "../src/memory/bridge";
+import * as toolBridge from "../src/tools/bridge";
 import type { TurnEvent } from "../src/shared/chat";
 
 const cli = resolve("tests/fixtures/runtime-chat/cli.mjs");
@@ -63,7 +63,7 @@ async function turn(
     sandbox?: SandboxPrepare;
     signal?: AbortSignal;
     workspaceRoot?: string;
-    memoryScript?: string;
+    toolHelper?: string;
     noMemory?: boolean;
     onEvent?: (event: TurnEvent) => void;
   } = {},
@@ -81,7 +81,7 @@ async function turn(
     services,
     sandbox: "sandbox" in options ? options.sandbox : nodeSandbox(),
     workspaceRoot: options.workspaceRoot ?? process.cwd(),
-    memoryScript: options.memoryScript,
+    toolHelper: options.toolHelper,
     signal: options.signal ?? new AbortController().signal,
     emit: (event) => {
       events.push(event);
@@ -245,9 +245,9 @@ it("gives each agent its own workspace, binding and session", async () => {
   }
 });
 
-it("prepends recall, rebinds the first turn log, closes the bridge and skips memory for opt-out", async () => {
+it("prepends recall, rebinds the first turn log, closes the bridge and keeps only core tools for opt-out", async () => {
   const cwd = await realpath(process.cwd());
-  const bridge = vi.spyOn(memoryBridge, "bridge");
+  const bridge = vi.spyOn(toolBridge, "bridge");
   const prompt = "What did we decide about that one?";
   const recalled = {
     query: prompt,
@@ -266,10 +266,11 @@ it("prepends recall, rebinds the first turn log, closes the bridge and skips mem
     { text: "The prior answer.", prompt: "Earlier question" },
   ] as Awaited<ReturnType<TurnServices["history"]>>);
   services.memory = memory as unknown as TurnServices["memory"];
-  const prepare = vi.fn<SandboxPrepare>(async ({ env, bridgeFiles }) => ({
+  let recalls = true;
+  const prepare = vi.fn<SandboxPrepare>(async ({ env }) => ({
     env: {
       ...env,
-      AGENTOS_EXPECT_PROMPT: bridgeFiles ? recalled.prompt + prompt : prompt,
+      AGENTOS_EXPECT_PROMPT: recalls ? recalled.prompt + prompt : prompt,
     },
     launch: ({ bin, args }) => ({
       bin: process.execPath,
@@ -281,7 +282,7 @@ it("prepends recall, rebinds the first turn log, closes the bridge and skips mem
     const first = await turn(services, prompt, {
       agentId,
       sandbox: prepare,
-      memoryScript: resolve("out/memory/stdio.js"),
+      toolHelper: resolve("out/tools/agentos-mcp"),
     });
     expect(memory.recall).toHaveBeenCalledWith(
       expect.objectContaining({ agentId, turnId: first.turnId }),
@@ -289,12 +290,13 @@ it("prepends recall, rebinds the first turn log, closes the bridge and skips mem
       "The prior answer.",
     );
     expect(bridge).toHaveBeenCalledTimes(1);
-    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(2);
+    expect(bridge.mock.calls[0]![1].families).toEqual(new Set(["memory"]));
+    expect(prepare.mock.calls[0]![0].bridgeFiles).toHaveLength(1);
     const broker = await bridge.mock.results[0]!.value;
     await expect(
-      fetch(broker.env.AGENTOS_MEMORY_URL, {
+      fetch(broker.env.AGENTOS_TOOLS_URL, {
         method: "POST",
-        headers: { Authorization: "Bearer " + broker.env.AGENTOS_MEMORY_TOKEN },
+        headers: { Authorization: "Bearer " + broker.env.AGENTOS_TOOLS_TOKEN },
       }),
     ).rejects.toThrow();
     expect(memory.call).toHaveBeenNthCalledWith(2, {
@@ -307,16 +309,19 @@ it("prepends recall, rebinds the first turn log, closes the bridge and skips mem
       value: recalled,
     });
 
+    recalls = false;
     await turn(services, prompt, {
       agentId,
       sandbox: prepare,
-      memoryScript: resolve("out/memory/stdio.js"),
+      toolHelper: resolve("out/tools/agentos-mcp"),
       noMemory: true,
     });
     expect(memory.recall).toHaveBeenCalledTimes(1);
     expect(services.history).toHaveBeenCalledTimes(1);
-    expect(bridge).toHaveBeenCalledTimes(1);
-    expect(prepare.mock.calls[1]![0].bridgeFiles).toBeUndefined();
+    // The clock is core: the opted-out turn still gets a bridge, without memory.
+    expect(bridge).toHaveBeenCalledTimes(2);
+    expect(bridge.mock.calls[1]![1].families).toEqual(new Set());
+    expect(prepare.mock.calls[1]![0].bridgeFiles).toHaveLength(1);
     expect(services.session.mock.calls[1]![0]).not.toBe(
       services.session.mock.calls[0]![0],
     );
@@ -329,4 +334,26 @@ it("prepends recall, rebinds the first turn log, closes the bridge and skips mem
   } finally {
     bridge.mockRestore();
   }
+});
+
+it("serves the core now tool to an agent without memory and records the call in the turn's trace", async () => {
+  const cwd = await realpath(process.cwd());
+  const services = servicesFor({ folders: [{ path: cwd }] });
+  services.launch.mockResolvedValue({
+    bin: cli,
+    env: { AGENTOS_EXPECT_TOOLS: "now" },
+  });
+  const { events } = await turn(services, "tools-contract", {
+    toolHelper: resolve("out/tools/agentos-mcp"),
+  });
+  expect(events.at(-1)).toEqual({ type: "final", text: "Hello world" });
+  expect(services.save).toHaveBeenCalledWith(
+    expect.objectContaining({
+      turn: expect.objectContaining({
+        activities: expect.arrayContaining([
+          { id: "now", kind: "mcp__agentos__now", phase: "completed" },
+        ]),
+      }),
+    }),
+  );
 });
