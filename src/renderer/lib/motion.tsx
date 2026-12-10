@@ -1,6 +1,7 @@
 import {
   AnimatePresence,
   motion,
+  PresenceContext,
   useIsPresent,
   type HTMLMotionProps,
   type Target,
@@ -132,6 +133,19 @@ export const slide: Variants = {
 export function Presence(props: HTMLMotionProps<"div">) {
   const present = useIsPresent();
   return <motion.div inert={!present} {...props} />;
+}
+
+/** A whole view that cross-fades with the next one. Its exit is only its own
+ *  fade: the motion elements inside don't join it (an empty presence
+ *  context), so nothing in a busy view can hold it on screen after it left. */
+export function View({ children, ...props }: HTMLMotionProps<"div">) {
+  return (
+    <Presence {...props}>
+      <PresenceContext.Provider value={null}>
+        {children as ReactNode}
+      </PresenceContext.Provider>
+    </Presence>
+  );
 }
 
 /** An AnimatePresence child that opens and folds with `reveal`. With Reduce

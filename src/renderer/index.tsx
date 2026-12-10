@@ -31,6 +31,7 @@ import {
   Reveal,
   stack,
   transition,
+  View,
 } from "./lib/motion";
 import { cn } from "./lib/utils";
 
@@ -307,7 +308,7 @@ function App() {
         )}
       >
         <AnimatePresence initial={false}>
-          <Presence
+          <View
             key={`${view}#${visit.count}`}
             data-view={view}
             className={cn("flex min-h-0 min-w-0", layer)}
@@ -434,7 +435,7 @@ function App() {
                 )}
               </SidebarInset>
             )}
-          </Presence>
+          </View>
         </AnimatePresence>
       </div>
       <AnimatePresence
