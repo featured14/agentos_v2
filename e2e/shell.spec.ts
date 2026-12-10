@@ -162,6 +162,8 @@ const coverage = {
 };
 
 test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
+  // Settled screenshots and transition frame sequences need more than 30 s.
+  test.setTimeout(60_000);
   const directory = await mkdtemp(join(tmpdir(), "agentos-shell-"));
   let app: ElectronApplication | undefined;
   async function capture(name: string, instance: ElectronApplication) {
