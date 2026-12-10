@@ -70,6 +70,15 @@ it("keeps the protection and service rules in full access", () => {
   expect(profile).not.toContain("(?");
   expect(profile).toContain('global-name "com.apple.windowserver.active"');
   expect(profile).not.toContain('global-name "com.apple.securityd"');
+  // securityd serves system trust anchors for TLS; the keychain files and
+  // the data protection keychain (secd) stay closed.
+  expect(profile).toContain('(global-name "com.apple.SecurityServer")');
+  expect(profile).not.toMatch(
+    /global-name "com[.]apple[.](secd|securityd[.]xpc)"/,
+  );
+  expect(profile).toContain(
+    '(deny file-read* file-write* file-link (subpath "/app/data") (subpath "/Users/test/Library/Keychains")',
+  );
   expect(profile).toContain('(allow network-outbound (remote ip "*:*")');
   expect(profile).not.toContain("allow network-inbound");
 });
@@ -108,6 +117,8 @@ async function fixture() {
       bare,
       realSsh,
       join(root, ".git"),
+      join(root, "Library", "Keychains"),
+      join(root, "Library", "Preferences"),
     ].map((path) => mkdir(path, { recursive: true })),
   );
   const control = join(data, "settings.json");
@@ -202,6 +213,9 @@ it("wraps the executable and scopes state and Git metadata", async () => {
     expect(forged).not.toContain(f.hostGit);
     const state = join(f.data, "runtime-turns", "selected", "account");
     expect(env.CODEX_HOME).toBe(state);
+    // Claude Code's own temp folder follows the agent's private TMPDIR.
+    expect(env.TMPDIR).toBe(join(state, "tmp"));
+    expect(env.CLAUDE_CODE_TMPDIR).toBe(env.TMPDIR);
     const copy = join(state, "auth.json");
     expect((await lstat(copy)).isFile()).toBe(true);
     expect(await readFile(copy, "utf8")).toBe("fixture credential");
@@ -246,6 +260,10 @@ it.skipIf(!available).each([false, true])(
         fs.writeFileSync(path.join(p.work, "ok"), "ok");
         fs.writeFileSync(path.join(process.env.HOME, "session"), "ok");
         fs.writeFileSync(path.join(process.env.TMPDIR, "scratch"), "ok");
+        fs.writeFileSync(path.join(process.env.CLAUDE_CODE_TMPDIR, "claude"), "ok");
+        // Trust anchors come through securityd; keychain files stay closed.
+        denied(() => fs.readFileSync("/Library/Keychains/System.keychain"));
+        denied(() => fs.readdirSync(path.join(p.root, "Library", "Keychains")));
         fs.writeFileSync(process.env.xcrun_db, "ok");
         const copy = path.join(process.env.CODEX_HOME, "auth.json");
         assert.equal(fs.readFileSync(copy, "utf8"), "fixture credential");
@@ -291,6 +309,8 @@ it.skipIf(!available).each([false, true])(
         denied(() => fs.readFileSync(path.join(p.realSsh, "id")));
         denied(() => fs.readFileSync(path.join(p.root, ".ssh", "id")));
         denied(() => fs.writeFileSync(path.join(p.root, ".gitconfig"), "no"));
+        denied(() => fs.writeFileSync(path.join(p.root, "Library", "Preferences", "com.apple.security.plist"), "no"));
+        denied(() => fs.renameSync(path.join(p.root, "Library", "Preferences"), path.join(p.root, "moved")));
         denied(() => fs.writeFileSync(path.join(p.root, "dotfiles", "gitconfig"), "no"));
         // Locations the host executes from outside the sandbox.
         denied(() => fs.writeFileSync(path.join(p.hostBin, "claude"), "no"));
