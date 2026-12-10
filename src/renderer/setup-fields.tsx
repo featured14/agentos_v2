@@ -1,15 +1,22 @@
-import { Lock } from "lucide-react";
-import { useId, useState } from "react";
+import { Bot, Lock } from "lucide-react";
+import { useState } from "react";
 import { colors, hex, runtimes, type Draft } from "../shared/draft";
-import { Button, Field, Input, Textarea } from "./ui/controls";
+import { Button, Field, Input } from "./ui/controls";
 import { Choice, ModelFields } from "./model-fields";
 import {
   initialSelection,
   type Account,
   type RuntimeState,
 } from "../shared/runtimes";
-import { Avatar, Notice } from "./ui/feedback";
+import { Avatar, Notice, agentColour } from "./ui/feedback";
 import type { PickedFolder } from "./access-step";
+
+import {
+  Avatar as PreviewAvatar,
+  AvatarFallback,
+} from "./components/ui/avatar";
+import { PersonaEditor } from "./persona-editor";
+import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 
 type Update = (patch: Partial<Draft>) => void;
 function ColourPicker({
@@ -19,12 +26,11 @@ function ColourPicker({
   value: Draft["color"];
   change(color: Draft["color"]): void;
 }) {
-  const id = useId();
   const actual = colors[value as keyof typeof colors] ?? value;
   const [custom, setCustom] = useState<string>(actual);
   return (
-    <fieldset className="colour-field stack">
-      <legend>Agent colour</legend>
+    <fieldset className="flex min-w-0 flex-col gap-2">
+      <legend className="mb-2 text-sm font-medium">Agent colour</legend>
       <div className="row">
         {Object.entries(colors).map(([label, color]) => (
           <Button
@@ -45,44 +51,24 @@ function ColourPicker({
             />
           </Button>
         ))}
-        <Button
-          variant="outline"
-          popoverTarget={id}
-          onClick={() => setCustom(actual)}
-        >
-          Custom
-        </Button>
       </div>
-      <div id={id} popover="auto" className="colour-popover stack">
-        <Field label="Choose a colour">
-          {(field) => (
-            <input
-              id={field}
-              type="color"
-              value={hex.safeParse(custom).success ? custom : actual}
-              onChange={(event) => setCustom(event.currentTarget.value)}
-            />
-          )}
-        </Field>
-        <Field label="Hex colour">
-          {(field) => (
-            <Input
-              id={field}
-              value={custom}
-              maxLength={7}
-              onChange={(event) => setCustom(event.currentTarget.value)}
-            />
-          )}
-        </Field>
-        <Button
-          popoverTarget={id}
-          popoverTargetAction="hide"
-          disabled={!hex.safeParse(custom).success}
-          onClick={() => change(custom.toLowerCase())}
-        >
-          Apply colour
-        </Button>
-      </div>
+      <Field label="Hex colour">
+        {(field) => (
+          <Input
+            id={field}
+            className="w-28 font-mono"
+            value={custom}
+            maxLength={7}
+            spellCheck={false}
+            aria-invalid={!hex.safeParse(custom).success}
+            onChange={(event) => {
+              const next = event.currentTarget.value;
+              setCustom(next);
+              if (hex.safeParse(next).success) change(next.toLowerCase());
+            }}
+          />
+        )}
+      </Field>
     </fieldset>
   );
 }
@@ -98,7 +84,15 @@ export function IdentityStep({
 }) {
   return (
     <div className="stack">
-      <div className="fields">
+      <div className="flex flex-wrap items-start gap-3">
+        <PreviewAvatar size="lg" aria-hidden="true">
+          <AvatarFallback
+            className="text-background"
+            style={{ backgroundColor: agentColour(draft.color) }}
+          >
+            <Bot className="size-5" />
+          </AvatarFallback>
+        </PreviewAvatar>
         <Field label="Name">
           {(id) => (
             <Input
@@ -123,14 +117,11 @@ export function IdentityStep({
         help="The persona shapes behaviour. It cannot grant permissions."
       >
         {(id, help) => (
-          <Textarea
+          <PersonaEditor
             id={id}
-            aria-describedby={help}
-            maxLength={8000}
-            rows={3}
+            help={help}
             value={draft.persona}
-            placeholder="Describe how this agent should work."
-            onChange={(e) => update({ persona: e.currentTarget.value })}
+            change={(persona) => update({ persona })}
           />
         )}
       </Field>
@@ -161,8 +152,9 @@ export function RuntimeStep({
   }
   return (
     <div className="stack">
-      <div className="fields">
+      <div className="grid grid-cols-2 gap-3">
         <Choice
+          inline
           label="Runtime"
           value={draft.runtime}
           options={Object.entries(runtimes)
@@ -174,6 +166,7 @@ export function RuntimeStep({
           }}
         />
         <Choice
+          inline
           label="Account"
           value={current?.id ?? ""}
           options={candidates.map((a) => ({ id: a.id, label: a.label }))}
@@ -181,6 +174,7 @@ export function RuntimeStep({
         />
       </div>
       <ModelFields
+        inline
         models={current?.models ?? []}
         choice={draft}
         change={update}
@@ -220,9 +214,16 @@ export function ReviewStep({
           ],
           [
             "Persona",
-            <span className="persona">
-              {draft.persona || "No custom persona"}
-            </span>,
+            <div
+              className={`${markdownStyles} min-w-0 break-words`}
+              aria-label="Persona preview"
+            >
+              {draft.persona ? (
+                <SafeMarkdown>{draft.persona}</SafeMarkdown>
+              ) : (
+                "No custom persona"
+              )}
+            </div>,
           ],
           [
             "Runtime",

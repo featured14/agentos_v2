@@ -16,6 +16,11 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+const avatarImage = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMIurEXAANnAegN//rlAAAAAElFTkSuQmCC",
+  "base64",
+);
+
 // Two generated 16×16 VP8 frames. No external video asset is needed by QA.
 const avatarClip = Buffer.from(
   "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAIWEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggIA7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDBXQYxMYXZmNjEuNy4xMDBEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIern+FjCJSe2cgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QdzWUA4JCwgRC6gRCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAwc3PWY8CLY8WIern+FjCJSe1nyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z12OeBAKO8gQAAgLACAJ0BKhAAEAAARwiFhYiFhIgCAgJ1qgP4Agz9KAD+/00S//xYV/FhX8WFf/FhX/z8zu3F/OYAo5WBAfQAsQEABRCsABgAGFgv9AAIAAAcU7trkbuPs4EAt4r3gQHxggGj8IED",
@@ -89,6 +94,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
   try {
     app = await launch(directory);
     const page = await app.firstWindow();
+    const cspErrors: string[] = [];
+    page.on("console", (message) => {
+      if (
+        message.type() === "error" &&
+        /content.security.policy/i.test(message.text())
+      ) {
+        cspErrors.push(message.text());
+      }
+    });
     await expectBackground(app);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(
@@ -275,9 +289,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     ).toHaveCount(0);
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "No agents yet" }),
-    ).toBeVisible();
+    await expect(addAgent).toBeVisible();
     await expect(addAgent).toHaveCount(1);
     const versionFile = join(directory, "codex-version");
     await writeFile(versionFile, "error");
@@ -306,9 +318,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(
-      page.getByRole("heading", { name: "No agents yet" }),
-    ).toBeVisible();
+    await expect(addAgent).toBeVisible();
+    cspErrors.length = 0;
     await addAgent.click();
     await expect(
       page.getByRole("heading", { name: "Set the identity" }),
@@ -318,9 +329,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .toBe(48);
     await capture("04-identity", app);
     await expect(page.getByText("Step 1 of 5")).toBeVisible();
-    await expect(
-      page.getByRole("textbox", { name: "Persona prompt (optional)" }),
-    ).toHaveValue("");
+    const persona = page.getByRole("textbox", {
+      name: "Persona prompt (optional)",
+    });
+    await expect(persona).toBeEmpty();
+    await expect(page.locator("style[data-tiptap-style]")).toHaveCount(0);
     const next = page.getByRole("button", { name: "Continue", exact: true });
     await next.click();
     await expect(page.getByRole("alert")).toHaveText(
@@ -331,19 +344,34 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByRole("button", { name: "Blue", exact: true }),
     ).toHaveAttribute("aria-pressed", "true");
-    await page.getByRole("button", { name: "Custom", exact: true }).click();
     await page.getByRole("textbox", { name: "Hex colour" }).fill("#abcdef");
-    await page.getByRole("button", { name: "Apply colour" }).click();
+    await expect(
+      page.locator('[data-slot="avatar-fallback"]').last(),
+    ).toHaveCSS("background-color", "rgb(171, 205, 239)");
+    await persona.click();
+    await page.getByRole("button", { name: "Bold", exact: true }).click();
+    await page.keyboard.type("Work carefully");
+    await expect(persona.locator("strong")).toHaveText("Work carefully");
+    expect(cspErrors).toEqual([]);
     await next.click();
     for (const state of [
+      "Static image",
       "Idle",
       "Thinking",
       "Working",
       "Speaking",
       "Listening",
     ])
-      await expect(page.getByLabel(`Upload ${state} video`)).toBeVisible();
-    await page.getByLabel("Upload Listening video").setInputFiles({
+      await expect(page.getByLabel(state, { exact: true })).toBeVisible();
+    await page.getByLabel("Static image", { exact: true }).setInputFiles({
+      name: "avatar.png",
+      mimeType: "image/png",
+      buffer: avatarImage,
+    });
+    await expect(
+      page.getByRole("img", { name: "Static image preview" }),
+    ).toBeVisible();
+    await page.getByLabel("Listening", { exact: true }).setInputFiles({
       name: "listening.webm",
       mimeType: "video/webm",
       buffer: avatarClip,
@@ -357,6 +385,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       exact: true,
     });
     await expect(runtime).toHaveText("Codex");
+    await expect(runtime).toHaveAttribute("data-size", "sm");
     await runtime.click();
     await expect(page.getByRole("option", { name: "Claude Code" })).toHaveCount(
       0,
@@ -384,18 +413,12 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await capture("05-access", app);
     await next.click();
     await expect(page.getByText("Step 5 of 5")).toBeVisible();
-    await expect(page.getByText("No custom persona")).toBeVisible();
+    await expect(
+      page.locator('[aria-label="Persona preview"] strong'),
+    ).toHaveText("Work carefully");
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
-    const cspErrors: string[] = [];
-    page.on("console", (message) => {
-      if (
-        message.type() === "error" &&
-        /content.security.policy/i.test(message.text())
-      ) {
-        cspErrors.push(message.text());
-      }
-    });
+    cspErrors.length = 0;
     await page.getByRole("button", { name: "Activate", exact: true }).click();
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
     await expect(
@@ -407,6 +430,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     expect(
       await readFile(join(avatars, agentIds[0] ?? "", "listening.webm")),
     ).toEqual(avatarClip);
+    expect(
+      await readFile(join(avatars, agentIds[0] ?? "", "static.png")),
+    ).toEqual(avatarImage);
     const chat = page.getByRole("region", { name: "Conversation with Mira" });
     const divider = page.getByRole("separator", { name: "Resize chat panel" });
     await test.step("shows the headerless right-hand chat and its empty state", async () => {
@@ -450,9 +476,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
-    await expect(
-      page.getByRole("main").getByRole("button", { name: /Mira/ }),
-    ).toBeVisible();
+    const card = page
+      .getByRole("main")
+      .getByRole("region", { name: "Mira", exact: true });
+    await expect(card).toBeVisible();
+    await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     await expect(addAgent).toHaveCount(1);
     await page.mouse.move(600, 400);
     await expect
@@ -460,13 +488,44 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .toBe(48);
     await capture("08-agents", app);
     await test.step("opens the same chat and width from the Agents list", async () => {
-      await page
-        .getByRole("main")
-        .getByRole("button", { name: /Mira/ })
-        .click();
+      await card.getByRole("button", { name: "Chat", exact: true }).click();
       await expect(chat).toBeVisible();
       await expect(divider).toHaveAttribute("aria-valuenow", "448");
     });
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    cspErrors.length = 0;
+    await card.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Edit agent" }),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("textbox", { name: "Name", exact: true }),
+    ).toHaveValue("Mira");
+    await expect(page.getByRole("textbox", { name: "Hex colour" })).toHaveValue(
+      "#abcdef",
+    );
+    await page.getByRole("textbox", { name: "Hex colour" }).fill("#13579b");
+    await expect(persona.locator("strong")).toHaveText("Work carefully");
+    await next.click();
+    await expect(
+      page.getByRole("img", { name: "Static image preview" }),
+    ).toBeVisible();
+    await next.click();
+    await next.click();
+    await expect(permission).toHaveText("Read & write");
+    await next.click();
+    await expect(page.getByText("#13579b", { exact: false })).toBeVisible();
+    await expect(
+      page.locator('[aria-label="Persona preview"] strong'),
+    ).toHaveText("Work carefully");
+    await page
+      .getByRole("button", { name: "Save changes", exact: true })
+      .click();
+    await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
+    expect(await readdir(avatars)).toHaveLength(2);
+    expect(cspErrors).toEqual([]);
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expectBackground(app);
     await app.close();
     app = await launch(directory);

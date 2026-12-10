@@ -10,6 +10,8 @@ export const channels = {
   retry: "shell:retry",
   agents: "shell:agents",
   folder: "shell:folder",
+  agentEdit: "shell:agent-edit",
+  avatarRead: "shell:avatar-read",
   avatarStage: "shell:avatar-stage",
   avatarDiscard: "shell:avatar-discard",
   activate: "shell:activate",
@@ -39,7 +41,19 @@ export interface ChatAgent {
   name: string;
   runtime?: Draft["runtime"];
   color?: Draft["color"];
+  effort?: Draft["effort"];
+  staticAvatar?: boolean;
 }
+
+export type AgentEdit = {
+  draft: Omit<Draft, "revisionId">;
+  folders: (Folder & { mode: Draft["folders"][number]["mode"] })[];
+};
+
+export type AvatarAsset = {
+  bytes: Uint8Array<ArrayBuffer>;
+  ext: (typeof avatarExt.options)[number];
+};
 
 export type Activation = { agent: ChatAgent } | { error: string };
 
@@ -50,6 +64,11 @@ export interface Shell {
   retry(): Promise<void>;
   agents(): Promise<ChatAgent[]>;
   folder(): Promise<Folder | null>;
+  agentEdit(id: string): Promise<AgentEdit | null>;
+  avatarRead(
+    id: string,
+    state: (typeof avatarState.options)[number],
+  ): Promise<AvatarAsset | null>;
   avatarStage(input: {
     state: (typeof avatarState.options)[number];
     ext: (typeof avatarExt.options)[number];
