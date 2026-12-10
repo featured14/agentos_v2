@@ -59,7 +59,7 @@ async function seed(page: Page) {
       args: {
         title: "Review designs before building",
         content: "Show a clickable proposal first.",
-        kind: "decision",
+        kind: "fact",
       },
     });
     return agentId;
