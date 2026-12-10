@@ -1,5 +1,20 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { imageExt, imageMime, type avatarState } from "../shared/draft";
+import { createAvatarStore } from "./avatar-store";
+import type { AvatarAsset, ChatAgent } from "../shared/shell";
+
+function assetUrl(file: AvatarAsset) {
+  const image = imageExt.safeParse(file.ext);
+  return URL.createObjectURL(
+    new Blob([file.bytes], {
+      type: image.success
+        ? imageMime[image.data]
+        : file.ext === "webm"
+          ? "video/webm"
+          : "video/mp4",
+    }),
+  );
+}
 
 export function useAvatarAsset(
   agentId: string | undefined,
@@ -14,16 +29,7 @@ export function useAvatarAsset(
       .avatarRead(agentId, state)
       .then((file) => {
         if (!live || !file) return;
-        const image = imageExt.safeParse(file.ext);
-        url = URL.createObjectURL(
-          new Blob([file.bytes], {
-            type: image.success
-              ? imageMime[image.data]
-              : file.ext === "webm"
-                ? "video/webm"
-                : "video/mp4",
-          }),
-        );
+        url = assetUrl(file);
         setAsset({ agentId, url });
       })
       .catch(() => undefined);
@@ -33,4 +39,31 @@ export function useAvatarAsset(
     };
   }, [agentId, state]);
   return asset?.agentId === agentId ? asset?.url : undefined;
+}
+
+// Decoded before it replaces an image on screen, so the avatar never shows
+// its fallback in between.
+async function decodedUrl(file: AvatarAsset) {
+  const url = assetUrl(file);
+  const image = new Image();
+  image.src = url;
+  await image.decode().catch(() => undefined);
+  return url;
+}
+
+export const agentAvatars = createAvatarStore(
+  (agentId) => window.shell.avatarRead(agentId, "static"),
+  decodedUrl,
+  (url) => URL.revokeObjectURL(url),
+);
+
+/** The object URL of the agent's saved static avatar, once it has loaded. */
+export function useAgentAvatar(agent?: Pick<ChatAgent, "id" | "staticAvatar">) {
+  const agentId = agent?.staticAvatar ? agent.id : undefined;
+  const snapshot = () => (agentId ? agentAvatars.get(agentId) : undefined);
+  const url = useSyncExternalStore(agentAvatars.subscribe, snapshot, snapshot);
+  useEffect(() => {
+    if (agentId) agentAvatars.load(agentId);
+  }, [agentId]);
+  return url ?? undefined;
 }

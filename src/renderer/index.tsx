@@ -21,6 +21,7 @@ import { Splash } from "./splash";
 import { Button } from "./ui/controls";
 import { EmptyState, Notice } from "./ui/feedback";
 import { AgentsGrid, type Morph } from "./agents-grid";
+import { agentAvatars } from "./avatar-asset";
 import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
 import { DeleteAgent } from "./delete-agent";
@@ -581,6 +582,9 @@ function App() {
                   setDirty={setDirty}
                   cancel={request}
                   activated={(entry) => {
+                    // Every avatar on screen follows the saved image.
+                    if (entry.staticAvatar) void agentAvatars.reload(entry.id);
+                    else agentAvatars.forget(entry.id);
                     if (editId)
                       setAgents((current) =>
                         current.map((agent) =>

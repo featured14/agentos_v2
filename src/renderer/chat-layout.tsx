@@ -75,6 +75,7 @@ export function ChatLayout({
               <AgentAvatar
                 name={agent.name}
                 color={agent.color}
+                agent={agent}
                 className="size-10 text-base"
               />
               <div className="min-w-0">

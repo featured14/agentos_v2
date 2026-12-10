@@ -1,6 +1,8 @@
 import { Bot } from "lucide-react";
 import type { ReactNode } from "react";
 import { colors, type Draft } from "../../shared/draft";
+import type { ChatAgent } from "../../shared/shell";
+import { useAgentAvatar } from "../avatar-asset";
 import { Alert, AlertDescription } from "../components/ui/alert";
 import {
   Avatar as ShadcnAvatar,
@@ -38,60 +40,53 @@ export function agentColour(color?: string) {
   return color && (colors[color as keyof typeof colors] ?? color);
 }
 
-export function Avatar({
-  color,
-  large,
-  mini,
-}: {
-  color?: Draft["color"];
-  large?: boolean;
-  mini?: boolean;
-}) {
-  return (
-    <ShadcnAvatar
-      size={large ? "lg" : "default"}
-      className={mini ? "size-7" : undefined}
-      aria-hidden="true"
-    >
-      <AvatarFallback
-        className="text-primary"
-        style={{ color: agentColour(color) }}
-      >
-        <Bot className={large ? "size-5" : "size-4"} />
-      </AvatarFallback>
-    </ShadcnAvatar>
-  );
-}
-
-/** The agent's round avatar: its static image, else its initial on its colour.
- *  Decorative (hidden from assistive tech) unless `alt` is given. */
+/** The agent's round avatar: its static image, else its initial (or, with
+ *  `icon`, a robot) on its colour. With `agent`, the saved image loads on its
+ *  own and follows later saves. Decorative (hidden from assistive tech) unless
+ *  `alt` is given. */
 export function AgentAvatar({
   name,
   color,
   src,
+  agent,
+  icon,
   alt = "",
   className,
 }: {
   name: string;
   color?: Draft["color"];
   src?: string;
+  agent?: Pick<ChatAgent, "id" | "staticAvatar">;
+  icon?: boolean;
   alt?: string;
   className?: string;
 }) {
+  const saved = useAgentAvatar(src ? undefined : agent);
+  const image = src ?? saved;
   const initial = Array.from(name.trim())[0]?.toLocaleUpperCase();
   return (
     <ShadcnAvatar
       className={cn("size-20 text-2xl", className)}
       aria-hidden={!alt}
     >
-      {src && <AvatarImage src={src} alt={alt} className="object-cover" />}
-      <AvatarFallback
-        aria-hidden="true"
-        className="text-[length:inherit] font-semibold text-background"
-        style={{ backgroundColor: agentColour(color) }}
-      >
-        {initial ?? <Bot className="size-1/3" />}
-      </AvatarFallback>
+      {image && <AvatarImage src={image} alt={alt} className="object-cover" />}
+      {icon ? (
+        <AvatarFallback
+          aria-hidden="true"
+          className="text-primary"
+          style={{ color: agentColour(color) }}
+        >
+          <Bot className="size-1/2" />
+        </AvatarFallback>
+      ) : (
+        <AvatarFallback
+          aria-hidden="true"
+          className="text-[length:inherit] font-semibold text-background"
+          style={{ backgroundColor: agentColour(color) }}
+        >
+          {initial ?? <Bot className="size-1/3" />}
+        </AvatarFallback>
+      )}
     </ShadcnAvatar>
   );
 }

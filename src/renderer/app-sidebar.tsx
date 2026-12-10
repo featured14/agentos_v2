@@ -22,7 +22,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "./components/ui/sidebar";
-import { agentColour } from "./ui/feedback";
+import { AgentAvatar } from "./ui/feedback";
 
 const items = [
   ["Tasks", ListTodo],
@@ -153,15 +153,12 @@ export function AppSidebar({
                   tooltip={agent.name}
                   onClick={() => openAgent(agent)}
                 >
-                  <span
-                    aria-hidden="true"
-                    className="grid size-4 shrink-0 place-items-center"
-                  >
-                    <span
-                      className="size-2.5 rounded-full bg-muted-foreground"
-                      style={{ backgroundColor: agentColour(agent.color) }}
-                    />
-                  </span>
+                  <AgentAvatar
+                    name={agent.name}
+                    color={agent.color}
+                    agent={agent}
+                    className="-m-0.5 size-5 text-[10px]"
+                  />
                   <span className={label}>{agent.name}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>

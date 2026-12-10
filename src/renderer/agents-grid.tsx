@@ -3,7 +3,6 @@ import { EllipsisVertical, MessageSquare, Plus } from "lucide-react";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { runtimes } from "../shared/runtimes";
 import type { ChatAgent } from "../shared/shell";
-import { useAvatarAsset } from "./avatar-asset";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
 import {
@@ -75,10 +74,6 @@ function AgentCard({
   // Delete opens a confirmation that takes focus: the menu doesn't hand it
   // back to its trigger then.
   const removing = useRef(false);
-  const avatar = useAvatarAsset(
-    agent.staticAvatar ? agent.id : undefined,
-    "static",
-  );
   return (
     <MotionCard
       role="region"
@@ -123,7 +118,7 @@ function AgentCard({
       <Badge variant="success" className="absolute top-3 right-3">
         Active
       </Badge>
-      <AgentAvatar name={agent.name} color={agent.color} src={avatar} />
+      <AgentAvatar name={agent.name} color={agent.color} agent={agent} />
       <h2
         className="w-full truncate text-base leading-tight font-semibold"
         title={agent.name}
