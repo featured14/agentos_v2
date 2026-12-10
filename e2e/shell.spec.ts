@@ -1118,10 +1118,43 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await page.getByRole("option", { name: "High" }).click();
       await expect(effort).toHaveText("High");
       // The open select's viewport rule (see the Model select above) is the
-      // one CSP report expected here.
+      // only CSP report expected here: that rule's hash, nothing else.
+      for (const report of cspErrors)
+        expect(report).toContain(
+          "sha256-441zG27rExd4/il+NvIqyL8zFx5XmyNQtE381kSkUJk=",
+        );
       cspErrors.length = 0;
       await capture("09f-edit-runtime", app!);
+      // Hold the save in the main process: meanwhile the sections are out of
+      // reach, so nothing typed during the save is lost.
+      await app!.evaluate(({ ipcMain }) => {
+        type Handler = (...args: unknown[]) => unknown;
+        const handlers = (
+          ipcMain as unknown as { _invokeHandlers: Map<string, Handler> }
+        )._invokeHandlers;
+        const original = handlers.get("shell:activate")!;
+        let release = () => {};
+        const held = new Promise<void>((done) => (release = done));
+        handlers.set("shell:activate", async (...args) => {
+          await held;
+          return original(...args);
+        });
+        (globalThis as { releaseSave?: () => void }).releaseSave = () => {
+          handlers.set("shell:activate", original);
+          release();
+        };
+      });
       await save.click();
+      await expect(
+        editDialog.getByRole("button", { name: "Saving…" }),
+      ).toBeDisabled();
+      await expect(editDialog.locator(".wizard-body")).toHaveAttribute(
+        "inert",
+        "",
+      );
+      await app!.evaluate(() =>
+        (globalThis as { releaseSave?: () => void }).releaseSave?.(),
+      );
       await expect(editDialog).toHaveCount(0);
       await expect(effortBadge).toHaveText("High effort");
     });

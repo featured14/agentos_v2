@@ -210,7 +210,7 @@ export function Wizard({
     const problem = sectionError(step, draft, bindingReady);
     if (problem) {
       setError(problem);
-      if (step === 0)
+      if (step === 0 && !name.safeParse(draft.name).success)
         document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
       return;
     }
@@ -238,10 +238,15 @@ export function Wizard({
       else heading.current?.focus();
       return;
     }
-    await save();
+    // The sections go inert while saving, so nothing typed meanwhile is
+    // lost; a failed save puts focus back where it was.
+    const before = document.activeElement;
+    if (!(await save()) && before instanceof HTMLElement)
+      before.focus({ preventScroll: true });
   }
-  async function save() {
-    if (blocked || !bindingReady) return;
+  /** Activates or saves the agent; true once it did. */
+  async function save(): Promise<boolean> {
+    if (blocked || !bindingReady) return false;
     const candidate = {
       ...draft,
       avatars: Object.fromEntries(
@@ -259,21 +264,25 @@ export function Wizard({
     const input = validate.safeParse({ ...candidate, revisionId });
     if (!input.success) {
       setError("Review the agent settings and try again.");
-      return;
+      return false;
     }
     lastAttempt.current = { settings, revisionId };
     setBusy(true);
     setWorking(true);
     try {
       const result = await window.shell.activate(input.data);
-      if ("agent" in result) activated(result.agent);
-      else setError(result.error);
+      if ("agent" in result) {
+        activated(result.agent);
+        return true;
+      }
+      setError(result.error);
     } catch {
       setError("Activation is unavailable. Try again.");
     } finally {
       setBusy(false);
       setWorking(false);
     }
+    return false;
   }
 
   const errorNote = (
@@ -310,7 +319,10 @@ export function Wizard({
           void (edit ? saveEdit() : next());
         }}
       >
-        <div className="wizard-body min-h-0 flex-1 overflow-auto">
+        <div
+          className="wizard-body min-h-0 flex-1 overflow-auto"
+          inert={!!edit && busy}
+        >
           <nav
             className="steps"
             aria-label={edit ? "Agent settings" : "Setup progress"}
