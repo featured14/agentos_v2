@@ -355,19 +355,6 @@
     border-block-start: 1px solid var(--border);
     padding-block-start: 0.75rem;
   }
-  .runtime-model-defaults .fields {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 0.5rem;
-  }
-  .runtime-model-defaults .fields > div {
-    display: grid;
-    grid-template-columns: 7rem minmax(0, 1fr);
-    align-items: center;
-  }
-  .runtime-model-defaults [data-slot="select-trigger"] {
-    width: 100%;
-  }
   .runtime-actions {
     margin-top: 0.25rem;
   }

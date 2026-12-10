@@ -30,19 +30,27 @@ export function IconButton({
 export function Field({
   label,
   help,
+  inline,
   children,
 }: {
   label: string;
   help?: string;
+  inline?: boolean;
   children: (id: string, describedBy?: string) => ReactNode;
 }) {
   const id = useId();
   return (
-    <div className="flex min-w-0 flex-1 flex-col gap-2">
+    <div
+      className={
+        inline
+          ? "grid min-w-0 grid-cols-[7rem_minmax(0,1fr)] items-center gap-3"
+          : "flex min-w-0 flex-1 flex-col gap-2"
+      }
+    >
       <Label htmlFor={id}>{label}</Label>
       {children(id, help ? `${id}-help` : undefined)}
       {help && (
-        <p id={`${id}-help`} className="caption muted">
+        <p id={`${id}-help`} className="caption muted col-span-full">
           {help}
         </p>
       )}

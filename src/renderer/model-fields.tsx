@@ -14,22 +14,27 @@ export function Choice({
   options,
   change,
   disabled,
+  inline,
 }: {
   label: string;
   value: string;
   options: { id: string; label: string }[];
   change(value: string): void;
   disabled?: boolean;
+  inline?: boolean;
 }) {
   return (
-    <Field label={label}>
+    <Field label={label} inline={inline}>
       {(id) => (
         <Select
           value={value}
           onValueChange={change}
           disabled={disabled || !options.length}
         >
-          <SelectTrigger id={id}>
+          <SelectTrigger
+            id={id}
+            className={inline ? "min-w-0 w-full" : undefined}
+          >
             <SelectValue placeholder="Unavailable" />
           </SelectTrigger>
           <SelectContent>
@@ -51,21 +56,24 @@ export function ModelFields({
   change,
   prefix = "",
   disabled,
+  inline,
 }: {
   models: ModelInfo[];
   choice: Selection;
   change(next: Selection): void;
   prefix?: string;
   disabled?: boolean;
+  inline?: boolean;
 }) {
   const efforts = models.find(({ id }) => id === choice.model)?.efforts ?? [];
   return (
-    <div className="fields">
+    <div className={inline ? "grid gap-2" : "fields"}>
       <Choice
         label={prefix + "Model"}
         value={choice.model}
         options={models}
         disabled={disabled}
+        inline={inline}
         change={(id) => {
           const model = models.find((m) => m.id === id);
           if (model)
@@ -83,6 +91,7 @@ export function ModelFields({
           label: id.length ? id[0]?.toUpperCase() + id.slice(1) : id,
         }))}
         disabled={disabled}
+        inline={inline}
         change={(effort) => change({ ...choice, effort })}
       />
     </div>

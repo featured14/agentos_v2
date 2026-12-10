@@ -152,9 +152,29 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(connected).toBeVisible();
     await expect(connected).toHaveAttribute("data-variant", "success");
     await expect(connected).toHaveCSS("color", "rgb(85, 217, 226)");
-    await expect(
-      codex.getByRole("combobox", { name: "Default Model" }),
-    ).toHaveText("Fixture live model");
+    const defaultModel = codex.getByRole("combobox", { name: "Default Model" });
+    await expect(defaultModel).toHaveText("Fixture live model");
+    for (const name of ["Default Model", "Default Effort"]) {
+      const label = codex.locator("label").filter({ hasText: name });
+      const combo = codex.getByRole("combobox", { name });
+      await expect
+        .poll(
+          async () => {
+            const [a, b] = await Promise.all([
+              label.boundingBox(),
+              combo.boundingBox(),
+            ]);
+            return (
+              a !== null &&
+              b !== null &&
+              a.x + a.width <= b.x &&
+              Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)) <= 1
+            );
+          },
+          { message: `${name} label and combobox share a row` },
+        )
+        .toBe(true);
+    }
     await expect(
       page
         .getByRole("navigation", { name: "Settings sections" })
@@ -164,6 +184,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       name: "Actions for Work",
     });
     const menu = page.getByRole("menu");
+    const modelWarning = codex.getByText("Models unavailable", { exact: true });
+    await expect(modelWarning).toHaveCount(0);
     await expect(page.getByRole("menuitem", { name: "Re-check" })).toHaveCount(
       0,
     );
@@ -171,6 +193,14 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       menu.getByRole("menuitem", { name: "Re-check" }),
     ).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Refresh models" }).click();
+    await expect(modelWarning).toBeVisible();
+    await modelWarning.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Could not load the model catalog. Showing the last known models.",
+    );
+    await expect(defaultModel).toHaveText("Fixture live model");
+    await accountActions.press("Enter");
     const removeAccount = menu.getByRole("menuitem", {
       name: "Remove",
       exact: true,

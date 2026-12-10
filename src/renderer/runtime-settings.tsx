@@ -16,6 +16,11 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "./components/ui/dropdown-menu";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "./components/ui/tooltip";
 import { Badge, Notice } from "./ui/feedback";
 import { Button, Field, IconButton, Input } from "./ui/controls";
 import { ModelFields } from "./model-fields";
@@ -246,6 +251,20 @@ export function RuntimeSettings({
                             ? "CLI unavailable"
                             : statusText[entry.status]}
                       </Badge>
+                      {entry.modelError && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span tabIndex={0} className="inline-flex">
+                              <Badge tone="warning">Models unavailable</Badge>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {entry.models.length
+                              ? "Could not load the model catalog. Showing the last known models."
+                              : "Could not load the model catalog for this account."}
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
                       <DropdownMenu modal={false}>
                         <DropdownMenuTrigger asChild disabled={locked}>
                           <IconButton
@@ -361,6 +380,7 @@ export function RuntimeSettings({
                 {preferred && (
                   <div className="runtime-model-defaults">
                     <ModelFields
+                      inline
                       prefix="Default "
                       models={preferred.models}
                       choice={initialSelection(

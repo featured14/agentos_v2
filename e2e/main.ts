@@ -57,7 +57,8 @@ startApp(
         login.verifying();
         return checked;
       },
-      check: () => Promise.resolve(checked),
+      // Verification still succeeds when a model refresh cannot load the catalog.
+      check: () => Promise.resolve({ ...checked, models: undefined }),
       chatEnvironment: () => Promise.resolve({}),
       clear: () => Promise.resolve(),
     };
