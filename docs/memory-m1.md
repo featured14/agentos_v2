@@ -1,0 +1,89 @@
+# Memory M1 backend
+
+The app starts a dedicated SQLite worker on demand. It keeps private stores
+under `userData/memory/<agent-id>.sqlite` and explicitly granted stores under
+`userData/memory/shared-<scope>.sqlite`. The app chooses both files and
+provenance from the active definition and turn, never from MCP claims.
+Shared grants default to none. Only the operator can mark a shared entry
+shareable for untrusted reads. Revision snapshots are immutable. Retirement
+and soft deletion keep the revision trail. Removing an agent removes its
+private store and snapshots but does not touch shared stores.
+
+The worker uses FTS5 with porter stemming and can fuse lexical ranks with
+cosine ranks for a single embedding model. It falls back to FTS5 when the
+embedder is unavailable. Recall uses a 400 ms wall-clock budget, at most five
+items and approximately 700 tokens for the items, plus an operator profile of
+up to approximately 500 tokens. The conservative byte-based token estimate is
+not the runtime tokenizer. Entries already injected at the same revision in
+the current native session are skipped. The recall log records candidates,
+scores, injected revisions, prompt text, estimated tokens and latency.
+The backend accepts a per-turn `noMemory` flag. Opted-out turns use a separate
+native session binding and are excluded from memory history tools. No renderer
+controls are part of this milestone.
+
+## Runtime bridge and permissions
+
+Only a prepared local turn receives the MCP configuration. Claude takes a
+strict inline `--mcp-config`. Codex takes a per-invocation
+`mcp_servers.agentos_memory` override. Both launch the same bundled stdio
+helper with a host-resolved Node executable (Node 22 or newer should be on the
+app's PATH). The helper forwards MCP requests to a listener on
+`127.0.0.1` using a random, per-turn bearer capability supplied in the
+environment. The listener captures the host's immutable turn identity, rejects
+other callers, and closes when the turn ends. The capability is scoped to the
+turn, not to the individual helper process inside that turn's sandbox.
+
+The helper needs execute/read access to the resolved Node binary, its
+existing runtime dependencies, and read access to the bundled
+`out/memory/stdio.js`. It also needs the existing loopback outbound IP
+allowance. Seatbelt reopens only the two exact bridge files for read and denies
+writes. Nothing reopens the memory or chat database directories. The listener
+needs no public interface and the helper needs no inbound network allowance.
+QA should test both CLI configurations and a canary read/write under actual
+Seatbelt, in Workspace and Full modes, including denial of direct database
+reads and other agents' memory. The fake-CLI contract covers stdio discovery
+and calls and host authentication, but not CLI-specific MCP implementation or
+Seatbelt enforcement. Verify that native CLI memory stays disabled on both
+runtimes.
+
+Current chat entry points accept user turns only. Untrusted and system policy
+is enforced at tool discovery and dispatch for future entry points. History
+uses the existing owner-bound chat storage. It returns redacted snippets or a
+size-capped source, and searches private incident and episode memories. The
+local v2 chat store has no run/report transcript source, so those lookups
+return no result until that source exists. Chat search scans the existing
+owner transcript on demand, without building a second transcript store.
+
+The authorized shell IPC exposes browse/search, get, save, update, retire,
+revisions, profile, shareability, and per-turn recall log. The proposals tool
+is present with an empty inbox. Candidate creation, acceptance, automatic
+explicit-save detection, nightly maintenance and import are later milestones.
+
+## Embedding and evaluation
+
+The embedder runs in an isolated host child with four inference threads and
+exits after two idle minutes. The worker stops the helper if a measurement
+exceeds 700 MB. No model or binary is downloaded at inference time. The
+default model discovery checks the existing cached EmbeddingGemma-300M Q8_0
+file. Set `AGENTOS_EMBED_MODEL` to an alternate local path to the same model if
+needed. The host needs a compatible prebuilt `node-llama-cpp` installation
+resolvable from the app, or `AGENTOS_LLAMA_MODULE` pointing to its absolute
+JavaScript entry. The app does not bundle this optional native dependency.
+The engine caches vectors lazily by memory revision and engine version.
+
+Build with `npm run build`, then run `npm run eval:memory -- --fts` for the
+lexical baseline or `npm run eval:memory` with the native binding configured
+for hybrid. Use `--require-hybrid` to fail on fallback. The harness reports the engine that actually ran. Compare
+Recall@5, irrelevant injections as a share of all injections, unexpected
+injections on zero-expected turns, estimated tokens per turn, warm p95
+latency, timeouts, eval-process RSS and embedder RSS. The first hybrid warmup
+is reported separately. Use the same gold file for both runs.
+
+The default fixture is [memory-gold.json](../eval/memory-gold.json). Add atomic,
+sanitized memories under short stable labels and real user queries under
+`queries`. Label each query with the memories that would have helped, or an
+empty list if none would. Include short follow-ups (with an optional `prior` assistant sentence),
+zero-expected turns, paraphrases, Romanian queries and tempting irrelevant near-matches. Keep
+private or work-sensitive corpora out of git and pass their file path as an
+argument. The harness creates and removes a disposable store. Aim for roughly
+100 labelled queries before treating the thresholds as release evidence.

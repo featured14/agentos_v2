@@ -1,0 +1,58 @@
+{
+  "memories": {
+    "postgres": {
+      "kind": "procedure",
+      "title": "Postgres replica recovery",
+      "content": "If replication stalls after a failover, verify the timeline before reseeding the standby from a fresh base backup."
+    },
+    "color": {
+      "kind": "preference",
+      "title": "Dashboard palette",
+      "content": "Use indigo for selected dashboard filters and slate for inactive ones."
+    },
+    "incident": {
+      "kind": "incident",
+      "title": "Duplicate invoice emails",
+      "content": "The overnight billing job retried after a gateway timeout and delivered duplicate invoice emails. Store a durable idempotency key before handing off to the mail provider."
+    },
+    "plant": {
+      "kind": "fact",
+      "title": "Balcony rosemary",
+      "content": "The rosemary on the balcony needs full sun and well-drained soil."
+    },
+    "meetings": {
+      "kind": "convention",
+      "title": "Tuesday planning meeting",
+      "content": "Bring one written decision and its tradeoffs to Tuesday planning."
+    }
+  },
+  "queries": [
+    {
+      "query": "How do we recover a stalled Postgres replica?",
+      "expected": ["postgres"]
+    },
+    {
+      "query": "Which palette should I use for the dashboard filters?",
+      "expected": ["color"]
+    },
+    {
+      "query": "The billing job sent duplicate invoice emails again",
+      "expected": ["incident"]
+    },
+    {
+      "query": "How much sun does the balcony rosemary need?",
+      "expected": ["plant"]
+    },
+    {
+      "query": "What should I bring to Tuesday planning?",
+      "expected": ["meetings"]
+    },
+    { "query": "How do I reboot the kitchen router?", "expected": [] },
+    { "query": "Please summarize the attached PDF", "expected": [] },
+    { "query": "Tell me the capital of Portugal", "expected": [] },
+    {
+      "query": "Care for the Mediterranean herb in the outdoor planter",
+      "expected": ["plant"]
+    }
+  ]
+}

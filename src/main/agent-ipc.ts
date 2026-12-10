@@ -51,6 +51,7 @@ export function installAgentIpc(
     /** Stops the agent's running turn and refuses new ones until released. */
     hold(agentId: string): Promise<() => void>;
     /** Moves a folder to the macOS Trash. */
+    removeMemory?(agentId: string): Promise<unknown>;
     trash(path: string): Promise<void>;
   },
 ) {
@@ -254,7 +255,14 @@ export function installAgentIpc(
         const definition = {
           name,
           kind: "main" as const,
-          config: { ...settings, folders: grants, avatars: media.refs },
+          config: {
+            ...settings,
+            folders: grants,
+            avatars: media.refs,
+            ...(base?.revision?.definition.config?.memoryGrants && {
+              memoryGrants: base.revision.definition.config.memoryGrants,
+            }),
+          },
         };
         if (
           existing?.revision &&
@@ -368,6 +376,17 @@ export function installAgentIpc(
         const untouched = (path: string) =>
           !granted.some((grant) => inside(grant, path));
         const { home, state } = agentFolders(data, agentId);
+        const memoryRemoved =
+          (await removal.removeMemory?.(agentId).then(
+            () => true,
+            () => false,
+          )) ?? true;
+        const memoryWarning = memoryRemoved
+          ? {}
+          : {
+              warning:
+                "The agent was deleted, but its private memory could not be removed.",
+            };
         await Promise.all([
           ...revisions.map((revision) => clips.remove(revision)),
           // Runtime state holds a copy of account credentials: deleted, not
@@ -380,7 +399,7 @@ export function installAgentIpc(
           ),
         );
         const folder = await lstat(home).catch(() => null);
-        if (!folder) return { deleted: true };
+        if (!folder) return { deleted: true, ...memoryWarning };
         if (!folder.isDirectory() || !untouched(home))
           return {
             deleted: true,
@@ -388,7 +407,7 @@ export function installAgentIpc(
           };
         try {
           await removal.trash(home);
-          return { deleted: true };
+          return { deleted: true, ...memoryWarning };
         } catch {
           return {
             deleted: true,

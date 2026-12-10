@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.e2e.json",
     "lint": "eslint src tests scripts e2e",
     "format:check": "prettier --check .",
+    "eval:memory": "node out/memory/eval.js",
     "test": "npm run test:core",
     "test:core": "npm run build && vitest run --dir tests --maxWorkers=1",
     "test:related": "npm run build && vitest related --run --dir tests --maxWorkers=1 --passWithNoTests",

@@ -22,6 +22,8 @@ import { runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
 import { sandboxCheck, searchPaths } from "./runtime-checks";
 import { installAgentIpc, shellAuthorization } from "./agent-ipc";
+import { memoryService } from "../memory/service";
+import { installMemoryIpc } from "./memory-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
@@ -59,6 +61,7 @@ export function startApp(
     createProvider(app.getPath("userData"), join(output, "core")),
   );
   const clips = avatars(app.getPath("userData"));
+  const memory = memoryService(output, join(app.getPath("userData"), "memory"));
   let storageStart: Promise<void> = Promise.resolve();
   const modules: ModuleRegistry = new ModuleRegistry([
     {
@@ -156,7 +159,7 @@ export function startApp(
     void (starting ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => stopChat?.())
-      .then(() => Promise.all([modules.stop(), clips.stop()]))
+      .then(() => Promise.all([modules.stop(), clips.stop(), memory.stop()]))
       .catch(() => {
         process.exitCode = 1;
       })
@@ -263,7 +266,9 @@ export function startApp(
           )
             ? seatbelt
             : undefined,
+        { service: memory, script: join(output, "memory/stdio.js") },
       );
+      installMemoryIpc(authorize, storage.registry, memory);
       stopChat = chatControl.stop;
       installAgentIpc(
         window,
@@ -275,6 +280,7 @@ export function startApp(
         {
           data: app.getPath("userData"),
           hold: chatControl.hold,
+          removeMemory: (agentId) => memory.call({ kind: "remove", agentId }),
           trash: (path) => shell.trashItem(path),
         },
       );

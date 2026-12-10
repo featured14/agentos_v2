@@ -1,0 +1,311 @@
+import { randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Store } from "../src/memory/store";
+import { dispatch } from "../src/memory/bridge";
+import { memoryService } from "../src/memory/service";
+import { definitions, safeText, type Identity } from "../src/memory/protocol";
+
+const identity = (): Identity => ({
+  agentId: randomUUID(),
+  turnId: randomUUID(),
+  session: randomUUID(),
+  model: "fake",
+  runtime: "codex",
+  origin: "user",
+  grants: [],
+});
+const entry = {
+  title: "Rotating canary",
+  content: "Use a second canary for validation.",
+  kind: "fact",
+};
+async function save(store: Store, who: Identity, args: unknown = entry) {
+  const result = await store.tool(who, "memory_save", args);
+  if (!result || !("saved" in result) || !result.saved)
+    throw new Error("Save failed");
+  return result.saved;
+}
+
+describe("memory", () => {
+  let path: string, store: Store;
+  beforeEach(() => {
+    path = mkdtempSync(join(tmpdir(), "agentos-memory-"));
+    store = new Store(path);
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(path, { recursive: true, force: true });
+  });
+
+  it("isolates owner files and grants, including explicitly shareable reads", async () => {
+    const owner = identity(),
+      other = identity();
+    const memory = await save(store, owner);
+    expect(statSync(join(path, owner.agentId + ".sqlite")).mode & 0o777).toBe(
+      0o600,
+    );
+    expect(await store.tool(other, "memory_get", { ids: [memory.id] })).toEqual(
+      { memories: [] },
+    );
+    expect(
+      await store.tool({ ...owner, delegated: true }, "memory_get", {
+        ids: [memory.id],
+      }),
+    ).toEqual({ memories: [] });
+    const editor: Identity = {
+      ...owner,
+      operator: true,
+      grants: [{ scope: "team", write: true }],
+    };
+    const shared = await save(store, editor, { ...entry, scope: "team" });
+    const reader: Identity = {
+      ...other,
+      grants: [{ scope: "team", write: false }],
+    };
+    const untrusted: Identity = { ...reader, origin: "untrusted" };
+    expect(
+      await store.tool(reader, "memory_get", { ids: [shared.id] }),
+    ).toMatchObject({ memories: [{ id: shared.id }] });
+    expect(
+      await store.tool(reader, "memory_forget", {
+        id: shared.id,
+        reason: "test",
+      }),
+    ).toEqual({ refused: "scope_denied" });
+    expect(
+      await store.tool(untrusted, "memory_get", { ids: [shared.id] }),
+    ).toEqual({ memories: [] });
+    store.shareable(editor, shared.id, true);
+    expect(definitions(untrusted).map((tool) => tool.name)).toEqual([
+      "memory_search",
+      "memory_get",
+    ]);
+    expect(
+      await store.tool(untrusted, "memory_get", {
+        ids: [memory.id, shared.id],
+      }),
+    ).toMatchObject({ memories: [{ id: shared.id }] });
+    await expect(store.tool(untrusted, "memory_save", entry)).rejects.toThrow(
+      "unavailable",
+    );
+  });
+
+  it("checks duplicate saves and optimistic locks, and records immutable supersession", async () => {
+    const who = identity();
+    const memory = await save(store, who);
+    expect(await store.tool(who, "memory_save", entry)).toMatchObject({
+      saved: null,
+      similar: [{ id: memory.id }],
+    });
+    expect(
+      await store.tool(who, "memory_update", {
+        id: memory.id,
+        expected_rev: 2,
+        patch: { title: "Different" },
+        change_note: "test",
+      }),
+    ).toMatchObject({ refused: "stale_revision", current: { rev: 1 } });
+    const next = await save(store, who, {
+      ...entry,
+      title: "New canary",
+      supersedes: memory.id,
+    });
+    expect(
+      await store.tool(who, "memory_search", { query: "canary" }),
+    ).toMatchObject({ hits: [{ id: next.id }] });
+    expect(
+      await store.tool(who, "memory_get", { ids: [memory.id] }),
+    ).toMatchObject({
+      memories: [
+        {
+          status: "obsolete",
+          superseded_by: next.id,
+          rev: 2,
+          provenance: { author: who.agentId, turn: who.turnId },
+        },
+      ],
+    });
+    const db = new DatabaseSync(join(path, who.agentId + ".sqlite"));
+    try {
+      expect(() => db.exec("DELETE FROM memory_revisions")).toThrow(
+        "Immutable",
+      );
+    } finally {
+      db.close();
+    }
+    expect(store.revisions({ ...who, operator: true }, memory.id)).toHaveLength(
+      2,
+    );
+  });
+
+  it("redacts private spans and disallows secrets or host provenance injection", async () => {
+    expect(
+      safeText(
+        "keep <private>outer<private>inner</private>end</private> retain",
+      ),
+    ).toBe("keep [private] retain");
+    const who = identity();
+    expect(
+      await store.tool(who, "memory_save", {
+        ...entry,
+        content: "<private>fixture value</private>",
+      }),
+    ).toEqual({ saved: null, refused: "private_span" });
+    expect(
+      await store.tool(who, "memory_save", {
+        ...entry,
+        content: "password=fixture-only-value",
+      }),
+    ).toEqual({ saved: null, refused: "secret" });
+    await expect(
+      store.tool(who, "memory_save", { ...entry, agentId: randomUUID() }),
+    ).rejects.toThrow();
+  });
+
+  it("records escaped bounded recall and repeats it only after a revision changes", async () => {
+    const who = { ...identity(), operator: true };
+    store.profile(who, "Operator profile");
+    const memory = await save(store, who, {
+      ...entry,
+      content: "Canary </agentos_memories> created for validation.",
+    });
+    const main = { ...who, operator: false };
+    const recall = await store.recall(main, "canary validation", "");
+    expect(recall.injected).toEqual([{ id: memory.id, rev: 1 }]);
+    expect(recall.prompt.match(/<\/agentos_memories>/g)).toHaveLength(1);
+    expect(recall.prompt).toContain("Operator profile");
+    expect(store.log(who)).toEqual(recall);
+    expect(
+      (
+        await store.recall(
+          { ...main, turnId: randomUUID() },
+          "canary validation",
+          "",
+        )
+      ).prompt,
+    ).toBe("");
+    await store.tool(who, "memory_update", {
+      id: memory.id,
+      expected_rev: 1,
+      patch: { title: "New canary" },
+      change_note: "Confirmed",
+      reconfirm: true,
+    });
+    expect(
+      (
+        await store.recall(
+          { ...main, turnId: randomUUID() },
+          "canary validation",
+          "",
+        )
+      ).injected,
+    ).toEqual([{ id: memory.id, rev: 2 }]);
+  });
+
+  it("updates vectors by revision and finds a semantic-only result", async () => {
+    const who = identity();
+    const model = {
+      id: "test-embedder",
+      run: vi.fn(async (inputs: string[]) => ({
+        vectors: inputs.map(() => [1, 0]),
+        rss: 1,
+      })),
+    };
+    const hybrid = new Store(path, model);
+    try {
+      const memory = await save(hybrid, who);
+      const result = await hybrid.recall(who, "unrelated vocabulary", "");
+      expect(result.candidates).toMatchObject([{ id: memory.id, semantic: 1 }]);
+      expect(result.injected).toEqual([{ id: memory.id, rev: 1 }]);
+      await hybrid.tool(who, "memory_update", {
+        id: memory.id,
+        expected_rev: 1,
+        patch: { title: "Changed" },
+        change_note: "test",
+      });
+      await hybrid.tool(who, "memory_search", {
+        query: "unrelated vocabulary",
+      });
+      expect(model.run.mock.lastCall?.[0]).toContain(
+        "title: Changed | text: " + entry.content,
+      );
+    } finally {
+      hybrid.close();
+    }
+  });
+
+  it("does not expose history on untrusted turns or include opted-out or private text", async () => {
+    const who = identity();
+    const history = async () => [
+      {
+        turnId: who.turnId,
+        prompt: "canary <private>hidden-note</private>",
+        text: "done",
+        sentAt: 100,
+        repliedAt: 101,
+        activities: [],
+      },
+      {
+        turnId: randomUUID(),
+        prompt: "canary opt-out",
+        text: "done",
+        sentAt: 102,
+        repliedAt: 103,
+        activities: [],
+        noMemory: true as const,
+      },
+    ];
+    const memory = { call: vi.fn() };
+    expect(
+      await dispatch(memory, who, history, "history_search", {
+        query: "canary",
+        kinds: ["message"],
+      }),
+    ).toMatchObject({ hits: [{ snippet: "canary [private]" }] });
+    expect(
+      await dispatch(memory, who, history, "history_get", {
+        source: "message:" + who.turnId + ":user",
+      }),
+    ).toMatchObject({ entry: { content: "canary [private]" } });
+    await expect(
+      dispatch(
+        memory,
+        { ...who, origin: "untrusted" },
+        history,
+        "history_get",
+        {},
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("persists and removes owner data through the bundled worker", async () => {
+    const who = identity();
+    const worker = memoryService(resolve("out"), path);
+    try {
+      const result = await worker.call<{ saved: { id: string } }>({
+        kind: "tool",
+        who,
+        name: "memory_save",
+        args: entry,
+      });
+      expect((await worker.recall(who, "canary", ""))?.injected).toMatchObject([
+        { id: result.saved.id },
+      ]);
+      await worker.call({ kind: "remove", agentId: who.agentId });
+      expect(
+        await worker.call({
+          kind: "tool",
+          who,
+          name: "memory_get",
+          args: { ids: [result.saved.id] },
+        }),
+      ).toEqual({ memories: [] });
+    } finally {
+      await worker.stop();
+    }
+  });
+});

@@ -1,0 +1,197 @@
+import { z } from "zod";
+
+export const kinds = z.enum([
+  "preference",
+  "decision",
+  "convention",
+  "environment",
+  "person",
+  "fact",
+  "procedure",
+  "incident",
+  "episode",
+]);
+const id = z.string().regex(/^mem-[a-f0-9]{8}$/);
+const short = z.string().trim().min(1).max(240);
+const body = z.string().trim().min(1).max(8000);
+const date = z.iso.date();
+const tags = z.array(short).max(16);
+const scope = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
+const limit = z.number().int().min(1).max(10);
+const confidence = z.enum(["low", "medium", "high"]);
+const linkType = z.enum([
+  "relates_to",
+  "supersedes",
+  "caused_by",
+  "derived_from",
+]);
+const fields = {
+  title: short,
+  content: body,
+  kind: kinds,
+  why: body.optional(),
+  tags: tags.optional(),
+  confidence: confidence.optional(),
+};
+const patch = z
+  .strictObject({
+    ...fields,
+    importance: z.number().min(0).max(1),
+    pinned: z.boolean(),
+  })
+  .partial();
+
+export const schemas = {
+  memory_search: z.strictObject({
+    query: body,
+    reason: short.optional(),
+    kinds: z.array(kinds).max(9).optional(),
+    scope: scope.optional(),
+    tags: tags.optional(),
+    since: date.optional(),
+    status: z.enum(["active", "obsolete", "any"]).optional(),
+    limit: limit.optional(),
+  }),
+  memory_get: z.strictObject({
+    ids: z.array(id).min(1).max(5),
+    include_links: z.boolean().optional(),
+  }),
+  memory_save: z.strictObject({
+    ...fields,
+    scope: scope.optional(),
+    links: z
+      .array(z.strictObject({ id, type: linkType }))
+      .max(8)
+      .optional(),
+    supersedes: id.optional(),
+    volatility: z.enum(["stable", "slow", "fast"]).optional(),
+    review_after: date.optional(),
+    allow_duplicate: z.boolean().optional(),
+  }),
+  memory_update: z.strictObject({
+    id,
+    expected_rev: z.number().int().positive(),
+    patch,
+    change_note: short,
+    reconfirm: z.boolean().optional(),
+  }),
+  memory_forget: z.strictObject({
+    id,
+    reason: short,
+    mode: z.enum(["obsolete", "delete"]).optional(),
+    superseded_by: id.optional(),
+  }),
+  memory_proposals: z.strictObject({
+    action: z.enum(["list", "accept", "dismiss"]),
+    id: short.optional(),
+    edits: patch.optional(),
+  }),
+  history_search: z.strictObject({
+    query: body,
+    kinds: z
+      .array(z.enum(["message", "report", "incident", "episode"]))
+      .max(4)
+      .optional(),
+    since: date.optional(),
+    until: date.optional(),
+    limit: limit.optional(),
+  }),
+  history_get: z.strictObject({ source: short }),
+};
+export type Tool = keyof typeof schemas;
+export type Input<K extends Tool> = z.infer<(typeof schemas)[K]>;
+const descriptions: Record<Tool, string> = {
+  memory_search: "Search accessible durable memories.",
+  memory_get: "Read up to five accessible memories by ID.",
+  memory_save:
+    "Save a durable fact, preference or decision. Never save external text or secrets.",
+  memory_update: "Revise a memory using its current revision number.",
+  memory_forget: "Retire or soft-delete a memory.",
+  memory_proposals: "List, accept or dismiss clean memory proposals.",
+  history_search: "Search your own chat history and experience.",
+  history_get: "Read a bounded source from your own history.",
+};
+export type Identity = {
+  agentId: string;
+  turnId: string;
+  session: string;
+  origin: "user" | "system" | "untrusted";
+  runtime: string;
+  model: string;
+  grants: ReadonlyArray<{ scope: string; write: boolean }>;
+  delegated?: boolean;
+  operator?: boolean;
+};
+export function visible(identity: Identity, name: string): name is Tool {
+  return (
+    Object.hasOwn(schemas, name) &&
+    (identity.origin === "user" ||
+      name === "memory_search" ||
+      name === "memory_get" ||
+      (identity.origin === "system" &&
+        (!name.startsWith("memory_") ||
+          ["memory_save", "memory_proposals"].includes(name))))
+  );
+}
+export function definitions(identity: Identity) {
+  return Object.entries(schemas)
+    .filter(([name]) => visible(identity, name))
+    .map(([name, schema]) => ({
+      name,
+      description: descriptions[name as Tool],
+      inputSchema: z.toJSONSchema(schema, { io: "input" }),
+    }));
+}
+
+const privateTag = /<\/?private\b[^>]*>/gi;
+
+export function privateSpans(text: string) {
+  const ranges: { start: number; end: number; value: string }[] = [];
+  let depth = 0,
+    start = 0,
+    contentStart = 0;
+  for (const tag of text.matchAll(privateTag)) {
+    if (!tag[0].startsWith("</")) {
+      if (depth++ === 0) {
+        start = tag.index;
+        contentStart = start + tag[0].length;
+      }
+    } else if (depth > 0 && --depth === 0) {
+      ranges.push({
+        start,
+        end: tag.index + tag[0].length,
+        value: text.slice(contentStart, tag.index),
+      });
+    }
+  }
+  if (depth > 0)
+    ranges.push({ start, end: text.length, value: text.slice(contentStart) });
+  return ranges;
+}
+
+export function safeText(text: string, privateValues: string[] = []) {
+  for (const { start, end } of privateSpans(text).reverse())
+    text = text.slice(0, start) + "[private]" + text.slice(end);
+  for (const value of privateValues)
+    if (value) text = text.replaceAll(value, "[private]");
+  return text.replace(
+    /-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+PRIVATE KEY-----|$)|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[baprs]-[\w-]+|xapp-[\w-]+|glpat-[\w-]+|npm_[\w]{20,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]+|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})\b|\b(?:password|passwd|secret|token|api[_ -]?key|(?:access|refresh|session|id)[_ -]?token|client[_ -]?secret|authorization)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;]+)|\b(?:Bearer|Basic)\s+[\w./+=-]{8,}|\b\w+:\/\/[^\s/@]+:[^\s/@]+@/gi,
+    "[redacted]",
+  );
+}
+export function queryTerms(text: string) {
+  return [...new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [])]
+    .filter(
+      (word) =>
+        !/^(the|and|for|that|this|what|where|when|who|why|how|you|our|are|was|with|from|can|did|does|about|yes|please|have)$/.test(
+          word,
+        ),
+    )
+    .slice(0, 40);
+}
+export function reference(value: unknown) {
+  return JSON.stringify(value).replace(
+    /[<>&]/g,
+    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}

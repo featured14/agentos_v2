@@ -13,6 +13,7 @@ const shell: Shell = {
   avatarRead: (id, state) => ipcRenderer.invoke(channels.avatarRead, id, state),
   avatarStage: (input) => ipcRenderer.invoke(channels.avatarStage, input),
   avatarDiscard: (id) => ipcRenderer.invoke(channels.avatarDiscard, id),
+  memory: (request) => ipcRenderer.invoke(channels.memory, request),
   chatHistory: (agentId) => ipcRenderer.invoke(channels.chatHistory, agentId),
   chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
   chatInterrupt: (agentId, turnId) =>

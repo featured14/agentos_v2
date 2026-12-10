@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { bridge } from "../src/memory/bridge";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -64,6 +66,48 @@ describe.each(["claude", "codex"] as const)(
           () => {},
         ),
       ).toEqual(result);
+    });
+
+    it("attaches the same authenticated stdio memory tools", async () => {
+      const call = vi.fn().mockResolvedValue({ hits: [{ title: "canary" }] });
+      const broker = await bridge(
+        { call },
+        {
+          agentId: randomUUID(),
+          turnId: randomUUID(),
+          session: randomUUID(),
+          runtime,
+          model: turn.model,
+          origin: "user",
+          grants: [],
+        },
+        async () => [],
+      );
+      try {
+        expect(
+          (await fetch(broker.env.AGENTOS_MEMORY_URL, { method: "POST" }))
+            .status,
+        ).toBe(404);
+        expect(
+          await adapter.run(
+            {
+              ...turn,
+              prompt: "memory-contract",
+              env: broker.env,
+              memoryBridge: {
+                command: process.execPath,
+                script: resolve("out/memory/stdio.js"),
+              },
+            },
+            () => {},
+          ),
+        ).toMatchObject({ text: "Hello world" });
+        expect(call).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: "tool", name: "memory_search" }),
+        );
+      } finally {
+        broker.close();
+      }
     });
 
     it("reports unsuccessful exits without returning a session", async () => {

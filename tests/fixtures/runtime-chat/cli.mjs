@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 if (process.env.AGENTOS_SPAWN_MARKER)
   fs.writeFileSync(process.env.AGENTOS_SPAWN_MARKER, "spawned");
 // Chat wiring check: the turn must run with the launcher's environment and
@@ -28,7 +29,7 @@ if (claude) {
   flag("--permission-prompts", "none");
   flag("--setting-sources", "");
   flag("--strict-mcp-config");
-  flag("--settings", '{"sandbox":{"enabled":false}}');
+  flag("--settings", '{"sandbox":{"enabled":false},"autoMemoryEnabled":false}');
   if (prompt === "resume") assert.deepEqual(args.slice(-2), ["--resume", id]);
   send({ type: "system", subtype: "init", session_id: id });
 } else {
@@ -55,6 +56,65 @@ if (claude) {
     assert.equal(args.at(-2), id);
   }
   send({ type: "thread.started", thread_id: id });
+}
+if (prompt === "memory-contract") {
+  let command, script;
+  if (claude) {
+    flag("--mcp-config");
+    const { agentos_memory: server } = JSON.parse(
+      args[args.indexOf("--mcp-config") + 1],
+    ).mcpServers;
+    assert.equal(server.type, "stdio");
+    command = server.command;
+    [script] = server.args;
+  } else {
+    const mcp = args.find((arg) =>
+      arg.startsWith("mcp_servers.agentos_memory="),
+    );
+    const match =
+      /command=("(?:[^"\\]|\\.)*"),args=\[("(?:[^"\\]|\\.)*")\],env_vars=/.exec(
+        mcp,
+      );
+    assert(match);
+    command = JSON.parse(match[1]);
+    script = JSON.parse(match[2]);
+  }
+  const input =
+    [
+      { method: "initialize", params: { protocolVersion: "2024-11-05" } },
+      { method: "tools/list" },
+      {
+        method: "tools/call",
+        params: { name: "memory_search", arguments: { query: "canary" } },
+      },
+    ]
+      .map((request, id) => JSON.stringify({ jsonrpc: "2.0", id, ...request }))
+      .join("\n") + "\n";
+  const child = spawnSync(command, [script], {
+    input,
+    encoding: "utf8",
+    timeout: 3500,
+  });
+  assert.equal(child.status, 0);
+  const responses = child.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line).result);
+  assert.equal(responses[0].capabilities.tools.constructor, Object);
+  assert.deepEqual(
+    responses[1].tools.map((tool) => tool.name),
+    [
+      "memory_search",
+      "memory_get",
+      "memory_save",
+      "memory_update",
+      "memory_forget",
+      "memory_proposals",
+      "history_search",
+      "history_get",
+    ],
+  );
+  assert.match(responses[2].content[0].text, /canary/);
 }
 if (prompt === "fail") process.exit(2);
 

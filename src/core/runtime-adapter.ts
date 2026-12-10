@@ -19,6 +19,7 @@ type Turn = Selection & {
   bin: string;
   prompt: string;
   sessionId?: string;
+  memoryBridge?: { command: string; script: string };
   context: Parameters<RuntimeLaunch>[1];
   env: ProcessOptions["env"];
   signal: AbortSignal;
@@ -104,6 +105,7 @@ export function runtimeAdapter(
           if (dir === dirname(dir)) break;
         }
       }
+      const mcp = turn.memoryBridge;
       const args = claude
         ? [
             "--print",
@@ -114,6 +116,20 @@ export function runtimeAdapter(
             "--setting-sources",
             "",
             "--strict-mcp-config",
+            ...(mcp
+              ? [
+                  "--mcp-config",
+                  JSON.stringify({
+                    mcpServers: {
+                      agentos_memory: {
+                        type: "stdio",
+                        command: mcp.command,
+                        args: [mcp.script],
+                      },
+                    },
+                  }),
+                ]
+              : []),
             "--tools",
             "default",
             "--permission-mode",
@@ -121,7 +137,7 @@ export function runtimeAdapter(
             "--permission-prompts",
             "none",
             "--settings",
-            '{"sandbox":{"enabled":false}}',
+            '{"sandbox":{"enabled":false},"autoMemoryEnabled":false}',
             "--model",
             turn.model,
             ...(turn.effort ? ["--effort", turn.effort] : []),
@@ -144,6 +160,18 @@ export function runtimeAdapter(
             'sandbox_mode="danger-full-access"',
             "-c",
             'approval_policy="never"',
+            "-c",
+            "features.memories=false",
+            ...(mcp
+              ? [
+                  "-c",
+                  "mcp_servers.agentos_memory={command=" +
+                    JSON.stringify(mcp.command) +
+                    ",args=[" +
+                    JSON.stringify(mcp.script) +
+                    '],env_vars=["AGENTOS_MEMORY_URL","AGENTOS_MEMORY_TOKEN"]}',
+                ]
+              : []),
             "--model",
             turn.model,
             ...(turn.effort

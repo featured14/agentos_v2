@@ -1,3 +1,4 @@
+import type { MemoryRequest } from "./memory";
 import type { ChatEvent, ChatRequest, SavedChatTurn } from "./chat";
 import type { avatarExt, avatarState, Draft } from "./draft";
 
@@ -19,6 +20,7 @@ export const channels = {
   chatHistory: "shell:chat-history",
   chatSend: "shell:chat-send",
   chatInterrupt: "shell:chat-interrupt",
+  memory: "shell:memory",
   chatEvent: "shell:chat-event",
 } as const;
 
@@ -78,6 +80,7 @@ export interface Shell {
     bytes: ArrayBuffer;
   }): Promise<string | null>;
   avatarDiscard(id: string): Promise<void>;
+  memory(request: MemoryRequest): Promise<unknown>;
   chatHistory(agentId: string): Promise<SavedChatTurn[]>;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;

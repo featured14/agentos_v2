@@ -49,6 +49,22 @@ const settings = z.strictObject({
 
 export const name = z.string().trim().min(1).max(100);
 export const config = settings.extend({
+  memoryGrants: z
+    .array(
+      z.strictObject({
+        scope: z
+          .string()
+          .regex(/^[a-z][a-z0-9-]{0,62}$/)
+          .refine((scope) => scope !== "private"),
+        write: z.boolean(),
+      }),
+    )
+    .max(16)
+    .refine(
+      (grants) =>
+        new Set(grants.map((grant) => grant.scope)).size === grants.length,
+    )
+    .optional(),
   avatars: z
     .partialRecord(avatarState, avatarExt)
     .refine((refs) =>
