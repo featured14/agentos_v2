@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, CircleAlert, Lock } from "lucide-react";
 import { motion } from "motion/react";
 import { draft as validate, name, type Draft } from "../shared/draft";
 import {
@@ -14,8 +14,9 @@ import { AccessStep, type PickedFolder } from "./access-step";
 import { IdentityStep, ReviewStep, RuntimeStep } from "./setup-fields";
 import { glide, instant, Reveal, slide, useReduceMotion } from "./lib/motion";
 import { Button } from "./ui/controls";
-import { Badge } from "./ui/feedback";
+import { Badge, Notice } from "./ui/feedback";
 import { DialogHeader } from "./agent-dialog";
+import { firstInvalidSection, sectionError } from "./agent-sections";
 
 const steps = [
   [
@@ -40,6 +41,14 @@ const steps = [
     "Confirm the settings and effective permissions before activation.",
   ],
 ] as const;
+
+/** Editing opens the sections like tabs, so they are named, not steps. */
+const editSteps: Record<number, readonly [string, string]> = {
+  4: [
+    "Summary",
+    "The settings and effective permissions this agent runs with.",
+  ],
+};
 
 export function Wizard({
   edit,
@@ -123,11 +132,30 @@ export function Wizard({
   const lastAttempt = useRef<{ settings: string; revisionId: string } | null>(
     null,
   );
+  // Edit mode: set by a failed Save, so each section shows what blocks it.
+  const [checked, setChecked] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  // Where focus goes once a step or section opens: wizard steps move it to
+  // their heading, edit tabs keep it on the tab.
+  const focusOnOpen = useRef<"heading" | "name" | null>("heading");
   const current = steps[step] ?? steps[0];
+  // Edit tabs are headed by their name; the wizard by what to do next.
+  const [title, description] = edit
+    ? [editSteps[step]?.[0] ?? current[0], editSteps[step]?.[1] ?? current[2]]
+    : [current[1], current[2]];
+  const sectionMessage =
+    edit && checked ? sectionError(step, draft, bindingReady) : "";
   useEffect(() => {
-    heading.current?.focus();
+    if (focusOnOpen.current === "heading") heading.current?.focus();
+    if (focusOnOpen.current === "name")
+      document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
   }, [step]);
+  function open(section: number) {
+    if (section === step) return;
+    setError("");
+    setDirection(section > step ? 1 : -1);
+    setStep(section);
+  }
 
   function update(patch: Partial<Draft>) {
     setError("");
@@ -179,25 +207,40 @@ export function Wizard({
   }
   async function next() {
     if (busy || picking) return;
-    if (step === 0 && !name.safeParse(draft.name).success) {
-      setError("Enter a name for your agent.");
-      document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
-      return;
-    }
-    if (step === 0 && draft.persona.length > 8000) {
-      setError("Shorten the persona to 8,000 characters or fewer.");
+    const problem = sectionError(step, draft, bindingReady);
+    if (problem) {
+      setError(problem);
+      if (step === 0)
+        document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
       return;
     }
     setError("");
-    if (step === 2 && !bindingReady) {
-      setError("Choose a connected account and a supported model and effort.");
-      return;
-    }
     if (step < steps.length - 1) {
       setDirection(1);
       setStep(step + 1);
       return;
     }
+    await save();
+  }
+  /** Edit mode: saves from any section, or opens the first one to fix. */
+  async function saveEdit() {
+    if (busy || picking || !dirty || blocked) return;
+    const invalid = firstInvalidSection(draft, bindingReady);
+    if (invalid !== -1) {
+      setChecked(true);
+      focusOnOpen.current =
+        invalid === 0 && !name.safeParse(draft.name).success
+          ? "name"
+          : "heading";
+      if (invalid !== step) open(invalid);
+      else if (focusOnOpen.current === "name")
+        document.querySelector<HTMLInputElement>("[name=agent-name]")?.focus();
+      else heading.current?.focus();
+      return;
+    }
+    await save();
+  }
+  async function save() {
     if (blocked || !bindingReady) return;
     const candidate = {
       ...draft,
@@ -236,52 +279,91 @@ export function Wizard({
   return (
     <>
       <DialogHeader
-        title={edit ? "Edit agent" : "Add agent"}
+        title={edit ? `Edit ${edit.draft.name}` : "Add agent"}
         description={
           edit
             ? "Update this agent’s configuration."
             : "Set up a local chat agent."
         }
       >
-        <Badge>
-          Step {step + 1} of {steps.length}
-        </Badge>
+        {!edit && (
+          <Badge>
+            Step {step + 1} of {steps.length}
+          </Badge>
+        )}
       </DialogHeader>
       <form
         className="flex min-h-0 flex-1 flex-col"
         onSubmit={(event) => {
           event.preventDefault();
-          void next();
+          void (edit ? saveEdit() : next());
         }}
       >
         <div className="wizard-body min-h-0 flex-1 overflow-auto">
-          <nav className="steps" aria-label="Setup progress">
+          <nav
+            className="steps"
+            aria-label={edit ? "Agent settings" : "Setup progress"}
+          >
             <ol>
-              {steps.map(([label], index) => (
-                <li
-                  key={label}
-                  className="step-item relative transition-colors duration-200"
-                  aria-current={index === step ? "step" : undefined}
-                >
-                  {/* The highlight glides from step to step. */}
-                  {index === step && (
-                    <motion.span
-                      layoutId="wizard-step"
-                      aria-hidden="true"
-                      className="absolute inset-0 rounded-md bg-accent"
-                      transition={reduce ? instant : glide}
-                    />
-                  )}
-                  <span className="step-index relative transition-colors duration-200">
-                    {index < step ? (
-                      <Check aria-label="Completed" />
-                    ) : (
-                      index + 1
-                    )}
-                  </span>
-                  <span className="step-name relative">{label}</span>
-                </li>
-              ))}
+              {steps.map(([stepLabel], index) => {
+                const highlight = index === step && (
+                  // The highlight glides from step to step.
+                  <motion.span
+                    layoutId="wizard-step"
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-md bg-accent"
+                    transition={reduce ? instant : glide}
+                  />
+                );
+                if (edit) {
+                  const invalid =
+                    checked && !!sectionError(index, draft, bindingReady);
+                  return (
+                    <li key={stepLabel}>
+                      <button
+                        type="button"
+                        className="step-item relative w-full text-left transition-colors duration-200 outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        aria-current={index === step ? "true" : undefined}
+                        onClick={() => {
+                          focusOnOpen.current = null;
+                          open(index);
+                        }}
+                      >
+                        {highlight}
+                        <span className="relative">
+                          {editSteps[index]?.[0] ?? stepLabel}
+                        </span>
+                        {invalid && (
+                          <>
+                            <CircleAlert
+                              aria-hidden="true"
+                              className="relative ml-auto size-4 text-destructive"
+                            />
+                            <span className="sr-only">(needs attention)</span>
+                          </>
+                        )}
+                      </button>
+                    </li>
+                  );
+                }
+                return (
+                  <li
+                    key={stepLabel}
+                    className="step-item relative transition-colors duration-200"
+                    aria-current={index === step ? "step" : undefined}
+                  >
+                    {highlight}
+                    <span className="step-index relative transition-colors duration-200">
+                      {index < step ? (
+                        <Check aria-label="Completed" />
+                      ) : (
+                        index + 1
+                      )}
+                    </span>
+                    <span className="step-name relative">{stepLabel}</span>
+                  </li>
+                );
+              })}
             </ol>
           </nav>
           {/* Keyed by step: each step slides in from the side it comes
@@ -296,15 +378,18 @@ export function Wizard({
           >
             <header className="form-head stack">
               <h3 id="step-title" ref={heading} tabIndex={-1}>
-                {edit && step === 4 ? "Review and save" : current[1]}
+                {title}
               </h3>
-              <p className="muted">{current[2]}</p>
+              <p className="muted">{description}</p>
             </header>
             {step === 0 && (
               <IdentityStep
                 draft={draft}
                 update={update}
-                invalid={!!error && !name.safeParse(draft.name).success}
+                invalid={
+                  (!!error || !!sectionMessage) &&
+                  !name.safeParse(draft.name).success
+                }
               />
             )}
             {step === 1 && (
@@ -343,18 +428,27 @@ export function Wizard({
                 blocked={
                   blocked ??
                   (!bindingReady
-                    ? "The selected account or model is unavailable. Go back to Runtime."
+                    ? edit
+                      ? "The selected account or model is unavailable. Choose another in Runtime."
+                      : "The selected account or model is unavailable. Go back to Runtime."
                     : undefined)
                 }
               />
             )}
-            <Reveal show={!!error}>
+            {edit && blocked && step !== 4 && (
+              <div className="mt-4">
+                <Notice icon={<Lock />} tone="warning">
+                  {blocked}
+                </Notice>
+              </div>
+            )}
+            <Reveal show={!!(error || sectionMessage)}>
               <p
                 id="setup-error"
                 className="fail small field-note"
                 role="alert"
               >
-                {error}
+                {error || sectionMessage}
               </p>
             </Reveal>
           </motion.div>
@@ -385,7 +479,7 @@ export function Wizard({
                 Cancel
               </Button>
             )}
-            {step > 0 && (
+            {!edit && step > 0 && (
               <Button
                 variant="outline"
                 disabled={busy || picking}
@@ -399,21 +493,32 @@ export function Wizard({
                 Back
               </Button>
             )}
-            <Button
-              type="submit"
-              disabled={
-                busy || picking || (step === 4 && (!!blocked || !bindingReady))
-              }
-            >
-              {step === 4 ? (
-                <>{busy ? "Saving…" : edit ? "Save changes" : "Activate"}</>
-              ) : (
-                <>
-                  Continue
-                  <ArrowRight />
-                </>
-              )}
-            </Button>
+            {edit ? (
+              <Button
+                type="submit"
+                disabled={busy || picking || !dirty || !!blocked}
+              >
+                {busy ? "Saving…" : "Save changes"}
+              </Button>
+            ) : (
+              <Button
+                type="submit"
+                disabled={
+                  busy ||
+                  picking ||
+                  (step === 4 && (!!blocked || !bindingReady))
+                }
+              >
+                {step === 4 ? (
+                  <>{busy ? "Saving…" : "Activate"}</>
+                ) : (
+                  <>
+                    Continue
+                    <ArrowRight />
+                  </>
+                )}
+              </Button>
+            )}
           </div>
         </footer>
       </form>

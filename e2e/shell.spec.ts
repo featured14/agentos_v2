@@ -987,7 +987,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     cspErrors.length = 0;
-    const editDialog = page.getByRole("dialog", { name: "Edit agent" });
+    const editDialog = page.getByRole("dialog", { name: /^Edit / });
+    const section = (name: string) =>
+      editDialog
+        .getByRole("navigation", { name: "Agent settings" })
+        .getByRole("button", { name, exact: true });
+    const save = editDialog.getByRole("button", {
+      name: "Save changes",
+      exact: true,
+    });
     await test.step("morphs a card into the edit dialog and back", async () => {
       await captureSequence(
         "seq-morph-edit-open",
@@ -1017,37 +1025,103 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     ).toHaveValue("Mira");
     await expect(customColour).toContainText("#abcdef");
     await expect(persona.locator("strong")).toHaveText("Work carefully");
+    await test.step("opens the sections freely, like tabs", async () => {
+      await expect(
+        page.getByRole("dialog", { name: "Edit Mira", exact: true }),
+      ).toBeVisible();
+      await expect(editDialog.getByText(/Step \d of 5/)).toHaveCount(0);
+      await expect(
+        editDialog.getByRole("button", { name: "Continue" }),
+      ).toHaveCount(0);
+      await expect(
+        editDialog.getByRole("button", { name: "Back" }),
+      ).toHaveCount(0);
+      await expect(section("Identity")).toHaveAttribute("aria-current", "true");
+      await expect(section("Review")).toHaveCount(0);
+      // Nothing changed yet, so there is nothing to save.
+      await expect(save).toBeDisabled();
+    });
     await capture("09-edit-identity", app);
     await customColour.click();
     await expect(hexColour).toHaveValue("#abcdef");
     await hexColour.fill("#13579b");
     await page.keyboard.press("Escape");
-    await next.click();
+    await expect(save).toBeEnabled();
+    // Straight to Summary and back to Avatar: any order, no steps.
+    await section("Summary").click();
+    await expect(section("Summary")).toHaveAttribute("aria-current", "true");
+    await expect(section("Summary")).toBeFocused();
+    await expect(page.getByText("#13579b", { exact: false })).toBeVisible();
+    await expect(
+      page.locator('[aria-label="Persona preview"] strong'),
+    ).toHaveText("Work carefully");
+    await capture("09c-edit-summary", app);
+    await section("Avatar").click();
     await expect(
       page.getByRole("img", { name: "Static image preview" }),
     ).toBeVisible();
     await expect(page.getByText("Saved image")).toBeVisible();
     await capture("09b-edit-avatar", app);
-    await next.click();
-    await next.click();
+    await section("Access").click();
     await expect(permission).toHaveText("Read & write");
-    await next.click();
-    await expect(page.getByText("#13579b", { exact: false })).toBeVisible();
-    await capture("09c-edit-review", app);
-    await expect(
-      page.locator('[aria-label="Persona preview"] strong'),
-    ).toHaveText("Work carefully");
-    await captureSequence(
-      "seq-morph-edit-save",
-      app,
-      () =>
-        page.getByRole("button", { name: "Save changes", exact: true }).click(),
-      1000,
-    );
+    await test.step("opens the first section to fix when saving", async () => {
+      await section("Identity").click();
+      const nameField = page.getByRole("textbox", {
+        name: "Name",
+        exact: true,
+      });
+      await nameField.fill("");
+      await section("Runtime").click();
+      await save.click();
+      await expect(section("Identity")).toHaveAttribute("aria-current", "true");
+      await expect(nameField).toBeFocused();
+      await expect(editDialog.getByRole("alert")).toHaveText(
+        "Enter a name for your agent.",
+      );
+      await expect(
+        editDialog.getByRole("button", {
+          name: "Identity (needs attention)",
+        }),
+      ).toBeVisible();
+      await capture("09e-edit-invalid", app!);
+      await nameField.fill("Mira");
+      await expect(editDialog.getByRole("alert")).toHaveCount(0);
+      await expect(section("Identity")).toBeVisible();
+    });
+    await test.step("still asks before discarding edits", async () => {
+      await page.keyboard.press("Escape");
+      const discard = page.getByRole("alertdialog", {
+        name: "Discard unsaved changes?",
+      });
+      await expect(discard).toBeVisible();
+      await discard.getByRole("button", { name: "Keep editing" }).click();
+      await expect(discard).toHaveCount(0);
+      await expect(editDialog).toBeVisible();
+    });
+    await captureSequence("seq-morph-edit-save", app, () => save.click(), 1000);
     await expect(editDialog).toHaveCount(0);
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     expect(await readdir(avatars)).toHaveLength(2);
     expect(cspErrors).toEqual([]);
+    await test.step("changes only the runtime effort in one section", async () => {
+      const effortBadge = card.getByText(/ effort$/);
+      await expect(effortBadge).toHaveText("Medium effort");
+      await card.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(editDialog).toBeVisible();
+      await section("Runtime").click();
+      const effort = page.getByRole("combobox", {
+        name: "Effort",
+        exact: true,
+      });
+      await expect(effort).toHaveText("Medium");
+      await effort.click();
+      await page.getByRole("option", { name: "High" }).click();
+      await expect(effort).toHaveText("High");
+      await capture("09f-edit-runtime", app!);
+      await save.click();
+      await expect(editDialog).toHaveCount(0);
+      await expect(effortBadge).toHaveText("High effort");
+    });
     await test.step("creates and chats with several agents", async () => {
       const cards = page.getByRole("main").getByRole("region", { name: /./ });
       async function create(
@@ -1397,7 +1471,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       const nova = main.getByRole("region", { name: "Nova", exact: true });
       const novaId = await nova.getAttribute("data-agent-id");
       await nova.getByRole("button", { name: "Edit", exact: true }).click();
-      const edit = view.getByRole("dialog", { name: "Edit agent" });
+      const edit = view.getByRole("dialog", { name: "Edit Nova" });
       await expect(edit).toBeVisible();
       await edit.getByRole("button", { name: "Delete agent" }).click();
       const confirmNova = view.getByRole("alertdialog", {
