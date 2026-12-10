@@ -214,3 +214,10 @@ it("starts no worker for a read queued just before stop", async () => {
   await memory.stop();
   await expect(read).rejects.toThrow("Memory is stopped");
 });
+
+it("starts no worker for a removal queued just before stop", async () => {
+  const memory = memoryService(resolve("out"), root);
+  const removal = memory.call({ kind: "remove", agentId: randomUUID() });
+  await memory.stop();
+  await expect(removal).rejects.toThrow("Memory is stopped");
+});

@@ -150,6 +150,7 @@ export function memoryService(output: string, root: string) {
         .catch(() => {})
         .then(async () => {
           await Promise.allSettled([...reading]);
+          if (stopped) throw new Error("Memory is stopped");
           // The reader lets go of the files before the writer deletes them.
           await reader.send(op).catch(() => {});
           return writer.send<T>(op);
@@ -225,6 +226,8 @@ export function memoryService(output: string, root: string) {
     async stop() {
       listeners.clear();
       stopped = true;
+      // A removal already past its check finishes before the workers stop.
+      await removing.catch(() => {});
       await Promise.all([writer.stop(), reader.stop()]);
     },
   };
