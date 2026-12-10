@@ -263,14 +263,6 @@ export function installAgentIpc(
             error:
               "This revision ID already belongs to different settings. Start a new draft and try again.",
           };
-        let after: string | undefined;
-        while (true) {
-          const page = await registry.list(after);
-          if (page.some((agent) => agent.enabled && agent.id !== id))
-            return { error: "This release supports one active local agent." };
-          if (page.length < 100) break;
-          after = page.at(-1)?.id;
-        }
         if (
           existing?.agent.enabled &&
           existing.agent.activeRevisionId === revisionId

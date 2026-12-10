@@ -6,9 +6,11 @@ import type { ChatAgent } from "../shared/shell";
 import { useAvatarAsset } from "./avatar-asset";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
+import { Skeleton } from "./components/ui/skeleton";
 import {
   glide,
   instant,
+  morph,
   stagger,
   staggerItem,
   useReduceMotion,
@@ -18,31 +20,48 @@ import { Button } from "./ui/controls";
 import { AgentAvatar } from "./ui/feedback";
 
 const MotionCard = motion.create(Card);
+/** How a card takes part in the add and edit dialog's morph. */
+export type Morph = {
+  /** The card's layoutId, shared with the dialog panel it grows into. */
+  layoutId: string;
+  /** The card the dialog is (or was last) morphing from or into: it
+   *  animates its size too, not only its position. */
+  active: boolean;
+  /** The dialog landed here when it created this agent: no enter fade. */
+  landed?: boolean;
+};
 // Cards fade up one after another and glide to a new place when the grid
-// changes; "position" keeps the text crisp (no scale correction). A card
-// that is leaving goes inert, so its buttons can't be used while it fades.
-function useCardMotion() {
+// changes; "position" keeps the text crisp (no scale correction). The card a
+// dialog morphs from or into also scales. A card that is leaving goes inert,
+// so its buttons can't be used while it fades. The radius is a motion style,
+// so Motion corrects it while the card scales.
+function useCardMotion({ layoutId, active, landed }: Morph) {
   const present = useIsPresent();
   const reduce = useReduceMotion();
   return {
     inert: !present,
     variants: staggerItem,
+    ...(landed && { initial: false }),
     exit: "exit",
-    layout: "position",
-    transition: { layout: reduce ? instant : glide },
+    layoutId,
+    layout: active || "position",
+    style: { borderRadius: 14 },
+    transition: { layout: reduce ? instant : active ? morph : glide },
   } as const;
 }
 
 function AgentCard({
   agent,
+  morph,
   edit,
   chat,
 }: {
   agent: ChatAgent;
+  morph: Morph;
   edit(): void;
   chat(): void;
 }) {
-  const cardMotion = useCardMotion();
+  const cardMotion = useCardMotion(morph);
   const avatar = useAvatarAsset(
     agent.staticAvatar ? agent.id : undefined,
     "static",
@@ -51,6 +70,7 @@ function AgentCard({
     <MotionCard
       role="region"
       aria-label={agent.name}
+      data-agent-id={agent.id}
       className="relative min-w-0 items-center gap-4 p-4 text-center"
       {...cardMotion}
     >
@@ -80,7 +100,7 @@ function AgentCard({
         <Button size="sm" variant="secondary" onClick={edit}>
           Edit
         </Button>
-        <Button size="sm" onClick={chat}>
+        <Button size="sm" data-chat onClick={chat}>
           <MessageSquare />
           Chat
         </Button>
@@ -89,8 +109,10 @@ function AgentCard({
   );
 }
 
-function AddCard({ add }: { add(): void }) {
-  const cardMotion = useCardMotion();
+// The add card mirrors an agent card's structure with muted placeholders,
+// so it lines up with its neighbours. The whole card is one button.
+function AddCard({ add, morph }: { add(): void; morph: Morph }) {
+  const cardMotion = useCardMotion(morph);
   return (
     <MotionCard
       className="border-dashed bg-transparent p-0 shadow-none"
@@ -98,16 +120,27 @@ function AddCard({ add }: { add(): void }) {
     >
       <Button
         variant="ghost"
-        className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-xl p-4 text-muted-foreground hover:text-foreground"
+        className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-[inherit] p-4 text-muted-foreground whitespace-normal hover:text-foreground"
         onClick={add}
       >
         <span
-          className="grid size-20 place-items-center rounded-full border border-dashed bg-muted/40"
+          className="grid size-20 shrink-0 place-items-center rounded-full border border-dashed bg-muted/40"
           aria-hidden="true"
         >
           <Plus className="size-6" />
         </span>
-        <span className="text-sm font-medium">Add agent</span>
+        <span className="text-base leading-tight font-semibold">Add agent</span>
+        <span className="flex justify-center gap-1.5" aria-hidden="true">
+          <Skeleton className="h-5 w-16 animate-none rounded-md bg-muted" />
+          <Skeleton className="h-5 w-20 animate-none rounded-md bg-muted" />
+        </span>
+        <span
+          className="mt-auto grid w-full grid-cols-2 gap-2"
+          aria-hidden="true"
+        >
+          <Skeleton className="h-8 animate-none rounded-md bg-muted/70" />
+          <Skeleton className="h-8 animate-none rounded-md bg-muted/70" />
+        </span>
       </Button>
     </MotionCard>
   );
@@ -152,11 +185,14 @@ function useColumns() {
 
 export function AgentsGrid({
   agents,
+  morph,
   add,
   edit,
   chat,
 }: {
   agents: ChatAgent[];
+  /** The morph settings of an agent's card, or of the add card ("add"). */
+  morph(id: string): Morph;
   add?: () => void;
   edit(agent: ChatAgent): void;
   chat(agent: ChatAgent): void;
@@ -182,11 +218,20 @@ export function AgentsGrid({
               <AgentCard
                 key={agent.id}
                 agent={agent}
+                morph={morph(agent.id)}
                 edit={() => edit(agent)}
                 chat={() => chat(agent)}
               />
             ))}
-            {add && <AddCard key="add" add={add} />}
+            {/* Keyed by its layoutId: once the dialog has landed in a new
+                agent's card, a fresh add card fades in at the end. */}
+            {add && (
+              <AddCard
+                key={morph("add").layoutId}
+                add={add}
+                morph={morph("add")}
+              />
+            )}
           </AnimatePresence>
         </motion.div>
       )}

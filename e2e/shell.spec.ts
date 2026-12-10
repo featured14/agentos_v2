@@ -203,25 +203,31 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
   }
   // Captures frames as fast as the window allows while `action` runs, to
   // check the intermediate states of a transition. Frame 00 is the start.
+  // A busy machine captures fewer frames in the window, so it keeps going
+  // until it has at least three: a start, a middle and an end.
   async function captureSequence(
     name: string,
     instance: ElectronApplication,
     action: () => Promise<void>,
+    milliseconds = 450,
   ) {
-    const frames = instance.evaluate(async ({ BrowserWindow }) => {
-      const window = BrowserWindow.getAllWindows()[0];
-      if (!window) throw new Error("Electron window missing");
-      const shots: string[] = [];
-      const start = Date.now();
-      while (Date.now() - start < 450)
-        shots.push(
-          (await window.webContents.capturePage()).toPNG().toString("base64"),
-        );
-      return shots;
-    });
+    const frames = instance.evaluate(
+      async ({ BrowserWindow }, milliseconds) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        if (!window) throw new Error("Electron window missing");
+        const shots: string[] = [];
+        const start = Date.now();
+        while (Date.now() - start < milliseconds || shots.length < 3)
+          shots.push(
+            (await window.webContents.capturePage()).toPNG().toString("base64"),
+          );
+        return shots;
+      },
+      milliseconds,
+    );
     await action();
     const shots = await frames;
-    expect(shots.length).toBeGreaterThan(3);
+    expect(shots.length).toBeGreaterThanOrEqual(3);
     for (const [index, shot] of shots.entries())
       await save(
         `${name}-${String(index).padStart(2, "0")}`,
@@ -498,6 +504,37 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(addAgent).toBeVisible();
     cspErrors.length = 0;
+    const dialog = page.getByRole("dialog", { name: "Add agent" });
+    const behind = page.locator('[data-slot="sidebar-wrapper"]');
+    await test.step("morphs the add card into a modal over the Agents view", async () => {
+      await captureSequence(
+        "seq-morph-add-open",
+        app!,
+        () => addAgent.click(),
+        600,
+      );
+      await expect(dialog).toHaveAttribute("aria-modal", "true");
+      await expect(dialog).toHaveAccessibleDescription(
+        "Set up a local chat agent.",
+      );
+      // One view: the Agents page stays behind the dialog, out of reach.
+      await expect(
+        page.getByRole("heading", { name: "Agents", level: 1 }),
+      ).toBeAttached();
+      await expect(behind).toHaveAttribute("inert", "");
+      await expect(page.locator("style")).toHaveCount(0);
+      await capture("04-add-dialog", app!);
+      // Unchanged settings close straight away, back into the add card.
+      await captureSequence(
+        "seq-morph-escape",
+        app!,
+        () => page.keyboard.press("Escape"),
+        600,
+      );
+      await expect(dialog).toHaveCount(0);
+      await expect(behind).not.toHaveAttribute("inert");
+      await expect(addAgent).toBeFocused();
+    });
     await addAgent.click();
     await expect(
       page.getByRole("heading", { name: "Set the identity" }),
@@ -518,6 +555,31 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       "Enter a name for your agent.",
     );
     await page.getByRole("textbox", { name: "Name", exact: true }).fill("Mira");
+    await test.step("asks before discarding unsaved changes", async () => {
+      const discard = page.getByRole("alertdialog", {
+        name: "Discard unsaved changes?",
+      });
+      await page.keyboard.press("Escape");
+      await expect(discard).toBeVisible();
+      await expect(
+        discard.getByRole("button", { name: "Keep editing" }),
+      ).toBeFocused();
+      await capture("04-discard-confirm", app!);
+      // Escape dismisses the confirmation, not the dialog.
+      await page.keyboard.press("Escape");
+      await expect(discard).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      await page.mouse.click(8, 8);
+      await expect(discard).toBeVisible();
+      await discard.getByRole("button", { name: "Keep editing" }).click();
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await expect(discard).toBeVisible();
+      await discard.getByRole("button", { name: "Keep editing" }).click();
+      await expect(discard).toHaveCount(0);
+      await expect(
+        page.getByRole("textbox", { name: "Name", exact: true }),
+      ).toHaveValue("Mira");
+    });
     await page.getByRole("button", { name: "Blue", exact: true }).click();
     await expect(
       page.getByRole("button", { name: "Blue", exact: true }),
@@ -711,8 +773,22 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(page.getByText("Preset", { exact: true })).toHaveCount(0);
     await capture("06-review", app);
     cspErrors.length = 0;
-    await page.getByRole("button", { name: "Activate", exact: true }).click();
+    await captureSequence(
+      "seq-morph-first-card",
+      app,
+      () => page.getByRole("button", { name: "Activate", exact: true }).click(),
+      700,
+    );
+    await expect(dialog).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Open Mira" })).toBeVisible();
+    // The dialog lands in the new agent's card; focus moves to its Chat.
+    const card = page
+      .getByRole("main")
+      .getByRole("region", { name: "Mira", exact: true });
+    await expect(
+      card.getByRole("button", { name: "Chat", exact: true }),
+    ).toBeFocused();
+    await card.getByRole("button", { name: "Chat", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();
@@ -783,9 +859,6 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await captureSequence("seq-cards", app, () =>
       agents.getByRole("button", { name: "Agents", exact: true }).click(),
     );
-    const card = page
-      .getByRole("main")
-      .getByRole("region", { name: "Mira", exact: true });
     await expect(card).toBeVisible();
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     await expect(addAgent).toHaveCount(1);
@@ -837,10 +910,31 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     cspErrors.length = 0;
+    const editDialog = page.getByRole("dialog", { name: "Edit agent" });
+    await test.step("morphs a card into the edit dialog and back", async () => {
+      await captureSequence(
+        "seq-morph-edit-open",
+        app!,
+        () => card.getByRole("button", { name: "Edit", exact: true }).click(),
+        600,
+      );
+      await expect(editDialog).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "Agents", level: 1 }),
+      ).toBeAttached();
+      await captureSequence(
+        "seq-morph-edit-cancel",
+        app!,
+        () => editDialog.getByRole("button", { name: "Cancel" }).click(),
+        600,
+      );
+      await expect(editDialog).toHaveCount(0);
+      await expect(
+        card.getByRole("button", { name: "Edit", exact: true }),
+      ).toBeFocused();
+    });
     await card.getByRole("button", { name: "Edit", exact: true }).click();
-    await expect(
-      page.getByRole("heading", { name: "Edit agent" }),
-    ).toBeVisible();
+    await expect(editDialog).toBeVisible();
     await expect(
       page.getByRole("textbox", { name: "Name", exact: true }),
     ).toHaveValue("Mira");
@@ -866,12 +960,79 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.locator('[aria-label="Persona preview"] strong'),
     ).toHaveText("Work carefully");
-    await page
-      .getByRole("button", { name: "Save changes", exact: true })
-      .click();
+    await captureSequence(
+      "seq-morph-edit-save",
+      app,
+      () =>
+        page.getByRole("button", { name: "Save changes", exact: true }).click(),
+      700,
+    );
+    await expect(editDialog).toHaveCount(0);
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     expect(await readdir(avatars)).toHaveLength(2);
     expect(cspErrors).toEqual([]);
+    await test.step("creates and chats with several agents", async () => {
+      const cards = page.getByRole("main").getByRole("region", { name: /./ });
+      async function create(name: string, sequence?: string) {
+        await addAgent.click();
+        await expect(dialog).toBeVisible();
+        await page
+          .getByRole("textbox", { name: "Name", exact: true })
+          .fill(name);
+        for (const step of ["Avatar", "Runtime", "Access", "Review"]) {
+          await next.click();
+          await expect(
+            dialog.getByRole("listitem").filter({ hasText: step }),
+          ).toHaveAttribute("aria-current", "step");
+        }
+        const activate = page.getByRole("button", {
+          name: "Activate",
+          exact: true,
+        });
+        if (sequence) {
+          await capture(`${sequence}-before`, app!);
+          await captureSequence(sequence, app!, () => activate.click(), 700);
+        } else await activate.click();
+        await expect(dialog).toHaveCount(0);
+        await expect(
+          page
+            .getByRole("main")
+            .getByRole("region", { name, exact: true })
+            .getByRole("button", { name: "Chat", exact: true }),
+        ).toBeFocused();
+      }
+      await create("Atlas");
+      // Two agents already: the dialog lands in the third card's place.
+      await create("Nova", "seq-morph-new-card");
+      await expect(cards).toHaveCount(3);
+      await expect(cards).toHaveText([/Mira/, /Atlas/, /Nova/]);
+      await capture("09d-agents-3-real", app!);
+      for (const name of ["Mira", "Atlas", "Nova"])
+        await expect(
+          sidebar.getByRole("button", { name: `Open ${name}` }),
+        ).toBeVisible();
+      await page
+        .getByRole("main")
+        .getByRole("region", { name: "Atlas", exact: true })
+        .getByRole("button", { name: "Chat", exact: true })
+        .click();
+      const atlas = page.getByRole("region", {
+        name: "Conversation with Atlas",
+      });
+      await expect(
+        atlas.getByRole("heading", { name: "No messages yet" }),
+      ).toBeVisible();
+      await expect(
+        atlas.getByRole("textbox", { name: "Message Atlas" }),
+      ).toHaveValue("");
+      await sidebar.getByRole("button", { name: "Open Mira" }).click();
+      await expect(chat).toBeVisible();
+      await expect(atlas).toHaveCount(0);
+      await agents.getByRole("button", { name: "Agents", exact: true }).click();
+      await expect(cards).toHaveCount(3);
+    });
+    expect(cspErrors).toEqual([]);
+    await expect(page.locator("style")).toHaveCount(0);
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expectBackground(app);
     await app.close();
@@ -894,8 +1055,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       reopened.getByRole("heading", { name: "No messages yet" }),
     ).toBeVisible();
     await test.step("lays out 3 and 5 agent cards", async () => {
-      // This release allows one active agent, so the extra cards come from a
-      // test-only stub of the agents list; the real agent stays first.
+      // Exact card counts come from a test-only stub of the agents list; the
+      // first real agent stays first.
       const [real] = await reopened.evaluate(() =>
         (window as unknown as { shell: Shell }).shell.agents(),
       );

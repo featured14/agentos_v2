@@ -22,6 +22,7 @@ export const duration = {
   fast: 0.15,
   base: 0.2,
   slow: 0.25,
+  morph: 0.32,
 } as const;
 
 const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
@@ -48,6 +49,10 @@ export const transition: Transition = { duration: duration.base, ease };
 
 /** Layout moves (cards and rows gliding to their new place). */
 export const glide: Transition = { duration: duration.slow, ease };
+
+/** Shared-element morphs (a card growing into a dialog and back): a little
+ *  longer than a glide, as the element travels and changes size. */
+export const morph: Transition = { duration: duration.morph, ease };
 
 const quickExit: Transition = { duration: duration.exit, ease };
 

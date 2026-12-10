@@ -165,24 +165,21 @@ it("only grants folders issued by the picker", async () => {
   );
 });
 
-it("refuses new activation or a saved retry when another agent is active", async () => {
-  const { activate, registry, confirmation, recordSaved } = setup();
-  registry.activate.mockRejectedValueOnce(new Error("write failed"));
-  await activate();
-  recordSaved(false);
+it("activates another agent while one is already active", async () => {
+  const { activate, registry, confirmation, draft } = setup();
+  const other = randomUUID();
   registry.list.mockResolvedValue([
-    { id: randomUUID(), enabled: true, activeRevisionId: randomUUID() },
+    { id: other, enabled: true, activeRevisionId: randomUUID() },
   ]);
-  expect(await activate()).toMatchObject({
-    error: expect.stringContaining("one active"),
-  });
-  registry.get.mockResolvedValue(null);
-  expect(await activate()).toMatchObject({
-    error: expect.stringContaining("one active"),
-  });
-  expect(confirmation.confirm).toHaveBeenCalledTimes(1);
-  expect(registry.create).toHaveBeenCalledTimes(1);
-  expect(registry.activate).toHaveBeenCalledTimes(1);
+  const first = await activate();
+  const second = await activate({ revisionId: randomUUID(), name: "Atlas" });
+  expect(first).toMatchObject({ agent: { id: draft.revisionId } });
+  expect(second).toMatchObject({ agent: { name: "Atlas" } });
+  expect(second).not.toMatchObject({ agent: { id: draft.revisionId } });
+  expect(confirmation.confirm).toHaveBeenCalledTimes(2);
+  expect(registry.create).toHaveBeenCalledTimes(2);
+  expect(registry.activate).toHaveBeenCalledTimes(2);
+  expect(registry.activate.mock.calls.map(([id]) => id)).not.toContain(other);
 });
 
 it("rechecks readiness after Touch ID", async () => {

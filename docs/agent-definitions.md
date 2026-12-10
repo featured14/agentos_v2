@@ -402,8 +402,9 @@ without useful coordination.
 
 ## Rollout and v1 import
 
-**MVP.** Ship the registry, create/edit flow and local execution for exactly
-one active local main agent, with **Claude Code and Codex** as the supported
+**MVP.** Ship the registry, create/edit flow and local execution for one or
+more active local main agents, each with its own chat history, runtime session,
+workspace and runtime state, with **Claude Code and Codex** as the supported
 runtimes. The per-agent localhost egress broker and containment release gate
 are required for MVP, with **Open** network access and no restricted modes.
 Defer delegated roles and all sandboxed and remote activation. Their schemas
