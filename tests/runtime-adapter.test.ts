@@ -137,5 +137,23 @@ describe.each(["claude", "codex"] as const)(
         },
       ]);
     });
+
+    it("fails closed when the launcher rejects a turn", async () => {
+      const emit = vi.fn();
+      expect(
+        await runtimeAdapter(runtime, () => {
+          throw new Error("No executor.");
+        }).run(turn, emit),
+      ).toBeUndefined();
+      expect(emit.mock.calls).toEqual([
+        [
+          {
+            type: "error",
+            message: "The runtime executor is unavailable.",
+            code: "turn-unavailable",
+          },
+        ],
+      ]);
+    });
   },
 );

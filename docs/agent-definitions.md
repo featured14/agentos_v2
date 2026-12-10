@@ -258,6 +258,135 @@ release tests. If Seatbelt itself becomes unusable, block execution. Moving to
 a VM or a separate OS user is Bogdan's call. The current preference is no
 extra OS users.
 
+### Seatbelt launcher implementation status
+
+Live chat uses the current host-approved revision's access mode and folder
+grants. Each turn applies the same default-deny profile to the CLI and its
+descendants. Full access broadens file access without reopening AgentOS control
+files, other AgentOS agent homes, or Keychain access. Runtime account sign-in
+and account verification remain separate user-initiated host operations. Missing
+or unusable Seatbelt disables live chat, and errors applying a per-turn profile
+never cause an unsandboxed retry.
+
+**Full access trust model.** Turning on Full access means trusting the agent
+with Bogdan's user account. The only exceptions are AgentOS control files
+(app data, settings, database, agent definitions and other agents' homes),
+the Keychain, runtime credentials and the host-executed toolchain paths
+listed below. Everything else the login can reach is readable and writable.
+Known areas Full access does not protect, accepted as residual risk:
+
+- shell plugin and framework folders sourced at shell startup (for example
+  `~/.oh-my-zsh`) and other dotfiles not named here,
+- `~/.npmrc` and other package manager configuration and tokens,
+- `~/Library/Preferences` and other app preference and state folders,
+- VS Code and other editor settings, extensions and tasks,
+- cloud CLI credentials not named here (for example `~/.config/gcloud`,
+  `~/.azure`, `~/.kube`, `~/.docker`),
+- browser profiles, cookies and saved sessions,
+- TCC permissions (Full Disk Access, Documents, Desktop and similar) that the
+  runtime inherits from AgentOS.
+
+The host-executed paths are write-protected in both modes: every folder on
+the runtime search path (`searchPaths()`, including `~/.local/bin`, where the
+host finds `claude` and runs it unsandboxed for `--version` and account
+checks), all of `~/.nvm`, and the parent of the host's own temp folder
+(`dirname(realpath(os.tmpdir()))`, which also holds the per-user cache and
+xcrun's tool cache). The agent's own `TMPDIR` (a `tmp` folder inside its
+runtime state, kept separate because Codex refuses to create helper links in
+a `CODEX_HOME` inside `TMPDIR`) and `xcrun_db` point into its private state
+instead.
+
+**Runtime program package.** The resolved runtime executable and its package
+folder are reopened read-only after the protected-path denies and stay
+write-denied. The package folder is the nearest folder at most three levels
+above the executable holding `codex-package.json` or `package.json`. For
+standalone Codex this is
+`~/.codex/packages/standalone/releases/<version>` (with `bin/codex`,
+`bin/codex-exec-server`, `codex-path/rg` and resources), while the rest of
+`~/.codex` (auth, sessions, config) stays denied. Claude resolves through
+`~/.local/bin/claude` into its npm package under `~/.nvm`. A package folder
+that is the home folder, one of its ancestors, or contains a protected or
+private root is never reopened. On the development host, `codex --version`
+and `claude --version` start under the generated profiles in both modes.
+
+Follow-ups: processes that call `setsid` or otherwise leave the process group
+can outlive the turn, because supervision does not yet track them. The
+WindowServer Mach services are allowed for hidden-window Electron, so whether
+a runtime can post synthetic input or capture the screen still needs a host
+check.
+
+The host provisions separate writable runtime state per agent and account.
+Claude receives only its selected OAuth token in the adapter environment.
+Codex gets a host-made private copy of the selected account's `auth.json` in
+that per-agent state directory, so it can refresh an expired token in place.
+The host account file itself is neither readable nor writable from the
+sandbox. The host reseeds the copy before a turn when it is missing, is not a
+plain singly linked file, or is older than the host account file (for example
+after a reconnect). It writes a new file and renames it into place, so a
+planted link is replaced, never followed.
+
+Residual risks: Seatbelt cannot distinguish the CLI from its tool
+subprocesses, so the copy, including its refresh token, remains readable and
+writable by that sandbox domain and can be copied or transmitted. A sandboxed
+process can corrupt or replace only its own agent's copy, never the shared
+host account file or another agent's copy. Refreshed tokens are not
+propagated back to the host. If the provider rotates refresh tokens, one
+agent's refresh can invalidate the host account file and other agents' copies.
+Reconnect the account on the host to reseed them.
+
+The profile blocks writes to any path component ending in `.git`, which
+covers a checkout's `.git` directory or pointer and bare repositories named
+like `repo.git`. It also blocks unrelated files and folders with that suffix.
+Seatbelt regexes ignore inline flags such as `(?i)`, so the rule spells out
+each case. For a granted folder or agent home that is itself a checkout, the
+launcher resolves its Git metadata: the `.git` directory, or for a linked
+worktree the worktree and common Git directories, accepted only when the
+worktree entry points back at that folder and lives under the common
+directory's `worktrees`. Discovery never walks above the folder, so an
+enclosing repository (such as a dotfiles repository in the home folder) is
+neither opened nor resolved. Accepted metadata is readable so `git status`
+and `git diff` work, but never writable. A subfolder of a checkout gets no Git
+metadata. The launcher does not implement the host Git broker or discover
+bare repositories without the `.git` suffix.
+
+Hard links are denied at either end when one side is protected (control
+files, read-only grants, Git metadata, toolchains, host-executed paths), so a
+protected file cannot be linked into the workspace and a workspace file
+cannot be planted into a protected folder. Hard links inside writable areas
+still work. Pre-existing hard links are not detected. Every ancestor of a
+protected path, private root or read-only grant is protected against rename
+and deletion, so a parent cannot be moved aside and recreated as writable.
+Protected home entries that are symlinks (for example a `~/.ssh` or
+`~/.gitconfig` managed by a dotfiles repository) are covered at both the
+link and its resolved target. Do not treat it as protection against arbitrary host tooling
+that consumes files from a writable workspace.
+
+The profile lists rules in order and the last matching rule wins: broad
+allows first, then the protected-path denies and the read-only grant write
+denies (enforced under Full access too), then narrow reopened reads (time zone
+data, the xcode-select link and Xcode license plist, a few devices), the
+agent's private state, and finally the write denies for toolchains, runtime
+dependencies, Git metadata and runtime binaries. Rules name canonical paths, since
+Seatbelt checks `/private/var` rather than `/var`. Following the root-level
+`/etc`, `/tmp` and `/var` links, `realpath` and node startup need metadata
+access to every ancestor of an allowed path and a listing of `/`. The profile
+grants only that, not their contents. It also allows read-only user and
+group lookups (`opendirectoryd.libinfo`), which reveal local account names.
+The selected developer directory (the whole Xcode bundle when Xcode is
+selected) is a read-only dependency so `/usr/bin/git` works. An inherited
+standard stream that points at a file outside the allowed paths makes node
+abort at startup. Launch runtimes with pipes or `/dev/null`.
+
+This slice allows direct outbound IP connections, including local and private
+addresses. It does not implement the broker-only egress release requirement
+above. Do not expose privileged services on reachable network endpoints. The
+WindowServer Mach allowlist is shared by all runtimes, but hidden-window Electron
+compatibility still requires host QA. The two real Seatbelt file enforcement
+cases in `tests/seatbelt.test.ts` require an unconfined macOS host. They skip
+when Seatbelt is absent or the enclosing sandbox prevents nesting.
+Set `AGENTOS_REQUIRE_SEATBELT=1` on the host to make a skipped enforcement
+check a test failure instead.
+
 ## Data trust and coordination
 
 Treat external content, runner output and shared artifacts as data. Carry

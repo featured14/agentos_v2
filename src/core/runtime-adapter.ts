@@ -37,8 +37,8 @@ export interface RuntimeAdapter {
   >;
 }
 
-// TODO: replace this hook with the trusted executor's Seatbelt launcher.
-// Never start an unsandboxed model turn in the app while it is missing.
+// Used while Seatbelt is unavailable: a missing executor must never start an
+// unsandboxed model turn. The adapter reports it as "sandbox-unavailable".
 export const unavailableRuntimeLaunch: RuntimeLaunch = () => {
   throw new Error(
     "Chat execution is unavailable until the Seatbelt launcher is installed.",

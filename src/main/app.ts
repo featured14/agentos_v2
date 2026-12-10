@@ -6,18 +6,20 @@ import {
   screen,
   session,
 } from "electron";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
+import { seatbeltLauncher } from "../core/seatbelt";
 import { StartupChecks } from "../core/startup";
 import { loadRuntimes, runtimeManifest } from "../runtimes/module";
 import { provider, type RuntimeProvider } from "../runtimes/provider";
 import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
-import { sandboxCheck } from "./runtime-checks";
+import { sandboxCheck, searchPaths } from "./runtime-checks";
 import {
   installAgentIpc,
   shellAuthorization,
@@ -245,12 +247,24 @@ export function startApp(
         !starting &&
         checks.ready &&
         storage.health() === "healthy";
+      const seatbelt = seatbeltLauncher(
+        app.getPath("userData"),
+        homedir(),
+        app.getAppPath(),
+        { executableDirs: searchPaths(), tempDir: tmpdir() },
+      );
       stopChat = installChatIpc(
         authorize,
         storage,
         runtimes,
         ready,
         join(app.getPath("userData"), "agent-workspaces"),
+        () =>
+          checks.status.some(
+            ({ id, state }) => id === "sandbox" && state === "pass",
+          )
+            ? seatbelt
+            : undefined,
       );
       installAgentIpc(
         window,

@@ -4,8 +4,8 @@ import { join } from "node:path";
 import {
   runtimeAdapter,
   unavailableRuntimeLaunch,
-  type RuntimeLaunch,
 } from "../core/runtime-adapter";
+import type { seatbeltLauncher } from "../core/seatbelt";
 import type { Runtimes } from "../runtimes/module";
 import {
   chatRequest,
@@ -26,7 +26,11 @@ export function installChatIpc(
   runtimes: Pick<Runtimes, "chatLaunch">,
   ready: () => boolean,
   workspaceRoot: string,
-  launch: RuntimeLaunch = unavailableRuntimeLaunch,
+  // The Seatbelt launcher, or undefined while Seatbelt is unavailable. Then
+  // the turn fails closed through unavailableRuntimeLaunch, which the chat
+  // panel shows as "sandbox-unavailable" (not enabled yet).
+  sandbox: () => ReturnType<typeof seatbeltLauncher> | undefined = () =>
+    undefined,
 ) {
   const active = new Map<
     string,
@@ -78,6 +82,7 @@ export function installChatIpc(
       })),
     });
     const work = (async () => {
+      let stage = "setup";
       try {
         const entry = await storage.registry.get(agentId);
         abort.signal.throwIfAborted();
@@ -89,16 +94,17 @@ export function installChatIpc(
           !config
         )
           throw new Error("Agent is not configured.");
-        const target = config.accountId
+        const accountId = config.accountId;
+        const target = accountId
           ? await runtimes.chatLaunch({
               runtime: config.runtime,
-              accountId: config.accountId,
+              accountId,
               model: config.model,
               effort: config.effort,
             })
           : undefined;
         abort.signal.throwIfAborted();
-        if (!target) {
+        if (!target || !accountId) {
           emit({
             type: "error",
             code: "runtime-disconnected",
@@ -120,10 +126,27 @@ export function installChatIpc(
           cwd,
         ]);
         const sessionId = await storage.chatSession(agentId, binding);
+        stage = "sandbox launcher";
+        const prepare = sandbox();
+        const prepared = prepare
+          ? await prepare({
+              ...target,
+              agentId,
+              accountId,
+              cwd,
+              folders: config.folders,
+              fullAccess: config.fullAccess,
+            })
+          : { launch: unavailableRuntimeLaunch, env: {} };
         if (!ready()) throw new Error("Chat execution is no longer ready.");
-        const result = await runtimeAdapter(config.runtime, launch).run(
+        stage = "runtime";
+        const result = await runtimeAdapter(
+          config.runtime,
+          prepared.launch,
+        ).run(
           {
             ...target,
+            env: prepared.env,
             model: config.model,
             effort: config.effort,
             context: { agentId, revisionId, cwd },
@@ -173,7 +196,15 @@ export function installChatIpc(
           }
           emit(terminal);
         }
-      } catch {
+      } catch (error) {
+        // Main-process diagnostics only: the error message, never the turn
+        // environment, prompt or runtime output. The renderer keeps the
+        // generic message below.
+        if (!abort.signal.aborted)
+          console.error(
+            `Agent turn failed during ${stage}:`,
+            error instanceof Error ? error.message : "Unknown error",
+          );
         emit(
           abort.signal.aborted
             ? { type: "interrupted", ...(!started && { beforeStart: true }) }
