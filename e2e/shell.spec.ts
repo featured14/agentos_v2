@@ -642,7 +642,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(card).toBeVisible();
     await expect(card.locator('[data-slot="avatar-image"]')).toBeVisible();
     await expect(addAgent).toHaveCount(1);
-    await test.step("fits four equal-height columns at 1200px with the sidebar open", async () => {
+    await test.step("centres two equal-height columns at 1200px with the sidebar open", async () => {
       await app!.evaluate(({ BrowserWindow }) => {
         const window = BrowserWindow.getAllWindows()[0];
         if (!window) throw new Error("Electron window missing");
@@ -652,10 +652,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(
         sidebar.getByRole("button", { name: "Collapse sidebar" }),
       ).toBeVisible();
+      // One agent and the add card: only two columns, so both stay centred.
       const grid = card.locator("..");
       await expect(grid).toHaveCSS(
         "grid-template-columns",
-        /^(?:[\d.]+px ){3}[\d.]+px$/,
+        /^[\d.]+px [\d.]+px$/,
       );
       await expect
         .poll(() =>
@@ -811,6 +812,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           ),
         )
         .toBe(256);
+      await expect.poll(() => reopened.evaluate(() => innerWidth)).toBe(1200);
+      await expect(cards.first().locator("..")).toHaveCSS(
+        "grid-template-columns",
+        /^(?:[\d.]+px ){3}[\d.]+px$/,
+      );
       await expectAgentsLayout(reopened.getByRole("main"));
       await capture("12-agents-5-sidebar", app!);
       await showAgents(["Atlas", "Nova"]);
