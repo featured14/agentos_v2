@@ -50,13 +50,18 @@ it("refuses live logins, also through symlinks", async () => {
   await f.refused(join(root, "alias.json"));
 });
 
-// The same folder under another resolved spelling on macOS. The file has a
-// single link, so only the folder identity check can refuse it.
-it.skipIf(!existsSync("/System/Volumes/Data" + tmpdir()))(
+// The same folder under another resolved spelling on macOS. The fixture root
+// is already resolved (/private/var/folders/...), so the data volume spelling
+// of it exists. The file has a single link, so only the folder identity check
+// can refuse it.
+it.runIf(process.platform === "darwin")(
   "refuses a live login through the data volume path",
   async () => {
     const f = await fixture();
-    await f.refused("/System/Volumes/Data" + f.codex);
+    const alias = "/System/Volumes/Data" + f.codex;
+    expect(existsSync(alias)).toBe(true);
+    expect(await realpath(alias)).not.toBe(f.codex);
+    await f.refused(alias);
   },
 );
 
