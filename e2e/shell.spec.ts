@@ -1073,16 +1073,14 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await nameField.fill("");
       await section("Runtime").click();
       await save.click();
-      await expect(section("Identity")).toHaveAttribute("aria-current", "true");
+      const identity = editDialog.getByRole("button", {
+        name: "Identity (needs attention)",
+      });
+      await expect(identity).toHaveAttribute("aria-current", "true");
       await expect(nameField).toBeFocused();
       await expect(editDialog.getByRole("alert")).toHaveText(
         "Enter a name for your agent.",
       );
-      await expect(
-        editDialog.getByRole("button", {
-          name: "Identity (needs attention)",
-        }),
-      ).toBeVisible();
       await capture("09e-edit-invalid", app!);
       await nameField.fill("Mira");
       await expect(editDialog.getByRole("alert")).toHaveCount(0);
