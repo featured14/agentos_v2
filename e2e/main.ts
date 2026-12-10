@@ -1,7 +1,9 @@
 import { app, BrowserWindow, dialog } from "electron";
 import { mkdirSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 import { startApp } from "../src/main/app";
+import { sandboxCheck } from "../src/main/runtime-checks";
 
 const directory = process.env.AGENTOS_E2E_USER_DATA;
 if (
@@ -50,15 +52,36 @@ startApp(
       ],
     };
     return {
-      detect: (runtime) =>
-        Promise.resolve({ path: "/fixture/" + runtime, version: "1.2.3" }),
+      async detect(runtime) {
+        const path = "/fixture/" + runtime;
+        if (runtime !== "codex") return { path, version: "1.2.3" };
+        const version = await readFile(
+          join(directory, "codex-version"),
+          "utf8",
+        ).catch((error: NodeJS.ErrnoException) => {
+          if (error.code !== "ENOENT") throw error;
+          return "1.2.3";
+        });
+        if (version === "error") throw new Error("Fixture detection failed");
+        return { path, version };
+      },
       signIn: async (_profile, _bin, login) => {
         login.verifying();
         return checked;
       },
-      check: () => Promise.resolve(checked),
+      // Verification still succeeds when a model refresh cannot load the catalog.
+      check: () => Promise.resolve({ ...checked, models: undefined }),
       chatEnvironment: () => Promise.resolve({}),
       clear: () => Promise.resolve(),
     };
+  },
+  // The fixture runtimes can't run real turns, so e2e always covers the
+  // "live chat isn't enabled yet" state, whatever the host supports.
+  {
+    ...sandboxCheck,
+    run: () => ({
+      state: "warning",
+      detail: "Seatbelt is unavailable. Live chat is disabled.",
+    }),
   },
 );

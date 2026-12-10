@@ -81,7 +81,7 @@ export function AvatarStep({
           const control = id + state;
           return (
             <section
-              className="runtime-account stack"
+              className="stack border-t border-border py-[0.4rem]"
               aria-label={name}
               key={state}
             >

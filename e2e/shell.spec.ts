@@ -133,7 +133,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       .getByRole("button", { name: "Connect a runtime", exact: true })
       .click();
     await expect(
-      page.getByRole("heading", { name: "Runtimes & Accounts" }),
+      page.getByRole("heading", { name: "Accounts", level: 2 }),
     ).toBeVisible();
     const codex = page.getByRole("region", { name: "Codex" });
     const claude = page.getByRole("region", { name: "Claude Code" });
@@ -141,26 +141,166 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(card).toHaveAttribute("data-slot", "card");
       await expect(card).toHaveCSS("padding-top", "16px");
       await expect(card).toHaveCSS("row-gap", "12px");
+      await expect(card.getByText("/fixture/", { exact: false })).toHaveCount(
+        0,
+      );
+      await expect
+        .poll(async () => {
+          const [bounds, title, version] = await Promise.all([
+            card.boundingBox(),
+            card.getByRole("heading", { level: 3 }).boundingBox(),
+            card.getByText("v1.2.3").boundingBox(),
+          ]);
+          return (
+            bounds !== null &&
+            title !== null &&
+            version !== null &&
+            Math.abs(
+              title.y + title.height / 2 - (version.y + version.height / 2),
+            ) <= 1 &&
+            Math.abs(title.x - (bounds.x + 17)) <= 1 &&
+            Math.abs(
+              version.x + version.width - (bounds.x + bounds.width - 17),
+            ) <= 1
+          );
+        })
+        .toBe(true);
     }
-    await expect(
-      codex.getByRole("combobox", { name: "Default Model" }),
-    ).toHaveCount(0);
-    await codex.getByRole("button", { name: "Add account" }).click();
+    const defaultModel = codex.getByRole("combobox", { name: "Default Model" });
+    const defaultEffort = codex.getByRole("combobox", {
+      name: "Default Effort",
+    });
+    const addAccount = codex.getByRole("button", { name: "Add account" });
+    await expect(defaultModel).toBeDisabled();
+    await expect(defaultEffort).toBeDisabled();
+    await expect(addAccount).toHaveAttribute("data-size", "sm");
+    await addAccount.click();
     await codex.getByRole("textbox", { name: "Account label" }).fill("Work");
     await codex.getByRole("button", { name: "Sign in", exact: true }).click();
     const connected = codex.getByText("Connected", { exact: true });
     await expect(connected).toBeVisible();
     await expect(connected).toHaveAttribute("data-variant", "success");
     await expect(connected).toHaveCSS("color", "rgb(85, 217, 226)");
+    await expect(defaultModel).toHaveText("Fixture live model");
+    for (const name of ["Default Model", "Default Effort"]) {
+      const label = codex.locator("label").filter({ hasText: name });
+      const combo = codex.getByRole("combobox", { name });
+      await expect
+        .poll(
+          async () => {
+            const [a, b] = await Promise.all([
+              label.boundingBox(),
+              combo.boundingBox(),
+            ]);
+            return (
+              a !== null &&
+              b !== null &&
+              a.x + a.width <= b.x &&
+              Math.abs(a.y + a.height / 2 - (b.y + b.height / 2)) <= 1
+            );
+          },
+          { message: `${name} label and combobox share a row` },
+        )
+        .toBe(true);
+    }
+    await expect
+      .poll(async () => {
+        const [title, model, effort, list] = await Promise.all([
+          codex.getByRole("heading", { name: "Codex" }).boundingBox(),
+          defaultModel.boundingBox(),
+          defaultEffort.boundingBox(),
+          codex.getByRole("heading", { name: "Accounts" }).boundingBox(),
+        ]);
+        return (
+          title !== null &&
+          model !== null &&
+          effort !== null &&
+          list !== null &&
+          model.x + model.width <= effort.x &&
+          Math.abs(model.y - effort.y) <= 1 &&
+          title.y + title.height <= model.y &&
+          model.y + model.height <= list.y
+        );
+      })
+      .toBe(true);
     await expect(
-      codex.getByRole("combobox", { name: "Default Model" }),
-    ).toHaveText("Fixture live model");
+      page
+        .getByRole("navigation", { name: "Settings sections" })
+        .getByRole("button", { name: "Accounts", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    const accountActions = codex.getByRole("button", {
+      name: "Actions for Work",
+    });
+    const menu = page.getByRole("menu");
+    const modelWarning = codex.getByText("Models unavailable", { exact: true });
+    await expect(modelWarning).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Re-check" })).toHaveCount(
+      0,
+    );
+    await accountActions.press("Enter");
+    await expect(
+      menu.getByRole("menuitem", { name: "Re-check" }),
+    ).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Refresh models" }).click();
+    await expect(modelWarning).toBeVisible();
+    await modelWarning.hover();
+    await expect(page.getByRole("tooltip")).toHaveText(
+      "Could not load the model catalog. Showing the last known models.",
+    );
+    await expect(defaultModel).toHaveText("Fixture live model");
+    await accountActions.press("Enter");
+    const removeAccount = menu.getByRole("menuitem", {
+      name: "Remove",
+      exact: true,
+    });
+    await expect(removeAccount).toHaveAttribute("data-variant", "destructive");
+    await removeAccount.click();
+    await expect(menu).toBeHidden();
+    const confirmRemoval = codex.getByRole("button", {
+      name: "Confirm removal",
+    });
+    await expect(confirmRemoval).toBeVisible();
+    await codex.getByRole("button", { name: "Keep account" }).click();
+    await expect(confirmRemoval).toBeHidden();
+    await expect(connected).toBeVisible();
     await capture("03b-settings", app);
-    await page.getByRole("button", { name: "Continue to Agents" }).click();
+    await expect(
+      page.getByRole("button", { name: "Continue to Agents" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Detect CLIs again" }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByText("Gemini and Grok", { exact: false }),
+    ).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "No agents yet" }),
     ).toBeVisible();
     await expect(addAgent).toHaveCount(1);
+    const versionFile = join(directory, "codex-version");
+    await writeFile(versionFile, "error");
+    await sidebar
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await expect(page.getByRole("alert")).toHaveText(
+      "Could not detect available runtimes.",
+    );
+    await expect(codex.getByText("v1.2.3")).toBeVisible();
+    await expect(connected).toBeVisible();
+    await writeFile(versionFile, "1.2.4");
+    await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(codex.getByText("v1.2.4")).toBeVisible();
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    await writeFile(versionFile, "1.2.5");
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await sidebar
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await expect(codex.getByText("v1.2.5")).toBeVisible();
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await capture("03c-no-agents", app);
     await addAgent.click();
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();

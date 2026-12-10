@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Bot, KeyRound, Plus } from "lucide-react";
+import { useEffect, useState } from "react";
+import { EllipsisVertical, KeyRound, Plus } from "lucide-react";
 import {
   connectedAccounts,
   initialSelection,
@@ -8,18 +8,28 @@ import {
   type RuntimeId,
   type RuntimeState,
 } from "../shared/runtimes";
+import { Alert, AlertDescription } from "./components/ui/alert";
+import { Button } from "./components/ui/button";
 import { Card } from "./components/ui/card";
-import { Badge, Notice } from "./ui/feedback";
-import { Button, Field, Input } from "./ui/controls";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "./components/ui/dropdown-menu";
+import { Input } from "./components/ui/input";
+import { Skeleton } from "./components/ui/skeleton";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "./components/ui/tooltip";
+import { Badge } from "./ui/feedback";
+import { Field } from "./ui/controls";
 import { ModelFields } from "./model-fields";
 
-const sections = [
-  "Runtimes & Accounts",
-  "General",
-  "Appearance",
-  "Storage",
-  "About",
-];
+const sections = ["Accounts", "General", "Appearance", "Storage", "About"];
 const statusText = {
   connected: "Connected",
   "needs-sign-in": "Needs sign-in",
@@ -29,12 +39,12 @@ const statusText = {
 export function RuntimeSettings({
   state,
   load,
-  exit,
 }: {
   state?: RuntimeState;
-  load(): Promise<void>;
-  exit(): void;
+  load(): Promise<boolean>;
 }) {
+  const [scan, setScan] = useState<"loading" | "ready" | "error">("loading");
+  const [scanAttempt, setScanAttempt] = useState(0);
   const [adding, setAdding] = useState<RuntimeId>();
   const [label, setLabel] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,7 +55,25 @@ export function RuntimeSettings({
   }>();
   const accounts = connectedAccounts(state);
   const login = state?.login;
-  const locked = busy || (!!login && login.phase !== "error");
+  const locked =
+    scan === "loading" || busy || (!!login && login.phase !== "error");
+
+  useEffect(() => {
+    let live = true;
+    async function detect() {
+      try {
+        const result = await window.shell.runtimeAction({ type: "detect" });
+        const ready = !result.error && (await load());
+        if (live) setScan(ready ? "ready" : "error");
+      } catch {
+        if (live) setScan("error");
+      }
+    }
+    void detect();
+    return () => {
+      live = false;
+    };
+  }, [load, scanAttempt]);
 
   async function action(input: RuntimeAction) {
     setError("");
@@ -67,38 +95,65 @@ export function RuntimeSettings({
   }
 
   return (
-    <div className="work-body runtime-settings">
-      <nav aria-label="Settings sections" className="settings-nav">
+    <div className="grid min-h-0 flex-1 grid-cols-[minmax(9rem,11rem)_minmax(0,1fr)] items-start gap-6 overflow-auto px-[clamp(1rem,3vw,2.5rem)] py-6 [@media(max-width:900px)]:grid-cols-1 [@media(max-width:900px)]:gap-4">
+      <nav
+        aria-label="Settings sections"
+        className="flex flex-col gap-[0.35rem] [@media(max-width:900px)]:w-full [@media(max-width:900px)]:flex-row [@media(max-width:900px)]:flex-wrap"
+      >
         {sections.map((entry, i) => (
           <Button
+            type="button"
             variant={i ? "ghost" : "outline"}
             key={entry}
             disabled={i > 0}
             aria-current={i === 0 ? "page" : undefined}
-            className="justify-between"
+            className="justify-start"
           >
             {entry}
-            {i > 0 && <span className="caption muted">Later</span>}
           </Button>
         ))}
       </nav>
-      <div className="settings-content stack">
-        <header className="stack">
-          <h2>Runtimes &amp; Accounts</h2>
-          <p className="muted">Connect the accounts your local agents use.</p>
+      <div className="flex w-full min-w-0 max-w-[760px] flex-col gap-4 justify-self-center">
+        <header className="flex min-w-0 flex-col gap-3">
+          <h2>Accounts</h2>
+          <p className="text-muted-foreground">
+            Connect the accounts your local agents use.
+          </p>
         </header>
         {error && (
-          <p className="fail" role="alert">
+          <p className="text-destructive" role="alert">
             {error}
           </p>
         )}
-        {!state && (
-          <p className="muted" role="status">
-            Runtime settings are not available yet.{" "}
-            <Button variant="outline" onClick={() => void load()}>
-              Try again
+        {scan === "loading" && (
+          <div
+            className="flex min-w-0 items-center gap-3 text-[13px] text-muted-foreground"
+            role="status"
+          >
+            <Skeleton aria-hidden="true" className="size-4 rounded-full" />
+            Detecting available runtimes…
+          </div>
+        )}
+        {scan !== "loading" && (scan === "error" || !state) && (
+          <div className="flex min-w-0 items-center gap-3 text-[13px]">
+            <p className="text-destructive" role="alert">
+              {scan === "error"
+                ? "Could not detect available runtimes."
+                : "Runtime settings are unavailable."}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={locked}
+              onClick={() => {
+                setScan("loading");
+                setScanAttempt((current) => current + 1);
+              }}
+            >
+              Retry
             </Button>
-          </p>
+          </div>
         )}
         {state &&
           (Object.keys(runtimes) as RuntimeId[]).map((runtime) => {
@@ -115,42 +170,35 @@ export function RuntimeSettings({
                 key={runtime}
                 aria-label={title}
               >
-                <div className="row spread runtime-card-head">
-                  <div className="stack">
-                    <h3>{title}</h3>
-                    <p className="muted caption runtime-path">
-                      {detected?.path ?? "CLI not found on PATH"}
-                    </p>
-                  </div>
+                <div className="flex items-center justify-between gap-3">
+                  <h3>{title}</h3>
                   <Badge tone={detected?.version ? "pass" : "warning"}>
                     {detected?.version ? `v${detected.version}` : "Unavailable"}
                   </Badge>
                 </div>
-                {preferred && (
-                  <div className="runtime-defaults stack">
-                    <h4>Defaults for new agents</h4>
-                    <ModelFields
-                      prefix="Default "
-                      models={preferred.models}
-                      choice={initialSelection(
-                        preferred,
-                        state.defaults[runtime],
-                      )}
-                      disabled={locked}
-                      change={(selection) =>
-                        void action({ type: "selection", runtime, selection })
-                      }
-                    />
-                    <p className="caption muted">
-                      Applies to new selections only. Existing agents keep their
-                      assigned account and model.
-                    </p>
-                  </div>
-                )}
-                <div className="row spread">
-                  <h4>Accounts</h4>
+                <ModelFields
+                  inline
+                  prefix="Default "
+                  models={preferred?.models ?? []}
+                  choice={
+                    preferred
+                      ? initialSelection(preferred, state.defaults[runtime])
+                      : { model: "", effort: null }
+                  }
+                  disabled={locked}
+                  change={(selection) =>
+                    void action({ type: "selection", runtime, selection })
+                  }
+                />
+                <div className="flex min-w-0 items-center justify-between gap-3">
+                  <h4 className="font-normal text-muted-foreground">
+                    Accounts
+                  </h4>
                   <Button
-                    variant="outline"
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="text-muted-foreground"
                     disabled={!detected?.version || locked || !!adding}
                     onClick={() => {
                       setLabel("");
@@ -162,7 +210,7 @@ export function RuntimeSettings({
                 </div>
                 {adding === runtime && (
                   <form
-                    className="runtime-defaults stack"
+                    className="flex min-w-0 flex-col gap-[0.6rem] rounded-lg border border-border p-[0.8rem]"
                     onSubmit={(event) => {
                       event.preventDefault();
                       if (label.trim() && !locked)
@@ -187,8 +235,9 @@ export function RuntimeSettings({
                         />
                       )}
                     </Field>
-                    <div className="row">
+                    <div className="flex min-w-0 items-center gap-3">
                       <Button
+                        type="button"
                         variant="outline"
                         onClick={() => setAdding(undefined)}
                       >
@@ -201,102 +250,193 @@ export function RuntimeSettings({
                   </form>
                 )}
                 {login?.runtime === runtime && (
-                  <Notice
-                    icon={<KeyRound />}
-                    tone={login.phase === "error" ? "fail" : ""}
-                    alert={login.phase === "error"}
+                  <Alert
+                    variant={
+                      login.phase === "error" ? "destructive" : "default"
+                    }
+                    role={login.phase === "error" ? "alert" : undefined}
                   >
-                    <p role={login.phase === "error" ? undefined : "status"}>
-                      {login.error ??
-                        (login.phase === "verifying"
-                          ? "Verifying the account…"
-                          : login.phase === "canceling"
-                            ? "Canceling sign-in…"
-                            : "Finish sign-in in your browser. Select the account you want to connect.")}
-                    </p>
-                    <div className="row runtime-actions">
-                      {login.needsCode && (
-                        <Button
-                          variant="outline"
-                          disabled={busy}
-                          onClick={() => void action({ type: "code" })}
+                    <KeyRound />
+                    <AlertDescription>
+                      <div>
+                        <p
+                          role={login.phase === "error" ? undefined : "status"}
                         >
-                          Enter browser code
-                        </Button>
-                      )}
-                      <Button
-                        variant="outline"
-                        disabled={login.phase === "canceling"}
-                        onClick={() => void action({ type: "cancel" })}
-                      >
-                        {login.phase === "error" ? "Dismiss" : "Cancel sign-in"}
-                      </Button>
-                    </div>
-                  </Notice>
+                          {login.error ??
+                            (login.phase === "verifying"
+                              ? "Verifying the account…"
+                              : login.phase === "canceling"
+                                ? "Canceling sign-in…"
+                                : "Finish sign-in in your browser. Select the account you want to connect.")}
+                        </p>
+                        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-3">
+                          {login.needsCode && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => void action({ type: "code" })}
+                            >
+                              Enter browser code
+                            </Button>
+                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={login.phase === "canceling"}
+                            onClick={() => void action({ type: "cancel" })}
+                          >
+                            {login.phase === "error"
+                              ? "Dismiss"
+                              : "Cancel sign-in"}
+                          </Button>
+                        </div>
+                      </div>
+                    </AlertDescription>
+                  </Alert>
                 )}
                 {!entries.length && (
-                  <p className="small muted">No accounts connected.</p>
+                  <p className="text-[13px] text-muted-foreground">
+                    No accounts connected.
+                  </p>
                 )}
                 {entries.map((entry) => (
                   <div
                     key={entry.id}
-                    className="runtime-account stack"
-                    aria-label={entry.label}
+                    className="border-t border-border py-[0.4rem]"
                   >
-                    <div className="row spread runtime-card-head">
-                      <div>
-                        <strong>{entry.label}</strong>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="min-w-0 flex-1 truncate">
+                        <span>{entry.label}</span>
                         {(entry.identity || entry.plan) && (
-                          <p className="caption muted">
+                          <span className="ml-2 text-[12px] text-muted-foreground">
                             {[entry.identity, entry.plan]
                               .filter(Boolean)
                               .join(" · ")}
-                          </p>
+                          </span>
                         )}
                       </div>
-                      <div className="row">
-                        {entry.isDefault && <Badge>Default</Badge>}
-                        <Badge
-                          tone={
-                            entry.status === "connected" && detected?.version
-                              ? state.checking.includes(entry.id)
-                                ? "pass"
-                                : "success"
-                              : "warning"
-                          }
-                        >
-                          {state.checking.includes(entry.id)
-                            ? "Checking"
-                            : !detected?.version
-                              ? "CLI unavailable"
-                              : statusText[entry.status]}
-                        </Badge>
-                      </div>
+                      {entry.isDefault && <Badge>Default</Badge>}
+                      <Badge
+                        tone={
+                          entry.status === "connected" && detected?.version
+                            ? state.checking.includes(entry.id)
+                              ? "pass"
+                              : "success"
+                            : "warning"
+                        }
+                      >
+                        {state.checking.includes(entry.id)
+                          ? "Checking"
+                          : !detected?.version
+                            ? "CLI unavailable"
+                            : statusText[entry.status]}
+                      </Badge>
+                      {entry.modelError && (
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span tabIndex={0} className="inline-flex">
+                              <Badge tone="warning">Models unavailable</Badge>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {entry.models.length
+                              ? "Could not load the model catalog. Showing the last known models."
+                              : "Could not load the model catalog for this account."}
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
+                      <DropdownMenu modal={false}>
+                        <DropdownMenuTrigger asChild disabled={locked}>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Actions for ${entry.label}`}
+                          >
+                            <EllipsisVertical />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            onSelect={() =>
+                              void action({ type: "recheck", id: entry.id })
+                            }
+                          >
+                            Re-check
+                          </DropdownMenuItem>
+                          {entry.status === "connected" ? (
+                            <>
+                              <DropdownMenuItem
+                                disabled={!detected?.version}
+                                onSelect={() =>
+                                  void action({ type: "refresh", id: entry.id })
+                                }
+                              >
+                                Refresh models
+                              </DropdownMenuItem>
+                              {!entry.isDefault && (
+                                <DropdownMenuItem
+                                  disabled={!detected?.version}
+                                  onSelect={() =>
+                                    void action({
+                                      type: "default",
+                                      id: entry.id,
+                                    })
+                                  }
+                                >
+                                  Set as default
+                                </DropdownMenuItem>
+                              )}
+                            </>
+                          ) : (
+                            <DropdownMenuItem
+                              disabled={!detected?.version}
+                              onSelect={() =>
+                                void action({ type: "reconnect", id: entry.id })
+                              }
+                            >
+                              Reconnect
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          {entry.status === "connected" && (
+                            <DropdownMenuItem
+                              variant="destructive"
+                              onSelect={() =>
+                                setPendingRemove({
+                                  id: entry.id,
+                                  action: "sign-out",
+                                })
+                              }
+                            >
+                              Sign out
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onSelect={() =>
+                              setPendingRemove({
+                                id: entry.id,
+                                action: "remove",
+                              })
+                            }
+                          >
+                            Remove
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
-                    <p className="caption muted">
-                      Last checked{" "}
-                      <time dateTime={entry.checkedAt}>
-                        {new Date(entry.checkedAt).toLocaleString()}
-                      </time>
-                    </p>
-                    {entry.status === "connected" && (
-                      <p className="caption muted">
-                        {entry.modelError
-                          ? entry.models.length
-                            ? "Refresh failed · showing cached models"
-                            : "Model catalog unavailable"
-                          : `${entry.models.length} models from runtime`}
-                      </p>
-                    )}
-                    {pendingRemove?.id === entry.id ? (
-                      <div className="stack">
-                        <p className="small">
+                    {pendingRemove?.id === entry.id && (
+                      <div className="mt-2 flex min-w-0 flex-col gap-3">
+                        <p className="text-[13px]">
                           This removes the local credentials. Any agent assigned
                           to this account will need it reconnected and will not
                           switch accounts automatically.
                         </p>
-                        <div className="row">
+                        <div className="flex min-w-0 items-center gap-3">
                           <Button
+                            type="button"
                             variant="outline"
                             disabled={locked}
                             onClick={() => setPendingRemove(undefined)}
@@ -304,6 +444,8 @@ export function RuntimeSettings({
                             Keep account
                           </Button>
                           <Button
+                            type="button"
+                            variant="destructive"
                             disabled={locked}
                             onClick={() =>
                               void action({
@@ -319,105 +461,12 @@ export function RuntimeSettings({
                           </Button>
                         </div>
                       </div>
-                    ) : (
-                      <div className="row runtime-actions">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          disabled={locked}
-                          onClick={() =>
-                            void action({ type: "recheck", id: entry.id })
-                          }
-                        >
-                          Re-check
-                        </Button>
-                        {entry.status === "connected" ? (
-                          <>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              disabled={locked || !detected?.version}
-                              onClick={() =>
-                                void action({ type: "refresh", id: entry.id })
-                              }
-                            >
-                              Refresh models
-                            </Button>
-                            {!entry.isDefault && (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                disabled={locked || !detected?.version}
-                                onClick={() =>
-                                  void action({ type: "default", id: entry.id })
-                                }
-                              >
-                                Set as default
-                              </Button>
-                            )}
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              disabled={locked}
-                              onClick={() =>
-                                setPendingRemove({
-                                  id: entry.id,
-                                  action: "sign-out",
-                                })
-                              }
-                            >
-                              Sign out
-                            </Button>
-                          </>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            disabled={locked || !detected?.version}
-                            onClick={() =>
-                              void action({ type: "reconnect", id: entry.id })
-                            }
-                          >
-                            Reconnect
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          disabled={locked}
-                          onClick={() =>
-                            setPendingRemove({ id: entry.id, action: "remove" })
-                          }
-                        >
-                          Remove
-                        </Button>
-                      </div>
                     )}
                   </div>
                 ))}
-                <p className="caption muted">
-                  {runtime === "claude"
-                    ? "Tokens are encrypted using a key stored in macOS Keychain."
-                    : "Each account uses its own local Codex sign-in directory."}
-                </p>
               </Card>
             );
           })}
-        <div className="row runtime-actions">
-          <Button
-            variant="outline"
-            disabled={!state || locked}
-            onClick={() => void action({ type: "detect" })}
-          >
-            Detect CLIs again
-          </Button>
-          {accounts.length > 0 && (
-            <Button onClick={exit}>
-              <Bot /> Continue to Agents
-            </Button>
-          )}
-        </div>
-        <p className="caption muted">Gemini and Grok are coming later.</p>
       </div>
     </div>
   );

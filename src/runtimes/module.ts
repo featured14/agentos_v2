@@ -263,7 +263,16 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
           );
           return;
         case "detect":
-          await manage(() => Promise.all([detect("claude"), detect("codex")]));
+          await manage(async () => {
+            const [claude, codex] = await Promise.allSettled([
+              provider.detect("claude"),
+              provider.detect("codex"),
+            ]);
+            if (claude.status === "rejected") throw claude.reason;
+            if (codex.status === "rejected") throw codex.reason;
+            detection.claude = claude.value;
+            detection.codex = codex.value;
+          });
           return;
         case "reconnect": {
           const account = (await repo.list()).accounts.find(

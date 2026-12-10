@@ -315,43 +315,6 @@
     overflow-wrap: anywhere;
   }
 
-  .runtime-settings {
-    display: grid;
-    align-items: start;
-    grid-template-columns: minmax(9rem, 11rem) minmax(0, 1fr);
-    gap: 1.5rem;
-    padding: 1.5rem clamp(1rem, 3vw, 2.5rem);
-  }
-  .settings-nav {
-    display: flex;
-    flex-direction: column;
-    gap: 0.35rem;
-  }
-  .settings-content {
-    gap: 1rem;
-    max-width: 760px;
-  }
-  .runtime-card-head,
-  .runtime-actions {
-    flex-wrap: wrap;
-  }
-  .runtime-path {
-    overflow-wrap: anywhere;
-  }
-  .runtime-defaults,
-  .runtime-account {
-    gap: 0.6rem;
-    padding: 0.8rem;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-  .runtime-account .row {
-    flex-wrap: wrap;
-  }
-  .runtime-actions {
-    margin-top: 0.25rem;
-  }
-
   @media (max-width: 900px) {
     .wizard-area {
       padding: 16px;
@@ -359,14 +322,6 @@
     .steps {
       flex-basis: 144px;
       padding: 14px 8px;
-    }
-    .runtime-settings {
-      grid-template-columns: minmax(0, 1fr);
-      gap: 1rem;
-    }
-    .settings-nav {
-      flex-direction: row;
-      flex-wrap: wrap;
     }
   }
   @media (max-width: 840px) {
