@@ -561,8 +561,21 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         discard.getByRole("button", { name: "Keep editing" }),
       ).toBeFocused();
       await capture("04-discard-confirm", app!);
-      // Escape dismisses the confirmation, not the dialog.
+      // Escape dismisses the confirmation, not the dialog, and focus goes
+      // back to the field it came from.
       await page.keyboard.press("Escape");
+      await expect(discard).toHaveCount(0);
+      await expect(dialog).toBeVisible();
+      await expect(
+        page.getByRole("textbox", { name: "Name", exact: true }),
+      ).toBeFocused();
+      // Escape in the persona's link field only closes that field.
+      await persona.click();
+      await dialog.getByRole("button", { name: "Link", exact: true }).click();
+      const linkUrl = dialog.getByRole("textbox", { name: "Link URL" });
+      await expect(linkUrl).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(linkUrl).toHaveCount(0);
       await expect(discard).toHaveCount(0);
       await expect(dialog).toBeVisible();
       await page.mouse.click(8, 8);
@@ -717,11 +730,19 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     });
     await expect(runtime).toHaveText("Codex");
     await expect(runtime).toHaveAttribute("data-size", "sm");
+    cspErrors.length = 0;
     await runtime.click();
     await expect(page.getByRole("option", { name: "Claude Code" })).toHaveCount(
       0,
     );
+    // An open select adds no scroll-lock <style> for the CSP to refuse.
+    await expect(page.getByRole("listbox")).toBeVisible();
+    await expect(page.locator("style")).toHaveCount(0);
+    expect(cspErrors).toEqual([]);
     await page.keyboard.press("Escape");
+    // Escape closed the list, not the dialog.
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(behind).toHaveAttribute("inert", "");
     await expect(
       page.getByRole("combobox", { name: "Model", exact: true }),
     ).toHaveText("Fixture live model");

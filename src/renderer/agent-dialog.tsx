@@ -9,7 +9,14 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion, useIsPresent } from "motion/react";
-import { duration, ease, fade, morph, useReduceMotion } from "./lib/motion";
+import {
+  duration,
+  ease,
+  fade,
+  morph,
+  Presence,
+  useReduceMotion,
+} from "./lib/motion";
 import { Button } from "./ui/controls";
 
 /* The add and edit agent dialog. Not Radix Dialog: its modal mode blocks
@@ -79,9 +86,22 @@ export function AgentDialog({
   const request = () => {
     const { dirty, locked, close, present } = state.current;
     if (locked || !present) return;
-    if (dirty) setConfirming(true);
-    else close();
+    if (dirty) {
+      restore.current =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : null;
+      setConfirming(true);
+    } else close();
   };
+  // Keep editing (or Escape) puts focus back where it was in the wizard,
+  // once the content is no longer inert.
+  const restore = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (confirming) return;
+    restore.current?.focus({ preventScroll: true });
+    restore.current = null;
+  }, [confirming]);
   // On the document, in the bubble phase: a select, menu or popover inside
   // the dialog handles Escape first (on capture) and marks it handled.
   useEffect(() => {
@@ -148,6 +168,7 @@ export function AgentDialog({
             <Confirm
               keep={() => setConfirming(false)}
               discard={() => {
+                restore.current = null;
                 setConfirming(false);
                 close();
               }}
@@ -166,7 +187,7 @@ function Confirm({ keep, discard }: { keep(): void; discard(): void }) {
   const keepButton = useRef<HTMLButtonElement>(null);
   useEffect(() => keepButton.current?.focus(), []);
   return (
-    <motion.div
+    <Presence
       className="absolute inset-0 grid place-items-center bg-background/60 p-4"
       {...fade}
     >
@@ -194,6 +215,6 @@ function Confirm({ keep, discard }: { keep(): void; discard(): void }) {
           </Button>
         </div>
       </div>
-    </motion.div>
+    </Presence>
   );
 }

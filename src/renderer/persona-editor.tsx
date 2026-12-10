@@ -146,6 +146,8 @@ export function PersonaEditor({
             onKeyDown={(event) => {
               if (event.key === "Enter") event.preventDefault();
               if (event.key === "Escape") {
+                // Handled here: a dialog around the editor must not close.
+                event.preventDefault();
                 setLink(undefined);
                 editor?.commands.focus();
               }

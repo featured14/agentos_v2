@@ -284,3 +284,146 @@ it("reports a launcher setup failure without starting the runtime", async () => 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+it("runs overlapping turns of two active agents in their own workspaces, sessions and histories", async () => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), "agentos-agents-")));
+  try {
+    const agents = [randomUUID(), randomUUID()] as const;
+    const frame = { send: vi.fn(), url: "file:///test/index.html" };
+    const sender = { mainFrame: frame, isDestroyed: () => false };
+    const window = { webContents: sender } as unknown as BrowserWindow;
+    const event = {
+      senderFrame: frame,
+      sender,
+    } as unknown as IpcMainInvokeEvent;
+    const write = vi
+      .fn<Parameters<typeof installChatIpc>[1]["runtimes"]["write"]>()
+      .mockResolvedValue(true);
+    const chatSession = vi.fn().mockResolvedValue(null);
+    const accounts = new Map<string, string>(
+      agents.map((id) => [id, randomUUID()]),
+    );
+    const revisions = new Map<string, string>(
+      agents.map((id) => [id, randomUUID()]),
+    );
+    const storage: Parameters<typeof installChatIpc>[1] = {
+      registry: {
+        get: vi.fn(async (id: string) => ({
+          agent: { id, enabled: true, activeRevisionId: revisions.get(id)! },
+          revision: {
+            id: revisions.get(id)!,
+            agentId: id,
+            schemaVersion: 1,
+            author: "local-user",
+            reason: "test",
+            createdAt: new Date().toISOString(),
+            definition: {
+              name: id,
+              kind: "main",
+              config: {
+                runtime: "claude",
+                accountId: accounts.get(id)!,
+                model: "test-model",
+                effort: "high",
+                folders: [],
+              },
+            },
+          },
+        })) as unknown as Parameters<
+          typeof installChatIpc
+        >[1]["registry"]["get"],
+        create: vi.fn(),
+        list: vi.fn(),
+        activate: vi.fn(),
+      },
+      runtimes: { write, list: vi.fn() },
+      chatSession,
+      chatHistory: vi.fn().mockResolvedValue([]),
+    };
+    const prepared: { agentId: string; accountId: string; cwd: string }[] = [];
+    installChatIpc(
+      shellAuthorization(window, frame.url),
+      storage,
+      {
+        chatLaunch: vi.fn().mockResolvedValue({
+          bin: resolve("tests/fixtures/runtime-chat/cli.mjs"),
+          env: {},
+        }),
+      },
+      () => true,
+      root,
+      () =>
+        async ({ env, agentId, accountId, cwd }) => {
+          prepared.push({ agentId, accountId, cwd });
+          return {
+            env,
+            launch: ({ bin, args }) => ({
+              bin: process.execPath,
+              args: [bin, ...args],
+            }),
+          };
+        },
+    );
+    const send = handlers.get(channels.chatSend);
+    const interrupt = handlers.get(channels.chatInterrupt);
+    if (!send || !interrupt) throw new Error("Missing chat handlers.");
+
+    // The first agent's turn stays open while the second one's completes.
+    const [first, second] = agents;
+    const long = { agentId: first, turnId: randomUUID(), prompt: "interrupt" };
+    const pending = send(event, long);
+    await vi.waitFor(() =>
+      expect(frame.send).toHaveBeenCalledWith(
+        channels.chatEvent,
+        expect.objectContaining({ agentId: first, type: "delta" }),
+      ),
+    );
+    const short = { agentId: second, turnId: randomUUID(), prompt: "hello" };
+    await send(event, short);
+    expect(frame.send).toHaveBeenCalledWith(channels.chatEvent, {
+      agentId: second,
+      turnId: short.turnId,
+      type: "final",
+      text: "Hello world",
+    });
+    await interrupt(event, first, long.turnId);
+    await pending;
+
+    expect(prepared).toEqual(
+      agents.map((agentId) => ({
+        agentId,
+        accountId: accounts.get(agentId),
+        cwd: join(root, agentId),
+      })),
+    );
+    expect(chatSession.mock.calls.map(([agentId]) => agentId)).toEqual([
+      first,
+      second,
+    ]);
+    const bindings = chatSession.mock.calls.map(([, binding]) => binding);
+    expect(new Set(bindings).size).toBe(2);
+    expect(write).toHaveBeenCalledWith({
+      type: "runtime.chat.save",
+      agentId: second,
+      binding: bindings[1],
+      sessionId: expect.any(String),
+      turn: expect.objectContaining({ turnId: short.turnId, prompt: "hello" }),
+    });
+    expect(write).toHaveBeenCalledWith({
+      type: "runtime.chat.record",
+      agentId: first,
+      turn: expect.objectContaining({
+        turnId: long.turnId,
+        prompt: "interrupt",
+        state: "interrupted",
+      }),
+    });
+    expect(write).toHaveBeenCalledTimes(2);
+    for (const [, payload] of frame.send.mock.calls)
+      expect(payload.turnId).toBe(
+        payload.agentId === first ? long.turnId : short.turnId,
+      );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
