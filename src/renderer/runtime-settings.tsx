@@ -29,7 +29,7 @@ import {
 import { Badge } from "./ui/feedback";
 import { Field } from "./ui/controls";
 import { ModelFields } from "./model-fields";
-import { fade, reveal, Reveal } from "./lib/motion";
+import { fade, Fold, Reveal } from "./lib/motion";
 
 const MotionCard = motion.create(Card);
 
@@ -258,7 +258,7 @@ export function RuntimeSettings({
                 </Reveal>
                 <AnimatePresence initial={false}>
                   {login?.runtime === runtime && (
-                    <motion.div key="login" {...reveal}>
+                    <Fold key="login">
                       <Alert
                         variant={
                           login.phase === "error" ? "destructive" : "default"
@@ -305,7 +305,7 @@ export function RuntimeSettings({
                           </div>
                         </AlertDescription>
                       </Alert>
-                    </motion.div>
+                    </Fold>
                   )}
                 </AnimatePresence>
                 <Reveal show={!entries.length}>
@@ -316,7 +316,7 @@ export function RuntimeSettings({
                 {/* Rows open and fold as accounts are added and removed. */}
                 <AnimatePresence initial={false}>
                   {entries.map((entry) => (
-                    <motion.div key={entry.id} {...reveal}>
+                    <Fold key={entry.id}>
                       <div className="border-t border-border py-[0.4rem]">
                         <div className="flex min-w-0 items-center gap-3">
                           <div className="min-w-0 flex-1 truncate">
@@ -468,7 +468,7 @@ export function RuntimeSettings({
                         </div>
                         <AnimatePresence initial={false}>
                           {pendingRemove?.id === entry.id && (
-                            <motion.div key="confirm" {...reveal}>
+                            <Fold key="confirm">
                               <div className="mt-2 flex min-w-0 flex-col gap-3">
                                 <p className="text-[13px]">
                                   This removes the local credentials. Any agent
@@ -503,11 +503,11 @@ export function RuntimeSettings({
                                   </Button>
                                 </div>
                               </div>
-                            </motion.div>
+                            </Fold>
                           )}
                         </AnimatePresence>
                       </div>
-                    </motion.div>
+                    </Fold>
                   ))}
                 </AnimatePresence>
               </MotionCard>

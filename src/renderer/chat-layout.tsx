@@ -4,7 +4,7 @@ import { motion } from "motion/react";
 import { Button } from "./components/ui/button";
 import { SidebarInset } from "./components/ui/sidebar";
 import { clampChatWidth, defaultChatWidth, minChatWidth } from "./chat-state";
-import { glide } from "./lib/motion";
+import { glide, instant, useReduceMotion } from "./lib/motion";
 
 const key = "chat_panel_width";
 
@@ -24,6 +24,7 @@ export function ChatLayout({
     () => Number(localStorage.getItem(key)) || defaultChatWidth,
   );
   const [dragWidth, setDragWidth] = useState<number>();
+  const reduce = useReduceMotion();
   const width = clampChatWidth(dragWidth ?? preferred, available);
   const max = clampChatWidth(Infinity, available);
   function save(next: number) {
@@ -81,7 +82,7 @@ export function ChatLayout({
         className="relative flex min-h-0 shrink-0 flex-col border-l"
         initial={false}
         animate={{ width }}
-        transition={dragWidth === undefined ? glide : { duration: 0 }}
+        transition={dragWidth === undefined && !reduce ? glide : instant}
         id="agent-chat"
       >
         <div
@@ -100,8 +101,13 @@ export function ChatLayout({
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
             event.currentTarget.setPointerCapture(event.pointerId);
-            drag.current = { x: event.clientX, width };
-            setDragWidth(width);
+            // Start from the width on screen: a keyboard step or a reset
+            // may still be gliding towards `width`.
+            const shown = Math.round(
+              event.currentTarget.parentElement!.getBoundingClientRect().width,
+            );
+            drag.current = { x: event.clientX, width: shown };
+            setDragWidth(shown);
           }}
           onPointerMove={(event) => {
             if (

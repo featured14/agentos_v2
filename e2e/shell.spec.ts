@@ -116,10 +116,11 @@ async function expectAgentsLayout(main: Locator) {
   }
 }
 
-// Samples the newest main view (the one AnimatePresence brings in) on every
-// frame while `action` runs: its opacity and its vertical offset.
-async function sampleView(page: Page, action: () => Promise<void>) {
-  type Sample = { view: string; opacity: number; y: number };
+// Samples on every frame while `action` runs: the newest main view (the one
+// AnimatePresence brings in), its opacity and vertical offset, and the chat
+// panel's width when it is open.
+async function sampleFrames(page: Page, action: () => Promise<void>) {
+  type Sample = { view: string; opacity: number; y: number; width: number };
   type Probe = { samples: Sample[]; done: boolean };
   await page.evaluate(() => {
     const probe: Probe = { samples: [], done: false };
@@ -134,6 +135,9 @@ async function sampleView(page: Page, action: () => Promise<void>) {
           view: view.dataset.view ?? "",
           opacity: Number(style.opacity),
           y: new DOMMatrixReadOnly(style.transform).m42,
+          width:
+            document.getElementById("agent-chat")?.getBoundingClientRect()
+              .width ?? 0,
         });
       }
       if (performance.now() - start < 700) requestAnimationFrame(tick);
@@ -280,9 +284,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     // No Add agent anywhere until a runtime account is verified.
     await expect(addAgent).toHaveCount(0);
     await test.step("fades and lifts the next view in", async () => {
-      let samples: Awaited<ReturnType<typeof sampleView>> = [];
+      let samples: Awaited<ReturnType<typeof sampleFrames>> = [];
       await captureSequence("seq-view-settings", app!, async () => {
-        samples = await sampleView(page, () =>
+        samples = await sampleFrames(page, () =>
           page
             .getByRole("button", { name: "Connect a runtime", exact: true })
             .click(),
@@ -423,7 +427,23 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       name: "Confirm removal",
     });
     await expect(confirmRemoval).toBeVisible();
-    await codex.getByRole("button", { name: "Keep account" }).click();
+    // While it fades out, the confirmation is already inert: a late click
+    // can't remove the account.
+    expect(
+      await page.evaluate(async () => {
+        const button = (name: string) =>
+          Array.from(document.querySelectorAll("button")).find(
+            (element) => element.textContent?.trim() === name,
+          )!;
+        const confirm = button("Confirm removal");
+        button("Keep account").click();
+        await new Promise(requestAnimationFrame);
+        return {
+          fading: confirm.isConnected,
+          inert: !!confirm.closest("[inert]"),
+        };
+      }),
+    ).toEqual({ fading: true, inert: true });
     await expect(confirmRemoval).toBeHidden();
     await expect(connected).toBeVisible();
     await capture("03b-settings", app);
@@ -458,7 +478,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await test.step("follows Reduce Motion: fades only, no movement", async () => {
       await page.emulateMedia({ reducedMotion: "reduce" });
-      const samples = await sampleView(page, () =>
+      const samples = await sampleFrames(page, () =>
         sidebar.getByRole("button", { name: "Settings", exact: true }).click(),
       );
       await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -743,6 +763,20 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         { steps: 4 },
       );
       await page.mouse.up();
+      await expect(divider).toHaveAttribute("aria-valuenow", "448");
+    });
+    await test.step("glides keyboard resizes, and snaps them once Reduce Motion is on", async () => {
+      const between = (width: number) => width > 448.5 && width < 463.5;
+      const widths = async (key: string) =>
+        (await sampleFrames(page, () => divider.press(key))).map(
+          ({ width }) => width,
+        );
+      expect((await widths("ArrowLeft")).some(between)).toBe(true);
+      await expect(divider).toHaveAttribute("aria-valuenow", "464");
+      // The panel is already on screen when the setting changes.
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      expect((await widths("ArrowRight")).filter(between)).toEqual([]);
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await expect(divider).toHaveAttribute("aria-valuenow", "448");
     });
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();

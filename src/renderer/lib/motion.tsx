@@ -1,12 +1,14 @@
 import {
   AnimatePresence,
   motion,
+  useIsPresent,
+  type HTMLMotionProps,
   type Target,
   type TargetAndTransition,
   type Transition,
   type Variants,
 } from "motion/react";
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 /* Shared motion tokens for the renderer: short, soft and never bouncy.
    Motion writes inline styles through the DOM style API, which the
@@ -21,6 +23,25 @@ export const duration = {
   base: 0.2,
   slow: 0.25,
 } as const;
+
+const reduceQuery = matchMedia("(prefers-reduced-motion: reduce)");
+
+/** The live Reduce Motion setting. MotionConfig reducedMotion="user" covers
+ *  enter animations, but Motion reads it once per element and layout
+ *  animations ignore it, so anything that moves an element already on screen
+ *  (heights, widths, layout glides) passes this value explicitly. */
+export function useReduceMotion() {
+  return useSyncExternalStore(
+    (change) => {
+      reduceQuery.addEventListener("change", change);
+      return () => reduceQuery.removeEventListener("change", change);
+    },
+    () => reduceQuery.matches,
+  );
+}
+
+/** Snaps a layout glide when Reduce Motion is on. */
+export const instant: Transition = { duration: 0 };
 
 /** The default for every animation (set once on MotionConfig). */
 export const transition: Transition = { duration: duration.base, ease };
@@ -81,7 +102,37 @@ export const slide: Variants = {
   center: { opacity: 1, x: 0 },
 };
 
-/** Shows or hides a block element with `reveal`. */
+/** A motion.div for AnimatePresence children. It goes inert while it exits,
+ *  so a control that is fading out can't be focused or clicked. */
+export function Presence(props: HTMLMotionProps<"div">) {
+  const present = useIsPresent();
+  return <motion.div inert={!present} {...props} />;
+}
+
+/** An AnimatePresence child that opens and folds with `reveal`. With Reduce
+ *  Motion it snaps, even if the setting changed after it mounted. */
+export function Fold({
+  className,
+  children,
+}: {
+  className?: string;
+  children: ReactNode;
+}) {
+  const reduce = useReduceMotion();
+  return (
+    <Presence
+      className={className}
+      initial={reveal.initial}
+      animate={reveal.animate}
+      exit={reduce ? { ...reveal.exit, transition: instant } : reveal.exit}
+      transition={reduce ? instant : transition}
+    >
+      {children}
+    </Presence>
+  );
+}
+
+/** Shows or hides a block element with `Fold`. */
 export function Reveal({
   show,
   className,
@@ -93,11 +144,7 @@ export function Reveal({
 }) {
   return (
     <AnimatePresence initial={false}>
-      {show && (
-        <motion.div className={className} {...reveal}>
-          {children}
-        </motion.div>
-      )}
+      {show && <Fold className={className}>{children}</Fold>}
     </AnimatePresence>
   );
 }

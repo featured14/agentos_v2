@@ -12,7 +12,7 @@ import { AvatarStep, uploadAvatar, type AvatarSlots } from "./avatar-step";
 import type { AgentEdit, ChatAgent } from "../shared/shell";
 import { AccessStep, type PickedFolder } from "./access-step";
 import { IdentityStep, ReviewStep, RuntimeStep } from "./setup-fields";
-import { glide, Reveal, slide } from "./lib/motion";
+import { glide, instant, Reveal, slide, useReduceMotion } from "./lib/motion";
 import { Button } from "./ui/controls";
 import { Badge } from "./ui/feedback";
 
@@ -100,6 +100,7 @@ export function Wizard({
   const [step, setStep] = useState(0);
   // +1 going forward, -1 going back: the next step slides in from that side.
   const [direction, setDirection] = useState(1);
+  const reduce = useReduceMotion();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
@@ -246,7 +247,7 @@ export function Wizard({
                         layoutId="wizard-step"
                         aria-hidden="true"
                         className="absolute inset-0 rounded-md bg-accent"
-                        transition={glide}
+                        transition={reduce ? instant : glide}
                       />
                     )}
                     <span className="step-index relative transition-colors duration-200">

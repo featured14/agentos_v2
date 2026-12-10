@@ -21,7 +21,7 @@ import { EmptyState, Notice } from "./ui/feedback";
 import { AgentsGrid } from "./agents-grid";
 import { Wizard } from "./wizard";
 import { trackHover } from "./lib/track-hover";
-import { fade, rise, Reveal, transition } from "./lib/motion";
+import { fade, Presence, rise, Reveal, transition } from "./lib/motion";
 
 declare global {
   interface Window {
@@ -218,7 +218,7 @@ function App() {
         openAgent={setScreen}
       />
       <AnimatePresence mode="wait" initial={false}>
-        <motion.div
+        <Presence
           key={`${view}#${visit.count}`}
           data-view={view}
           className="flex min-h-0 min-w-0 flex-1"
@@ -343,7 +343,7 @@ function App() {
                         chat={setScreen}
                       />
                     ) : (
-                      <motion.div
+                      <Presence
                         key="empty"
                         className="flex min-h-0 flex-1 flex-col"
                         {...fade}
@@ -364,14 +364,14 @@ function App() {
                           Connect and verify an account in Settings before
                           adding your first agent.
                         </EmptyState>
-                      </motion.div>
+                      </Presence>
                     )}
                   </AnimatePresence>
                 </div>
               )}
             </SidebarInset>
           )}
-        </motion.div>
+        </Presence>
       </AnimatePresence>
     </SidebarProvider>
   );

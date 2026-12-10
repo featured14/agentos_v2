@@ -1,25 +1,37 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { MessageSquare, Plus } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useIsPresent } from "motion/react";
 import { runtimes } from "../shared/runtimes";
 import type { ChatAgent } from "../shared/shell";
 import { useAvatarAsset } from "./avatar-asset";
 import { Badge } from "./components/ui/badge";
 import { Card } from "./components/ui/card";
-import { glide, stagger, staggerItem } from "./lib/motion";
+import {
+  glide,
+  instant,
+  stagger,
+  staggerItem,
+  useReduceMotion,
+} from "./lib/motion";
 import { cn } from "./lib/utils";
 import { Button } from "./ui/controls";
 import { AgentAvatar } from "./ui/feedback";
 
 const MotionCard = motion.create(Card);
 // Cards fade up one after another and glide to a new place when the grid
-// changes; "position" keeps the text crisp (no scale correction).
-const cardMotion = {
-  variants: staggerItem,
-  exit: "exit",
-  layout: "position",
-  transition: { layout: glide },
-} as const;
+// changes; "position" keeps the text crisp (no scale correction). A card
+// that is leaving goes inert, so its buttons can't be used while it fades.
+function useCardMotion() {
+  const present = useIsPresent();
+  const reduce = useReduceMotion();
+  return {
+    inert: !present,
+    variants: staggerItem,
+    exit: "exit",
+    layout: "position",
+    transition: { layout: reduce ? instant : glide },
+  } as const;
+}
 
 function AgentCard({
   agent,
@@ -30,6 +42,7 @@ function AgentCard({
   edit(): void;
   chat(): void;
 }) {
+  const cardMotion = useCardMotion();
   const avatar = useAvatarAsset(
     agent.staticAvatar ? agent.id : undefined,
     "static",
@@ -72,6 +85,30 @@ function AgentCard({
           Chat
         </Button>
       </div>
+    </MotionCard>
+  );
+}
+
+function AddCard({ add }: { add(): void }) {
+  const cardMotion = useCardMotion();
+  return (
+    <MotionCard
+      className="border-dashed bg-transparent p-0 shadow-none"
+      {...cardMotion}
+    >
+      <Button
+        variant="ghost"
+        className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-xl p-4 text-muted-foreground hover:text-foreground"
+        onClick={add}
+      >
+        <span
+          className="grid size-20 place-items-center rounded-full border border-dashed bg-muted/40"
+          aria-hidden="true"
+        >
+          <Plus className="size-6" />
+        </span>
+        <span className="text-sm font-medium">Add agent</span>
+      </Button>
     </MotionCard>
   );
 }
@@ -149,27 +186,7 @@ export function AgentsGrid({
                 chat={() => chat(agent)}
               />
             ))}
-            {add && (
-              <MotionCard
-                key="add"
-                className="border-dashed bg-transparent p-0 shadow-none"
-                {...cardMotion}
-              >
-                <Button
-                  variant="ghost"
-                  className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-xl p-4 text-muted-foreground hover:text-foreground"
-                  onClick={add}
-                >
-                  <span
-                    className="grid size-20 place-items-center rounded-full border border-dashed bg-muted/40"
-                    aria-hidden="true"
-                  >
-                    <Plus className="size-6" />
-                  </span>
-                  <span className="text-sm font-medium">Add agent</span>
-                </Button>
-              </MotionCard>
-            )}
+            {add && <AddCard key="add" add={add} />}
           </AnimatePresence>
         </motion.div>
       )}

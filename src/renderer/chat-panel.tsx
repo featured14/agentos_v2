@@ -27,7 +27,15 @@ import {
   CollapsibleTrigger,
 } from "./components/ui/collapsible";
 import type { DisplayTurn } from "./chat-state";
-import { reveal, rise, Reveal } from "./lib/motion";
+import {
+  Fold,
+  instant,
+  Presence,
+  rise,
+  Reveal,
+  transition,
+  useReduceMotion,
+} from "./lib/motion";
 import { Textarea } from "./components/ui/textarea";
 import {
   Tooltip,
@@ -78,6 +86,7 @@ function Stamp({ name, at }: { name: string; at: number }) {
 function Grow({ children }: { children: ReactNode }) {
   const inner = useRef<HTMLDivElement>(null);
   const [height, setHeight] = useState<number | "auto">("auto");
+  const reduce = useReduceMotion();
   useLayoutEffect(() => {
     const element = inner.current!;
     const observer = new ResizeObserver(() => setHeight(element.offsetHeight));
@@ -89,6 +98,7 @@ function Grow({ children }: { children: ReactNode }) {
       className="max-w-full overflow-hidden"
       initial={false}
       animate={{ height }}
+      transition={reduce ? instant : transition}
     >
       <div ref={inner}>{children}</div>
     </motion.div>
@@ -321,7 +331,7 @@ export function ChatPanel({
                 Loading conversation…
               </motion.p>
             ) : history === "error" ? null : !turns.length ? (
-              <motion.div
+              <Presence
                 key="empty"
                 className="m-auto flex flex-col items-center px-2.5 text-center"
                 {...rise}
@@ -333,9 +343,9 @@ export function ChatPanel({
                 <p className="text-[13px] text-muted-foreground">
                   Send a message to {agent.name} to start the conversation.
                 </p>
-              </motion.div>
+              </Presence>
             ) : (
-              <motion.div
+              <Presence
                 key="turns"
                 className="mt-auto flex flex-col gap-[18px]"
                 {...rise}
@@ -364,7 +374,7 @@ export function ChatPanel({
                     );
                   })}
                 </AnimatePresence>
-              </motion.div>
+              </Presence>
             )}
           </AnimatePresence>
         </div>
@@ -383,7 +393,7 @@ export function ChatPanel({
       >
         <AnimatePresence initial={false}>
           {unavailable && (
-            <motion.div key="unavailable" className="pb-2.5" {...reveal}>
+            <Fold key="unavailable" className="pb-2.5">
               <Notice icon={<PlugZap />} tone="warning" alert>
                 <p className="font-semibold">
                   {unavailable.code === "runtime-disconnected"
@@ -407,7 +417,7 @@ export function ChatPanel({
                   </Button>
                 )}
               </Notice>
-            </motion.div>
+            </Fold>
           )}
         </AnimatePresence>
         <Reveal show={history === "error"}>
