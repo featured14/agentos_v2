@@ -118,3 +118,39 @@ it("closes a CRLF fence so shortcodes after it convert", () => {
     expect(replaceShortcodes(fence)).toBe(fence);
   }
 });
+
+it("keeps converting after an unclosed backtick in a sent message, not in a draft", () => {
+  expect(replaceShortcodes("it`s :tada:")).toBe("it`s 🎉");
+  expect(replaceShortcodes("a `` b ` :tada: `` :tada:")).toBe(
+    "a `` b ` :tada: `` 🎉",
+  );
+  expect(replaceShortcodes("``` :tada:")).toBe("``` 🎉");
+  expect(typedEmoji("it`s :tada:", 11, ":")).toBeUndefined();
+  expect(emojiQuery("it`s :ta", 8)).toBeUndefined();
+});
+
+it("reads a line that starts with an inline code span as text, not a fence", () => {
+  for (const span of ["`x`", "``x``", "```x```", "```x``` y"]) {
+    expect(replaceShortcodes(`${span} :tada:\n:tada:`)).toBe(`${span} 🎉\n🎉`);
+  }
+  const fence = "```js title\n:tada:\n```";
+  expect(replaceShortcodes(fence + "\n:tada:")).toBe(fence + "\n🎉");
+  const draft = "```x``` y\n:tada:";
+  expect(typedEmoji(draft, draft.length, ":")).toEqual({
+    start: 10,
+    replacement: "🎉",
+  });
+});
+
+it("scans many unclosed backtick runs in linear time", () => {
+  let runs = "";
+  for (let length = 1; runs.length < 32 * 1024; length++)
+    runs += "`".repeat(length) + " ";
+  const started = performance.now();
+  for (const text of [
+    runs + "a".repeat(32 * 1024) + " :tada:",
+    "`".repeat(32 * 1024) + "a".repeat(32 * 1024) + "`\n:tada:",
+  ])
+    replaceShortcodes(text);
+  expect(performance.now() - started).toBeLessThan(50);
+});

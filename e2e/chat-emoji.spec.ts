@@ -104,6 +104,18 @@ test(
           agentId,
           JSON.stringify({
             turnId: randomUUID(),
+            prompt: "it`s :tada:",
+            text: "ok",
+            sentAt: sentAt - 10_000,
+            repliedAt: sentAt - 8000,
+            activities: [],
+          }),
+        );
+        registry.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+          randomUUID(),
+          agentId,
+          JSON.stringify({
+            turnId: randomUUID(),
             prompt: "Party :tada: :+1: and `:tada:`",
             text: "Done :tada: :+1: :rolling_on_the_floor_laughing: :notanemoji:\n\n```\n:tada: code\n```\n\ninline `:joy:` end",
             sentAt,
@@ -118,7 +130,10 @@ test(
       const page = await app.firstWindow();
       await page.getByRole("button", { name: "Open Mira" }).click();
       const chat = page.getByRole("region", { name: "Conversation with Mira" });
-      const mine = chat.getByRole("article", { name: "Message from you" });
+      const sent = chat.getByRole("article", { name: "Message from you" });
+      // An unclosed backtick in a sent message does not block conversion.
+      await expect(sent.filter({ hasText: "it`s" })).toContainText("it`s 🎉");
+      const mine = sent.filter({ hasText: "Party" });
       await expect(mine).toContainText("Party 🎉 👍 and");
       await expect(mine).toContainText("`:tada:`");
       const reply = chat.getByText("Done 🎉 👍 🤣 :notanemoji:");
