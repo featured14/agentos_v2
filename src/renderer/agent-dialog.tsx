@@ -84,8 +84,8 @@ export function AgentDialog({
   const state = useRef({ dirty, locked, confirming, close, present });
   state.current = { dirty, locked, confirming, close, present };
   const request = () => {
-    const { dirty, locked, close, present } = state.current;
-    if (locked || !present) return;
+    const { dirty, locked, close, present, confirming } = state.current;
+    if (locked || !present || confirming) return;
     if (dirty) {
       restore.current =
         document.activeElement instanceof HTMLElement
@@ -131,6 +131,8 @@ export function AgentDialog({
           duration: morphing ? duration.morph : duration.base,
           ease,
         }}
+        // Keep focus where it is, so Keep editing can return to it.
+        onMouseDown={(event) => event.preventDefault()}
         onClick={request}
       />
       <motion.div

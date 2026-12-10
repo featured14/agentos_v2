@@ -578,9 +578,13 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await expect(linkUrl).toHaveCount(0);
       await expect(discard).toHaveCount(0);
       await expect(dialog).toBeVisible();
+      await page.getByRole("textbox", { name: "Name", exact: true }).focus();
       await page.mouse.click(8, 8);
       await expect(discard).toBeVisible();
       await discard.getByRole("button", { name: "Keep editing" }).click();
+      await expect(
+        page.getByRole("textbox", { name: "Name", exact: true }),
+      ).toBeFocused();
       await dialog.getByRole("button", { name: "Cancel" }).click();
       await expect(discard).toBeVisible();
       await discard.getByRole("button", { name: "Keep editing" }).click();
