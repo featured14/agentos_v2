@@ -40,6 +40,8 @@ await build({
   jsx: "automatic",
   loader: { ".png": "file" },
   define: { "process.env.NODE_ENV": '"production"' },
+  // Radix's scroll lock injects <style> elements, which the CSP blocks.
+  alias: { "react-remove-scroll": "./src/renderer/lib/remove-scroll.tsx" },
 });
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
 // Tailwind v4 compiles the shadcn theme and every utility class used in src/renderer.

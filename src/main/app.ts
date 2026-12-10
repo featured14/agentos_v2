@@ -5,6 +5,7 @@ import {
   safeStorage,
   screen,
   session,
+  shell,
 } from "electron";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,11 +21,7 @@ import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
 import { sandboxCheck, searchPaths } from "./runtime-checks";
-import {
-  installAgentIpc,
-  shellAuthorization,
-  type Confirmation,
-} from "./agent-ipc";
+import { installAgentIpc, shellAuthorization } from "./agent-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
@@ -35,7 +32,6 @@ import {
 } from "./window-state";
 
 export function startApp(
-  confirmation: Confirmation,
   output = join(__dirname, ".."),
   createWindow = (options: Electron.BrowserWindowConstructorOptions) =>
     new BrowserWindow(options),
@@ -215,7 +211,6 @@ export function startApp(
           authorize(event, args, 0);
           return {
             checks: checks.status,
-            confirmationAvailable: confirmation.available(),
           };
         },
       );
@@ -256,7 +251,7 @@ export function startApp(
         app.getAppPath(),
         { executableDirs: searchPaths(), tempDir: tmpdir() },
       );
-      stopChat = installChatIpc(
+      const chatControl = installChatIpc(
         authorize,
         storage,
         runtimes,
@@ -269,14 +264,19 @@ export function startApp(
             ? seatbelt
             : undefined,
       );
+      stopChat = chatControl.stop;
       installAgentIpc(
         window,
         authorize,
         storage.registry,
-        confirmation,
         ready,
         runtimes,
         clips,
+        {
+          data: app.getPath("userData"),
+          hold: chatControl.hold,
+          trash: (path) => shell.trashItem(path),
+        },
       );
       await window.loadFile(page);
     })

@@ -103,9 +103,11 @@ export function AppSidebar({
                       onClick={enabled ? showSettings : undefined}
                     >
                       <Icon aria-hidden="true" />
-                      <span>{item}</span>
+                      <span className={label}>{item}</span>
                       {item !== "Settings" && (
-                        <span className="ml-auto text-xs text-sidebar-foreground/70">
+                        <span
+                          className={`ml-auto text-xs text-sidebar-foreground/70 ${label}`}
+                        >
                           Later
                         </span>
                       )}
@@ -122,7 +124,7 @@ export function AppSidebar({
               type="button"
               disabled={working}
               onClick={showAgents}
-              className="w-full hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:pointer-events-none group-data-[collapsible=icon]:invisible"
+              className="w-full transition-[margin,opacity,visibility] hover:bg-sidebar-accent hover:text-sidebar-accent-foreground disabled:pointer-events-none group-data-[collapsible=icon]:invisible"
             >
               Agents
             </button>
@@ -153,7 +155,7 @@ export function AppSidebar({
                       style={{ backgroundColor: agentColour(agent.color) }}
                     />
                   </span>
-                  <span>{agent.name}</span>
+                  <span className={label}>{agent.name}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             ))}

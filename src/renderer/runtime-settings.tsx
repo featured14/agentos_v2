@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { EllipsisVertical, KeyRound, Plus } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   connectedAccounts,
   initialSelection,
@@ -28,6 +29,9 @@ import {
 import { Badge } from "./ui/feedback";
 import { Field } from "./ui/controls";
 import { ModelFields } from "./model-fields";
+import { fade, Fold, Reveal } from "./lib/motion";
+
+const MotionCard = motion.create(Card);
 
 const sections = ["Accounts", "General", "Appearance", "Storage", "About"];
 const statusText = {
@@ -120,12 +124,13 @@ export function RuntimeSettings({
             Connect the accounts your local agents use.
           </p>
         </header>
-        {error && (
+        <Reveal show={!!error}>
           <p className="text-destructive" role="alert">
             {error}
           </p>
-        )}
-        {scan === "loading" && (
+        </Reveal>
+        {/* The detecting line folds away while the results fade in. */}
+        <Reveal show={scan === "loading"}>
           <div
             className="flex min-w-0 items-center gap-3 text-[13px] text-muted-foreground"
             role="status"
@@ -133,8 +138,8 @@ export function RuntimeSettings({
             <Skeleton aria-hidden="true" className="size-4 rounded-full" />
             Detecting available runtimes…
           </div>
-        )}
-        {scan !== "loading" && (scan === "error" || !state) && (
+        </Reveal>
+        <Reveal show={scan !== "loading" && (scan === "error" || !state)}>
           <div className="flex min-w-0 items-center gap-3 text-[13px]">
             <p className="text-destructive" role="alert">
               {scan === "error"
@@ -154,7 +159,7 @@ export function RuntimeSettings({
               Retry
             </Button>
           </div>
-        )}
+        </Reveal>
         {state &&
           (Object.keys(runtimes) as RuntimeId[]).map((runtime) => {
             const { label: title } = runtimes[runtime];
@@ -164,11 +169,13 @@ export function RuntimeSettings({
             const preferred =
               connected.find((a) => a.isDefault) ?? connected[0];
             return (
-              <Card
+              <MotionCard
                 className="min-w-0 gap-3 p-4"
                 role="region"
                 key={runtime}
                 aria-label={title}
+                initial={fade.initial}
+                animate={fade.animate}
               >
                 <div className="flex items-center justify-between gap-3">
                   <h3>{title}</h3>
@@ -208,7 +215,7 @@ export function RuntimeSettings({
                     <Plus /> Add account
                   </Button>
                 </div>
-                {adding === runtime && (
+                <Reveal show={adding === runtime}>
                   <form
                     className="flex min-w-0 flex-col gap-[0.6rem] rounded-lg border border-border p-[0.8rem]"
                     onSubmit={(event) => {
@@ -248,223 +255,262 @@ export function RuntimeSettings({
                       </Button>
                     </div>
                   </form>
-                )}
-                {login?.runtime === runtime && (
-                  <Alert
-                    variant={
-                      login.phase === "error" ? "destructive" : "default"
-                    }
-                    role={login.phase === "error" ? "alert" : undefined}
-                  >
-                    <KeyRound />
-                    <AlertDescription>
-                      <div>
-                        <p
-                          role={login.phase === "error" ? undefined : "status"}
-                        >
-                          {login.error ??
-                            (login.phase === "verifying"
-                              ? "Verifying the account…"
-                              : login.phase === "canceling"
-                                ? "Canceling sign-in…"
-                                : "Finish sign-in in your browser. Select the account you want to connect.")}
-                        </p>
-                        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-3">
-                          {login.needsCode && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              disabled={busy}
-                              onClick={() => void action({ type: "code" })}
+                </Reveal>
+                <AnimatePresence initial={false}>
+                  {login?.runtime === runtime && (
+                    <Fold key="login">
+                      <Alert
+                        variant={
+                          login.phase === "error" ? "destructive" : "default"
+                        }
+                        role={login.phase === "error" ? "alert" : undefined}
+                      >
+                        <KeyRound />
+                        <AlertDescription>
+                          <div>
+                            <p
+                              role={
+                                login.phase === "error" ? undefined : "status"
+                              }
                             >
-                              Enter browser code
-                            </Button>
-                          )}
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={login.phase === "canceling"}
-                            onClick={() => void action({ type: "cancel" })}
-                          >
-                            {login.phase === "error"
-                              ? "Dismiss"
-                              : "Cancel sign-in"}
-                          </Button>
-                        </div>
-                      </div>
-                    </AlertDescription>
-                  </Alert>
-                )}
-                {!entries.length && (
+                              {login.error ??
+                                (login.phase === "verifying"
+                                  ? "Verifying the account…"
+                                  : login.phase === "canceling"
+                                    ? "Canceling sign-in…"
+                                    : "Finish sign-in in your browser. Select the account you want to connect.")}
+                            </p>
+                            <div className="mt-1 flex min-w-0 flex-wrap items-center gap-3">
+                              {login.needsCode && (
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  disabled={busy}
+                                  onClick={() => void action({ type: "code" })}
+                                >
+                                  Enter browser code
+                                </Button>
+                              )}
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={login.phase === "canceling"}
+                                onClick={() => void action({ type: "cancel" })}
+                              >
+                                {login.phase === "error"
+                                  ? "Dismiss"
+                                  : "Cancel sign-in"}
+                              </Button>
+                            </div>
+                          </div>
+                        </AlertDescription>
+                      </Alert>
+                    </Fold>
+                  )}
+                </AnimatePresence>
+                <Reveal show={!entries.length}>
                   <p className="text-[13px] text-muted-foreground">
                     No accounts connected.
                   </p>
-                )}
-                {entries.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="border-t border-border py-[0.4rem]"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="min-w-0 flex-1 truncate">
-                        <span>{entry.label}</span>
-                        {(entry.identity || entry.plan) && (
-                          <span className="ml-2 text-[12px] text-muted-foreground">
-                            {[entry.identity, entry.plan]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          </span>
-                        )}
-                      </div>
-                      {entry.isDefault && <Badge>Default</Badge>}
-                      <Badge
-                        tone={
-                          entry.status === "connected" && detected?.version
-                            ? state.checking.includes(entry.id)
-                              ? "pass"
-                              : "success"
-                            : "warning"
-                        }
-                      >
-                        {state.checking.includes(entry.id)
-                          ? "Checking"
-                          : !detected?.version
-                            ? "CLI unavailable"
-                            : statusText[entry.status]}
-                      </Badge>
-                      {entry.modelError && (
-                        <Tooltip>
-                          <TooltipTrigger asChild>
-                            <span tabIndex={0} className="inline-flex">
-                              <Badge tone="warning">Models unavailable</Badge>
-                            </span>
-                          </TooltipTrigger>
-                          <TooltipContent>
-                            {entry.models.length
-                              ? "Could not load the model catalog. Showing the last known models."
-                              : "Could not load the model catalog for this account."}
-                          </TooltipContent>
-                        </Tooltip>
-                      )}
-                      <DropdownMenu modal={false}>
-                        <DropdownMenuTrigger asChild disabled={locked}>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`Actions for ${entry.label}`}
-                          >
-                            <EllipsisVertical />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onSelect={() =>
-                              void action({ type: "recheck", id: entry.id })
+                </Reveal>
+                {/* Rows open and fold as accounts are added and removed. */}
+                <AnimatePresence initial={false}>
+                  {entries.map((entry) => (
+                    <Fold key={entry.id}>
+                      <div className="border-t border-border py-[0.4rem]">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="min-w-0 flex-1 truncate">
+                            <span>{entry.label}</span>
+                            {(entry.identity || entry.plan) && (
+                              <span className="ml-2 text-[12px] text-muted-foreground">
+                                {[entry.identity, entry.plan]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                              </span>
+                            )}
+                          </div>
+                          <AnimatePresence initial={false}>
+                            {entry.isDefault && (
+                              <motion.span
+                                key="default"
+                                className="inline-flex"
+                                {...fade}
+                              >
+                                <Badge>Default</Badge>
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                          <Badge
+                            tone={
+                              entry.status === "connected" && detected?.version
+                                ? state.checking.includes(entry.id)
+                                  ? "pass"
+                                  : "success"
+                                : "warning"
                             }
                           >
-                            Re-check
-                          </DropdownMenuItem>
-                          {entry.status === "connected" ? (
-                            <>
+                            {state.checking.includes(entry.id)
+                              ? "Checking"
+                              : !detected?.version
+                                ? "CLI unavailable"
+                                : statusText[entry.status]}
+                          </Badge>
+                          <AnimatePresence initial={false}>
+                            {entry.modelError && (
+                              <motion.span
+                                key="model-error"
+                                className="inline-flex"
+                                {...fade}
+                              >
+                                <Tooltip>
+                                  <TooltipTrigger asChild>
+                                    <span tabIndex={0} className="inline-flex">
+                                      <Badge tone="warning">
+                                        Models unavailable
+                                      </Badge>
+                                    </span>
+                                  </TooltipTrigger>
+                                  <TooltipContent>
+                                    {entry.models.length
+                                      ? "Could not load the model catalog. Showing the last known models."
+                                      : "Could not load the model catalog for this account."}
+                                  </TooltipContent>
+                                </Tooltip>
+                              </motion.span>
+                            )}
+                          </AnimatePresence>
+                          <DropdownMenu modal={false}>
+                            <DropdownMenuTrigger asChild disabled={locked}>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label={`Actions for ${entry.label}`}
+                              >
+                                <EllipsisVertical />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
                               <DropdownMenuItem
-                                disabled={!detected?.version}
                                 onSelect={() =>
-                                  void action({ type: "refresh", id: entry.id })
+                                  void action({ type: "recheck", id: entry.id })
                                 }
                               >
-                                Refresh models
+                                Re-check
                               </DropdownMenuItem>
-                              {!entry.isDefault && (
+                              {entry.status === "connected" ? (
+                                <>
+                                  <DropdownMenuItem
+                                    disabled={!detected?.version}
+                                    onSelect={() =>
+                                      void action({
+                                        type: "refresh",
+                                        id: entry.id,
+                                      })
+                                    }
+                                  >
+                                    Refresh models
+                                  </DropdownMenuItem>
+                                  {!entry.isDefault && (
+                                    <DropdownMenuItem
+                                      disabled={!detected?.version}
+                                      onSelect={() =>
+                                        void action({
+                                          type: "default",
+                                          id: entry.id,
+                                        })
+                                      }
+                                    >
+                                      Set as default
+                                    </DropdownMenuItem>
+                                  )}
+                                </>
+                              ) : (
                                 <DropdownMenuItem
                                   disabled={!detected?.version}
                                   onSelect={() =>
                                     void action({
-                                      type: "default",
+                                      type: "reconnect",
                                       id: entry.id,
                                     })
                                   }
                                 >
-                                  Set as default
+                                  Reconnect
                                 </DropdownMenuItem>
                               )}
-                            </>
-                          ) : (
-                            <DropdownMenuItem
-                              disabled={!detected?.version}
-                              onSelect={() =>
-                                void action({ type: "reconnect", id: entry.id })
-                              }
-                            >
-                              Reconnect
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuSeparator />
-                          {entry.status === "connected" && (
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onSelect={() =>
-                                setPendingRemove({
-                                  id: entry.id,
-                                  action: "sign-out",
-                                })
-                              }
-                            >
-                              Sign out
-                            </DropdownMenuItem>
-                          )}
-                          <DropdownMenuItem
-                            variant="destructive"
-                            onSelect={() =>
-                              setPendingRemove({
-                                id: entry.id,
-                                action: "remove",
-                              })
-                            }
-                          >
-                            Remove
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                    {pendingRemove?.id === entry.id && (
-                      <div className="mt-2 flex min-w-0 flex-col gap-3">
-                        <p className="text-[13px]">
-                          This removes the local credentials. Any agent assigned
-                          to this account will need it reconnected and will not
-                          switch accounts automatically.
-                        </p>
-                        <div className="flex min-w-0 items-center gap-3">
-                          <Button
-                            type="button"
-                            variant="outline"
-                            disabled={locked}
-                            onClick={() => setPendingRemove(undefined)}
-                          >
-                            Keep account
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="destructive"
-                            disabled={locked}
-                            onClick={() =>
-                              void action({
-                                type: pendingRemove.action,
-                                id: entry.id,
-                              })
-                            }
-                          >
-                            Confirm{" "}
-                            {pendingRemove.action === "remove"
-                              ? "removal"
-                              : "sign-out"}
-                          </Button>
+                              <DropdownMenuSeparator />
+                              {entry.status === "connected" && (
+                                <DropdownMenuItem
+                                  variant="destructive"
+                                  onSelect={() =>
+                                    setPendingRemove({
+                                      id: entry.id,
+                                      action: "sign-out",
+                                    })
+                                  }
+                                >
+                                  Sign out
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onSelect={() =>
+                                  setPendingRemove({
+                                    id: entry.id,
+                                    action: "remove",
+                                  })
+                                }
+                              >
+                                Remove
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
+                        <AnimatePresence initial={false}>
+                          {pendingRemove?.id === entry.id && (
+                            <Fold key="confirm">
+                              <div className="mt-2 flex min-w-0 flex-col gap-3">
+                                <p className="text-[13px]">
+                                  This removes the local credentials. Any agent
+                                  assigned to this account will need it
+                                  reconnected and will not switch accounts
+                                  automatically.
+                                </p>
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    disabled={locked}
+                                    onClick={() => setPendingRemove(undefined)}
+                                  >
+                                    Keep account
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    variant="destructive"
+                                    disabled={locked}
+                                    onClick={() =>
+                                      void action({
+                                        type: pendingRemove.action,
+                                        id: entry.id,
+                                      })
+                                    }
+                                  >
+                                    Confirm{" "}
+                                    {pendingRemove.action === "remove"
+                                      ? "removal"
+                                      : "sign-out"}
+                                  </Button>
+                                </div>
+                              </div>
+                            </Fold>
+                          )}
+                        </AnimatePresence>
                       </div>
-                    )}
-                  </div>
-                ))}
-              </Card>
+                    </Fold>
+                  ))}
+                </AnimatePresence>
+              </MotionCard>
             );
           })}
       </div>

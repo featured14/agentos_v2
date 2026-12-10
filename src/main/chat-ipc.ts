@@ -36,6 +36,8 @@ export function installChatIpc(
     string,
     { turnId: string; abort: AbortController; work: Promise<void> }
   >();
+  // Agents being deleted: they accept no new turns.
+  const held = new Set<string>();
   ipcMain.handle(channels.chatHistory, (event, ...args: unknown[]) => {
     authorize(event, args, 1);
     return storage.chatHistory(chatRequest.shape.agentId.parse(args[0]));
@@ -56,7 +58,7 @@ export function installChatIpc(
         frame.send(channels.chatEvent, payload);
       }
     };
-    if (!ready() || active.has(agentId)) {
+    if (!ready() || active.has(agentId) || held.has(agentId)) {
       throw new Error("The agent cannot accept another turn right now.");
     }
     const abort = new AbortController();
@@ -230,8 +232,18 @@ export function installChatIpc(
     const turn = active.get(agentId);
     if (turn?.turnId === turnId) turn.abort.abort();
   });
-  return async () => {
-    for (const turn of active.values()) turn.abort.abort();
-    await Promise.all([...active.values()].map(({ work }) => work));
+  return {
+    async stop() {
+      for (const turn of active.values()) turn.abort.abort();
+      await Promise.all([...active.values()].map(({ work }) => work));
+    },
+    /** Stops the agent's running turn and refuses new ones until `release`. */
+    async hold(agentId: string) {
+      held.add(agentId);
+      const turn = active.get(agentId);
+      turn?.abort.abort();
+      await turn?.work;
+      return () => held.delete(agentId);
+    },
   };
 }

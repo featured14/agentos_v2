@@ -15,6 +15,7 @@ export const channels = {
   avatarStage: "shell:avatar-stage",
   avatarDiscard: "shell:avatar-discard",
   activate: "shell:activate",
+  agentDelete: "shell:agent-delete",
   chatHistory: "shell:chat-history",
   chatSend: "shell:chat-send",
   chatInterrupt: "shell:chat-interrupt",
@@ -28,7 +29,6 @@ export interface CheckResult {
 
 export interface StartupStatus {
   checks: ({ id: string; label: string } & CheckResult)[];
-  confirmationAvailable: boolean;
 }
 
 export interface Folder {
@@ -57,6 +57,9 @@ export type AvatarAsset = {
 
 export type Activation = { agent: ChatAgent } | { error: string };
 
+/** A deleted agent, with a warning when its home folder stayed in place. */
+export type Deletion = { deleted: true; warning?: string } | { error: string };
+
 export interface Shell {
   runtimes(): Promise<RuntimeState>;
   runtimeAction(action: RuntimeAction): Promise<{ error?: string }>;
@@ -80,4 +83,5 @@ export interface Shell {
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
   onChatEvent(listener: (event: ChatEvent) => void): () => void;
   activate(draft: Draft): Promise<Activation>;
+  agentDelete(agentId: string): Promise<Deletion>;
 }

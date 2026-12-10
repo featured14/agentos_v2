@@ -25,6 +25,23 @@ export function registryRepository(db: DatabaseSync) {
   const activate = db.prepare(
     "UPDATE agents SET active_revision_id = ?, enabled = ? WHERE id = ?",
   );
+  const agentRevisions =
+    db.prepare(`SELECT id, agent_id AS agentId, schema_version AS schemaVersion,
+    author, created_at AS createdAt, reason, definition FROM agent_revisions WHERE agent_id = ?`);
+  const markDeletion = db.prepare(
+    "INSERT INTO agent_deletions (agent_id) VALUES (?)",
+  );
+  const unmarkDeletion = db.prepare(
+    "DELETE FROM agent_deletions WHERE agent_id = ?",
+  );
+  const deactivate = db.prepare(
+    "UPDATE agents SET active_revision_id = NULL, enabled = 0 WHERE id = ?",
+  );
+  const deleteRevisions = db.prepare(
+    "DELETE FROM agent_revisions WHERE agent_id = ?",
+  );
+  // Chat sessions and turns go with it (ON DELETE CASCADE).
+  const deleteAgent = db.prepare("DELETE FROM agents WHERE id = ?");
 
   const readAgent = (row: Record<string, unknown>) =>
     agent.parse({ ...row, enabled: row.enabled === 1 });
@@ -91,6 +108,28 @@ export function registryRepository(db: DatabaseSync) {
           throw new Error("Revision not found");
         activate.run(revisionId, enabled ? 1 : 0, agentId);
         return { id: agentId, enabled, activeRevisionId: revisionId };
+      }
+      case "registry.delete": {
+        const { agentId } = request;
+        return transaction(db, () => {
+          const rows = agentRevisions.all(agentId).map(readRevision);
+          markDeletion.run(agentId);
+          deactivate.run(agentId);
+          deleteRevisions.run(agentId);
+          deleteAgent.run(agentId);
+          unmarkDeletion.run(agentId);
+          return {
+            revisions: rows.map(({ id }) => id),
+            folders: [
+              ...new Set(
+                rows.flatMap(
+                  ({ definition }) =>
+                    definition.config?.folders.map(({ path }) => path) ?? [],
+                ),
+              ),
+            ],
+          };
+        });
       }
     }
   };

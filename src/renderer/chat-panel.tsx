@@ -1,4 +1,11 @@
-import { memo, useCallback, useLayoutEffect, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import {
   Check,
   ChevronRight,
@@ -10,6 +17,7 @@ import {
   TriangleAlert,
   X,
 } from "lucide-react";
+import { AnimatePresence, motion } from "motion/react";
 import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 import type { ChatAgent } from "../shared/shell";
 import { Button } from "./components/ui/button";
@@ -19,6 +27,18 @@ import {
   CollapsibleTrigger,
 } from "./components/ui/collapsible";
 import type { DisplayTurn } from "./chat-state";
+import {
+  Fold,
+  instant,
+  layer,
+  Presence,
+  rise,
+  Reveal,
+  stack,
+  transition,
+  useReduceMotion,
+} from "./lib/motion";
+import { cn } from "./lib/utils";
 import { Textarea } from "./components/ui/textarea";
 import {
   Tooltip,
@@ -64,6 +84,30 @@ function Stamp({ name, at }: { name: string; at: number }) {
   );
 }
 
+/** Animates its height to follow the content, so a streaming reply grows
+ *  smoothly and the transcript below it glides instead of jumping. */
+function Grow({ children }: { children: ReactNode }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState<number | "auto">("auto");
+  const reduce = useReduceMotion();
+  useLayoutEffect(() => {
+    const element = inner.current!;
+    const observer = new ResizeObserver(() => setHeight(element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return (
+    <motion.div
+      className="max-w-full overflow-hidden"
+      initial={false}
+      animate={{ height }}
+      transition={reduce ? instant : transition}
+    >
+      <div ref={inner}>{children}</div>
+    </motion.div>
+  );
+}
+
 const ChatTurn = memo(function ChatTurn({
   turn,
   newDay,
@@ -80,7 +124,11 @@ const ChatTurn = memo(function ChatTurn({
   retry: (turn: DisplayTurn) => void;
 }) {
   return (
-    <>
+    <motion.div
+      className="flex flex-col gap-[18px]"
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+    >
       {newDay && (
         <div className="mb-1.5 flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
           {date.format(turn.sentAt)}
@@ -107,9 +155,11 @@ const ChatTurn = memo(function ChatTurn({
         <div className="flex min-w-0 max-w-full flex-col items-start">
           <Stamp name={name} at={turn.repliedAt} />
           {turn.text && (
-            <div className={`${bubble} ${markdownStyles}`}>
-              <SafeMarkdown>{turn.text}</SafeMarkdown>
-            </div>
+            <Grow>
+              <div className={`${bubble} ${markdownStyles}`}>
+                <SafeMarkdown>{turn.text}</SafeMarkdown>
+              </div>
+            </Grow>
           )}
           {!!turn.activities.length && (
             <Collapsible className="mt-1.5 max-w-full self-stretch">
@@ -117,14 +167,14 @@ const ChatTurn = memo(function ChatTurn({
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="h-7 px-1.5 text-xs text-muted-foreground [&[data-state=open]>svg]:rotate-90"
+                  className="h-7 px-1.5 text-xs text-muted-foreground [&>svg]:transition-transform [&>svg]:duration-200 [&[data-state=open]>svg]:rotate-90"
                 >
                   <ChevronRight /> {turn.activities.length}{" "}
                   {turn.activities.length === 1 ? "action" : "actions"}
                 </Button>
               </CollapsibleTrigger>
-              <CollapsibleContent className="mt-1 rounded-xl border bg-card p-1">
-                <ul>
+              <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
+                <ul className="mt-1 rounded-xl border bg-card p-1">
                   {turn.activities.map(({ id, kind, phase }) => (
                     <li
                       key={id}
@@ -157,7 +207,7 @@ const ChatTurn = memo(function ChatTurn({
               </CollapsibleContent>
             </Collapsible>
           )}
-          {turn.state === "streaming" && (
+          <Reveal show={turn.state === "streaming"}>
             <p
               role="status"
               className="mt-1 flex items-center gap-2 text-xs text-muted-foreground"
@@ -165,13 +215,13 @@ const ChatTurn = memo(function ChatTurn({
               <LoaderCircle className="size-3 motion-safe:animate-spin" />{" "}
               Writing…
             </p>
-          )}
-          {turn.state === "interrupted" && (
+          </Reveal>
+          <Reveal show={turn.state === "interrupted"}>
             <p role="status" className="mt-1 text-xs text-muted-foreground">
               Reply stopped.
             </p>
-          )}
-          {turn.state === "failed" && (
+          </Reveal>
+          <Reveal show={turn.state === "failed"}>
             <div className="mt-1.5">
               <Notice icon={<TriangleAlert />} tone="fail" alert>
                 <p className="font-semibold">Reply failed</p>
@@ -187,10 +237,10 @@ const ChatTurn = memo(function ChatTurn({
                 </Button>
               </Notice>
             </div>
-          )}
+          </Reveal>
         </div>
       </article>
-    </>
+    </motion.div>
   );
 });
 
@@ -217,6 +267,17 @@ export function ChatPanel({
     const node = viewport.current;
     if (node && stick.current) node.scrollTop = node.scrollHeight;
   }, [turns, unavailable, draft, files]);
+  // Animated heights keep growing after a render: stay pinned to the bottom
+  // while they do, so the scroll follows them smoothly.
+  const transcript = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = viewport.current!;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) node.scrollTop = node.scrollHeight;
+    });
+    observer.observe(transcript.current!);
+    return () => observer.disconnect();
+  }, []);
 
   const send = useRef(chat.send);
   useLayoutEffect(() => {
@@ -258,45 +319,73 @@ export function ChatPanel({
           stick.current = scrollHeight - scrollTop - clientHeight < 36;
         }}
       >
-        <div className="mx-auto flex min-h-full max-w-[680px] flex-col px-5 pt-6 pb-3">
-          {history === "loading" ? (
-            <p className="m-auto text-sm text-muted-foreground" role="status">
-              Loading conversation…
-            </p>
-          ) : history === "error" ? null : !turns.length ? (
-            <div className="m-auto flex flex-col items-center px-2.5 text-center">
-              <Avatar large color={agent.color} />
-              <h2 className="mt-3 mb-1 text-base font-semibold">
-                No messages yet
-              </h2>
-              <p className="text-[13px] text-muted-foreground">
-                Send a message to {agent.name} to start the conversation.
-              </p>
-            </div>
-          ) : (
-            <div className="mt-auto flex flex-col gap-[18px]">
-              {turns.map((turn, index) => {
-                const previous = turns[index - 1];
-                const newDay =
-                  !previous ||
-                  new Date(previous.sentAt).toDateString() !==
-                    new Date(turn.sentAt).toDateString();
-                return (
-                  <ChatTurn
-                    key={turn.turnId}
-                    turn={turn}
-                    newDay={newDay}
-                    name={agent.name}
-                    color={agent.color}
-                    retryDisabled={
-                      turn.state === "failed" && (!!active || !!unavailable)
-                    }
-                    retry={retry}
-                  />
-                );
-              })}
-            </div>
+        <div
+          ref={transcript}
+          className={cn(
+            stack,
+            "mx-auto min-h-full max-w-[680px] px-5 pt-6 pb-3",
           )}
+        >
+          <AnimatePresence initial={false}>
+            {history === "loading" ? (
+              <motion.p
+                key="loading"
+                className={cn("m-auto text-sm text-muted-foreground", layer)}
+                role="status"
+                {...rise}
+              >
+                Loading conversation…
+              </motion.p>
+            ) : history === "error" ? null : !turns.length ? (
+              <Presence
+                key="empty"
+                className={cn(
+                  "m-auto flex flex-col items-center px-2.5 text-center",
+                  layer,
+                )}
+                {...rise}
+              >
+                <Avatar large color={agent.color} />
+                <h2 className="mt-3 mb-1 text-base font-semibold">
+                  No messages yet
+                </h2>
+                <p className="text-[13px] text-muted-foreground">
+                  Send a message to {agent.name} to start the conversation.
+                </p>
+              </Presence>
+            ) : (
+              <Presence
+                key="turns"
+                className={cn("mt-auto flex flex-col gap-[18px]", layer)}
+                {...rise}
+              >
+                {/* Turns already there when the list appears don't animate;
+                  each new one fades up. */}
+                <AnimatePresence initial={false}>
+                  {turns.map((turn, index) => {
+                    const previous = turns[index - 1];
+                    const newDay =
+                      !previous ||
+                      new Date(previous.sentAt).toDateString() !==
+                        new Date(turn.sentAt).toDateString();
+                    return (
+                      <ChatTurn
+                        key={turn.turnId}
+                        turn={turn}
+                        newDay={newDay}
+                        name={agent.name}
+                        color={agent.color}
+                        retryDisabled={
+                          turn.state === "failed" && (!!active || !!unavailable)
+                        }
+                        retry={retry}
+                      />
+                    );
+                  })}
+                </AnimatePresence>
+              </Presence>
+            )}
+          </AnimatePresence>
         </div>
       </div>
       <form
@@ -311,46 +400,48 @@ export function ChatPanel({
           composer.current?.focus();
         }}
       >
-        {unavailable && (
-          <div className="mb-2.5">
-            <Notice icon={<PlugZap />} tone="warning" alert>
-              <p className="font-semibold">
-                {unavailable.code === "runtime-disconnected"
-                  ? "Runtime disconnected"
-                  : unavailable.code === "sandbox-unavailable"
-                    ? "Live chat isn't enabled yet"
-                    : "Chat unavailable"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {unavailable.message} Your draft is safe.
-              </p>
-              {unavailable.code === "runtime-disconnected" && (
-                <Button
-                  className="mt-2"
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={openSettings}
-                >
-                  Open runtime settings
-                </Button>
-              )}
-            </Notice>
-          </div>
-        )}
-        {history === "error" && (
+        <AnimatePresence initial={false}>
+          {unavailable && (
+            <Fold key="unavailable" className="pb-2.5">
+              <Notice icon={<PlugZap />} tone="warning" alert>
+                <p className="font-semibold">
+                  {unavailable.code === "runtime-disconnected"
+                    ? "Runtime disconnected"
+                    : unavailable.code === "sandbox-unavailable"
+                      ? "Live chat isn't enabled yet"
+                      : "Chat unavailable"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {unavailable.message} Your draft is safe.
+                </p>
+                {unavailable.code === "runtime-disconnected" && (
+                  <Button
+                    className="mt-2"
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={openSettings}
+                  >
+                    Open runtime settings
+                  </Button>
+                )}
+              </Notice>
+            </Fold>
+          )}
+        </AnimatePresence>
+        <Reveal show={history === "error"}>
           <div className="mb-2.5">
             <Notice icon={<TriangleAlert />} tone="fail" alert>
               Conversation history is unavailable. Reopen this agent to try
               again.
             </Notice>
           </div>
-        )}
-        {stopError && (
+        </Reveal>
+        <Reveal show={stopError}>
           <p role="alert" className="mb-2 text-sm text-destructive">
             Could not stop the reply. Try again.
           </p>
-        )}
+        </Reveal>
         <div className="rounded-xl border border-[color-mix(in_srgb,var(--input)_79%,var(--muted-foreground))] bg-card p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
           <Textarea
             ref={composer}

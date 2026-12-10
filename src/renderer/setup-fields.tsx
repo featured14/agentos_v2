@@ -208,14 +208,11 @@ export function ReviewStep({
           </div>
         ))}
       </dl>
-      <Notice icon={<Lock />} tone={blocked ? "warning" : ""}>
-        {blocked ?? (
-          <>
-            <strong>Native confirmation is required.</strong> Activation saves
-            this configuration. No process starts.
-          </>
-        )}
-      </Notice>
+      {blocked && (
+        <Notice icon={<Lock />} tone="warning">
+          {blocked}
+        </Notice>
+      )}
     </div>
   );
 }

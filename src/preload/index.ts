@@ -25,5 +25,6 @@ const shell: Shell = {
     };
   },
   activate: (draft) => ipcRenderer.invoke(channels.activate, draft),
+  agentDelete: (agentId) => ipcRenderer.invoke(channels.agentDelete, agentId),
 };
 contextBridge.exposeInMainWorld("shell", shell);

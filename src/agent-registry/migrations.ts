@@ -26,5 +26,13 @@ export const agentRegistrySchema: Schema = {
     BEGIN SELECT RAISE(ABORT, 'Agent revisions are immutable'); END;
     CREATE TRIGGER agent_revisions_no_delete BEFORE DELETE ON agent_revisions
     BEGIN SELECT RAISE(ABORT, 'Agent revisions are immutable'); END;`,
+    // Revisions stay immutable, but deleting a whole agent removes them: only
+    // while the agent is marked in agent_deletions (inside the transaction
+    // that deletes it) may its revisions go.
+    `CREATE TABLE agent_deletions (agent_id TEXT PRIMARY KEY) STRICT;
+    DROP TRIGGER agent_revisions_no_delete;
+    CREATE TRIGGER agent_revisions_no_delete BEFORE DELETE ON agent_revisions
+    WHEN NOT EXISTS (SELECT 1 FROM agent_deletions WHERE agent_id = OLD.agent_id)
+    BEGIN SELECT RAISE(ABORT, 'Agent revisions are immutable'); END;`,
   ],
 };

@@ -43,9 +43,8 @@ cannot switch to a more privileged executor. Keep children on the parent's
 execution machine and in its supervision boundary, or reject the combination.
 
 Only Bogdan can activate a definition or change its grants through the app's
-settings UI. Require fresh Touch ID or macOS password confirmation for grant
-changes, including broader rollback and changes to referenced grants. Bind the
-confirmation to the exact pending diff through a trusted native prompt. Deny
+settings UI. Saving never asks for Touch ID or another native confirmation,
+including when it turns **Full access** on. Deny
 `appleevent-send` and synthetic event posting in the executor policy in both
 modes. Agent tools may propose text or a draft, but cannot activate, approve or
 mutate referenced accounts, roots, policies or tool groups.
@@ -154,7 +153,7 @@ automatically resurrect a superseded grant.
    including what broadens and what stays blocked.
 5. **Review and activate.** Show the diff, restart or cancellation impact and
    failed checks. Save disabled if provisioning is incomplete. Activation is
-   explicit. Editing reuses the same screens and adds history and rollback.
+   explicit and saves directly, without a native prompt. Editing reuses the same screens and adds history and rollback.
 
 ## Local profile: hybrid access
 
@@ -402,8 +401,9 @@ without useful coordination.
 
 ## Rollout and v1 import
 
-**MVP.** Ship the registry, create/edit flow and local execution for exactly
-one active local main agent, with **Claude Code and Codex** as the supported
+**MVP.** Ship the registry, create/edit flow and local execution for one or
+more active local main agents, each with its own chat history, runtime session,
+workspace and runtime state, with **Claude Code and Codex** as the supported
 runtimes. The per-agent localhost egress broker and containment release gate
 are required for MVP, with **Open** network access and no restricted modes.
 Defer delegated roles and all sandboxed and remote activation. Their schemas

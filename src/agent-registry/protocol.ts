@@ -51,6 +51,7 @@ export const registryRequest = z.discriminatedUnion("type", [
     revisionId,
     enabled: z.boolean(),
   }),
+  z.strictObject({ type: z.literal("registry.delete"), agentId }),
 ]);
 export type RegistryRequest = z.infer<typeof registryRequest>;
 
@@ -61,6 +62,11 @@ export const registryReplies = {
     .strictObject({ agent, revision: revision.nullable() })
     .nullable(),
   "registry.activate": agent,
+  // The deleted revisions, and the folders their definitions granted.
+  "registry.delete": z.strictObject({
+    revisions: z.array(revisionId),
+    folders: z.array(z.string()),
+  }),
 };
 
 export type RegistryReply = z.output<

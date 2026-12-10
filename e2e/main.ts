@@ -1,7 +1,7 @@
-import { app, BrowserWindow, dialog } from "electron";
+import { app, BrowserWindow, dialog, shell } from "electron";
 import { mkdirSync } from "node:fs";
-import { readFile } from "node:fs/promises";
-import { isAbsolute, join } from "node:path";
+import { mkdir, readFile, rename } from "node:fs/promises";
+import { basename, isAbsolute, join } from "node:path";
 import { startApp } from "../src/main/app";
 import { sandboxCheck } from "../src/main/runtime-checks";
 
@@ -19,16 +19,18 @@ dialog.showOpenDialog = async () => ({
   canceled: false,
   filePaths: [workspace],
 });
+// Never the real Trash: "trashed" folders move into the test data.
+shell.trashItem = async (path) => {
+  const trash = join(directory, "trash");
+  await mkdir(trash, { recursive: true });
+  await rename(path, join(trash, basename(path)));
+};
 app.setPath("userData", directory);
 if (process.platform === "darwin") {
   app.setActivationPolicy("accessory");
   app.dock?.hide();
 }
 startApp(
-  {
-    available: () => true,
-    confirm: () => Promise.resolve(),
-  },
   join(__dirname, "../out"),
   (options) =>
     new BrowserWindow({
