@@ -120,13 +120,21 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
     expect(check).toHaveBeenCalledTimes(2);
     check.mockResolvedValueOnce({
       status: "connected",
-      identity: connected.identity,
-      plan: connected.plan,
+      identity: null,
+      plan: null,
     });
     await module.action({ type: "refresh", id: work.id });
     expect((await module.state()).accounts[0]).toMatchObject({
+      identity: connected.identity,
+      plan: connected.plan,
       modelError: true,
       models: connected.models,
+    });
+    check.mockResolvedValueOnce({ ...connected, identity: null, plan: "max" });
+    await module.action({ type: "refresh", id: work.id });
+    expect((await module.state()).accounts[0]).toMatchObject({
+      identity: connected.identity,
+      plan: "max",
     });
     await module.action({ type: "sign-out", id: work.id });
     expect(clear).toHaveBeenCalledWith(
@@ -137,6 +145,25 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
     expect(await module.eligible({ ...binding, accountId: personal.id })).toBe(
       true,
     );
+    check.mockResolvedValueOnce({
+      ...connected,
+      identity: "different@example.test",
+    });
+    await module.action({ type: "reconnect", id: work.id });
+    await vi.waitFor(async () =>
+      expect((await module.state()).login?.phase).toBe("error"),
+    );
+    expect((await module.state()).accounts[0]).toMatchObject({
+      status: "needs-sign-in",
+      identity: connected.identity,
+    });
+    expect(slots.has(work.id)).toBe(false);
+    await module.action({ type: "reconnect", id: work.id });
+    await vi.waitFor(async () =>
+      expect((await module.state()).login).toBeNull(),
+    );
+    expect((await module.state()).accounts[0]).toMatchObject(connected);
+    await module.action({ type: "sign-out", id: work.id });
     check.mockResolvedValueOnce({
       ...connected,
       identity: null,
@@ -574,11 +601,22 @@ if (args[0] === "setup-token") {
       );
       expect(await runtime.check(profile, bin)).toEqual(result);
 
+      const email = "local@internal";
+      fetchProfile.mockResolvedValueOnce(
+        Response.json({ ...oauthProfile, account: { email } }),
+      );
+      expect(await runtime.check(profile, bin)).toEqual({
+        ...result,
+        identity: email,
+      });
+
       const noProfile = { ...result, identity: null, plan: null };
       for (const response of [
         new Response(null, { status: 401 }),
         new Response("not JSON"),
         Response.json({ ...oauthProfile, account: { email: [] } }),
+        Response.json({ ...oauthProfile, account: { email: "" } }),
+        Response.json({ ...oauthProfile, account: { email: "a".repeat(321) } }),
         Response.json({ ...oauthProfile, padding: "x".repeat(64 * 1024) }),
       ]) {
         fetchProfile.mockResolvedValueOnce(response);

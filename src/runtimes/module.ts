@@ -311,6 +311,13 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
               /* Do not keep an account eligible after a failed verification. */
             }
           }
+          if (account.runtime === "claude") {
+            checked = {
+              ...checked,
+              identity: checked.identity ?? account.identity,
+              plan: checked.plan ?? account.plan,
+            };
+          }
           await save(updated(account, checked));
         }
       });

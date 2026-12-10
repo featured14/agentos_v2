@@ -13,7 +13,7 @@ const disconnected: Checked = {
 };
 
 const profileSchema = z.object({
-  account: z.object({ email: z.email().max(254) }),
+  account: z.object({ email: z.string().min(1).max(320) }),
   organization: z.object({
     organization_type: z
       .enum(["claude_max", "claude_pro", "claude_enterprise", "claude_team"])
