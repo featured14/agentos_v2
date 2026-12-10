@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { registryReplies, registryRequest } from "../agent-registry/protocol";
 
-import { runtimeRequest, runtimeList, runtimeWrite } from "../runtimes/storage";
+import {
+  chatSession,
+  runtimeRequest,
+  runtimeList,
+  runtimeWrite,
+} from "../runtimes/storage";
 
 export const storageRequest = z.union([
   registryRequest,
@@ -16,6 +21,7 @@ export const storageReply = z.union([
   snapshotReply,
   runtimeList,
   runtimeWrite,
+  chatSession,
   z.null(),
 ]);
 export const storageEvent = z.enum([

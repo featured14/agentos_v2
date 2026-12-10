@@ -23,6 +23,7 @@ import {
   shellAuthorization,
   type Confirmation,
 } from "./agent-ipc";
+import { installChatIpc } from "./chat-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
   minHeight,
@@ -145,6 +146,7 @@ export function startApp(
   let starting: Promise<void> | undefined;
   let stopping = false;
   let readyToQuit = false;
+  let stopChat: (() => Promise<void>) | undefined;
   app.on("before-quit", (event) => {
     if (readyToQuit) return;
     event.preventDefault();
@@ -152,6 +154,7 @@ export function startApp(
     stopping = true;
     void (starting ?? Promise.resolve())
       .catch(() => undefined)
+      .then(() => stopChat?.())
       .then(() => Promise.all([modules.stop(), clips.stop()]))
       .catch(() => {
         process.exitCode = 1;
@@ -237,16 +240,24 @@ export function startApp(
           }
         },
       );
+      const ready = () =>
+        !stopping &&
+        !starting &&
+        checks.ready &&
+        storage.health() === "healthy";
+      stopChat = installChatIpc(
+        authorize,
+        storage,
+        runtimes,
+        ready,
+        join(app.getPath("userData"), "agent-workspaces"),
+      );
       installAgentIpc(
         window,
         authorize,
         storage.registry,
         confirmation,
-        () =>
-          !stopping &&
-          !starting &&
-          checks.ready &&
-          storage.health() === "healthy",
+        ready,
         runtimes,
         clips,
       );

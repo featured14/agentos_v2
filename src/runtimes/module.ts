@@ -202,6 +202,18 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
     },
     health: () => "healthy" as const,
     state,
+    async chatLaunch(choice: Binding) {
+      if (!eligible(await state(), choice)) return undefined;
+      const detected = detection[choice.runtime];
+      if (!detected?.version || !provider.chatEnvironment) return undefined;
+      return {
+        bin: detected.path,
+        env: await provider.chatEnvironment({
+          id: choice.accountId,
+          runtime: choice.runtime,
+        }),
+      };
+    },
     async eligible(choice: Binding) {
       return eligible(await state(), choice);
     },

@@ -1,0 +1,301 @@
+import type { TurnEvent } from "../shared/chat";
+import { z } from "zod";
+import type { RuntimeId, Selection } from "../shared/runtimes";
+import { jsonLines } from "../runtimes/models";
+import { session, type ProcessOptions } from "../runtimes/process";
+
+type Command = { bin: string; args: string[] };
+export type RuntimeLaunch = (
+  command: Command,
+  context: { agentId: string; revisionId: string; cwd: string },
+) => Command;
+
+type Turn = Selection & {
+  bin: string;
+  prompt: string;
+  sessionId?: string;
+  context: Parameters<RuntimeLaunch>[1];
+  env: ProcessOptions["env"];
+  signal: AbortSignal;
+};
+
+export interface RuntimeAdapter {
+  run(
+    turn: Turn,
+    emit: (event: TurnEvent) => void,
+  ): Promise<
+    | {
+        sessionId: string;
+        text: string;
+      }
+    | undefined
+  >;
+}
+
+// TODO: replace this hook with the trusted executor's Seatbelt launcher.
+// Never start an unsandboxed model turn in the app while it is missing.
+export const unavailableRuntimeLaunch: RuntimeLaunch = () => {
+  throw new Error(
+    "Chat execution is unavailable until the Seatbelt launcher is installed.",
+  );
+};
+
+const record = z.record(z.string(), z.unknown());
+const sessionId = z.uuid();
+const count = z.number().int().nonnegative();
+const usage = z.object({
+  input_tokens: count,
+  output_tokens: count,
+  cached_input_tokens: count.optional(),
+  cache_read_input_tokens: count.optional(),
+  cache_creation_input_tokens: count.optional(),
+});
+
+export function runtimeAdapter(
+  runtime: RuntimeId,
+  launch: RuntimeLaunch,
+): RuntimeAdapter {
+  return {
+    async run(turn, emit) {
+      let nativeId: string | undefined;
+      let text = "";
+      let partial = "";
+      let final: string | undefined;
+      let failed = false;
+      const activity = new Map<number, { id: string; kind: string }>();
+      const reportUsage = (value: unknown) => {
+        const parsed = usage.safeParse(value);
+        if (!parsed.success) return;
+        const u = parsed.data;
+        emit({
+          type: "usage",
+          inputTokens:
+            u.input_tokens +
+            (u.cache_read_input_tokens ?? 0) +
+            (u.cache_creation_input_tokens ?? 0),
+          outputTokens: u.output_tokens,
+          cachedInputTokens:
+            u.cached_input_tokens ?? u.cache_read_input_tokens ?? 0,
+        });
+      };
+      const rememberId = (value: unknown) => {
+        const parsed = sessionId.safeParse(value);
+        if (
+          !parsed.success ||
+          (turn.sessionId && parsed.data !== turn.sessionId)
+        ) {
+          failed = true;
+        } else nativeId = parsed.data;
+      };
+      const claude = runtime === "claude";
+      const args = claude
+        ? [
+            "--print",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--setting-sources",
+            "",
+            "--strict-mcp-config",
+            "--tools",
+            "",
+            "--settings",
+            '{"sandbox":{"enabled":false}}',
+            "--model",
+            turn.model,
+            ...(turn.effort ? ["--effort", turn.effort] : []),
+            ...(turn.sessionId
+              ? ["--resume", sessionId.parse(turn.sessionId)]
+              : []),
+          ]
+        : [
+            "exec",
+            ...(turn.sessionId ? ["resume"] : []),
+            "--json",
+            "--skip-git-repo-check",
+            "--ignore-user-config",
+            "--ignore-rules",
+            "-c",
+            'cli_auth_credentials_store="file"',
+            "-c",
+            'sandbox_mode="danger-full-access"',
+            "-c",
+            'approval_policy="never"',
+            "--model",
+            turn.model,
+            ...(turn.effort
+              ? ["-c", "model_reasoning_effort=" + JSON.stringify(turn.effort)]
+              : []),
+            ...(turn.sessionId ? [sessionId.parse(turn.sessionId)] : []),
+            "-",
+          ];
+      const delta = (value: unknown) => {
+        if (typeof value === "string" && value)
+          emit({ type: "delta", text: value });
+      };
+      emit({ type: "start" });
+      try {
+        turn.signal.throwIfAborted();
+        let command: Command;
+        try {
+          command = launch({ bin: turn.bin, args }, turn.context);
+        } catch {
+          emit({
+            type: "error",
+            message: "The runtime executor is unavailable.",
+          });
+          return;
+        }
+        await session(
+          command.bin,
+          command.args,
+          {
+            cwd: turn.context.cwd,
+            env: turn.env,
+            signal: turn.signal,
+            timeout: 300000,
+          },
+          ({ end, stdout, close, finish, fail }) => {
+            const read = jsonLines((event) => {
+              if (failed) return;
+              if (claude) {
+                if (event.type === "system" && event.subtype === "init")
+                  rememberId(event.session_id);
+                if (event.type === "stream_event") {
+                  const frame = record.parse(event.event);
+                  if (frame.type === "message_start") partial = "";
+                  if (frame.type === "content_block_delta") {
+                    const content = record.parse(frame.delta);
+                    if (
+                      content.type === "text_delta" &&
+                      typeof content.text === "string"
+                    ) {
+                      partial += content.text;
+                      delta(content.text);
+                    }
+                  }
+                  if (
+                    frame.type === "content_block_start" &&
+                    typeof frame.index === "number"
+                  ) {
+                    const block = record.parse(frame.content_block);
+                    if (
+                      block.type === "tool_use" &&
+                      typeof block.name === "string" &&
+                      typeof block.id === "string"
+                    ) {
+                      activity.set(frame.index, {
+                        id: block.id,
+                        kind: block.name,
+                      });
+                      emit({
+                        type: "activity",
+                        id: block.id,
+                        kind: block.name,
+                        phase: "started",
+                      });
+                    }
+                  }
+                  if (
+                    frame.type === "content_block_stop" &&
+                    typeof frame.index === "number"
+                  ) {
+                    const tool = activity.get(frame.index);
+                    if (tool) {
+                      activity.delete(frame.index);
+                      emit({
+                        type: "activity",
+                        ...tool,
+                        phase: "completed",
+                      });
+                    }
+                  }
+                }
+                if (event.type === "result") {
+                  if (
+                    event.subtype !== "success" ||
+                    event.is_error !== false ||
+                    typeof event.result !== "string"
+                  ) {
+                    failed = true;
+                  } else {
+                    final = event.result;
+                    if (!partial) delta(final);
+                    reportUsage(event.usage);
+                  }
+                }
+              } else {
+                if (event.type === "thread.started")
+                  rememberId(event.thread_id);
+                if (event.type === "turn.failed") failed = true;
+                if (event.type === "turn.completed") {
+                  final = text;
+                  reportUsage(event.usage);
+                }
+                if (
+                  event.type === "item.started" ||
+                  event.type === "item.updated" ||
+                  event.type === "item.completed"
+                ) {
+                  const item = record.parse(event.item);
+                  if (
+                    item.type === "agent_message" &&
+                    typeof item.text === "string"
+                  ) {
+                    if (item.id !== currentItem) {
+                      currentItem = item.id;
+                      text = "";
+                    }
+                    if (item.text.startsWith(text))
+                      delta(item.text.slice(text.length));
+                    text = item.text;
+                  } else if (
+                    typeof item.type === "string" &&
+                    typeof item.id === "string" &&
+                    item.type !== "reasoning"
+                  ) {
+                    emit({
+                      type: "activity",
+                      id: item.id,
+                      kind: item.type,
+                      phase:
+                        event.type === "item.started"
+                          ? "started"
+                          : event.type === "item.updated"
+                            ? "updated"
+                            : "completed",
+                    });
+                  }
+                }
+              }
+            });
+            let currentItem: unknown;
+            stdout(read);
+            close((code) => {
+              read("\n");
+              if (code === 0 && !failed && nativeId && final !== undefined)
+                finish(true);
+              else fail();
+            });
+            end(turn.prompt);
+          },
+        );
+        turn.signal.throwIfAborted();
+        if (nativeId && final !== undefined) {
+          emit({ type: "final", text: final });
+          return { sessionId: nativeId, text: final };
+        }
+      } catch {
+        emit(
+          turn.signal.aborted
+            ? { type: "interrupted" }
+            : {
+                type: "error",
+                message: "The runtime did not complete the turn.",
+              },
+        );
+      }
+    },
+  };
+}

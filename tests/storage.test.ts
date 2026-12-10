@@ -249,6 +249,32 @@ describe("storage worker bus", () => {
   const draft = { author: "owner", reason: "initial", definition };
   const open = () => loadStorage(resolve("out/storage/worker.js"), path);
 
+  it("persists native chat sessions across worker restarts and scopes them to a binding", async () => {
+    const agentId = randomUUID();
+    const sessionId = randomUUID();
+    const storage = open();
+    try {
+      await storage.start();
+      expect(await storage.chatSession(agentId, "binding")).toBeNull();
+      await storage.runtimes.write({
+        type: "runtime.chat.save",
+        agentId,
+        binding: "binding",
+        sessionId,
+      });
+    } finally {
+      await storage.stop();
+    }
+    const reopened = open();
+    try {
+      await reopened.start();
+      expect(await reopened.chatSession(agentId, "binding")).toBe(sessionId);
+      expect(await reopened.chatSession(agentId, "another binding")).toBeNull();
+    } finally {
+      await reopened.stop();
+    }
+  });
+
   it("serializes concurrent callers, and snapshots live state", async () => {
     const storage = open();
     try {

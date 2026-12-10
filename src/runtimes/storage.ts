@@ -5,6 +5,17 @@ import { transaction } from "../storage/migrations";
 
 export const runtimeRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("runtime.list") }),
+  z.strictObject({
+    type: z.literal("runtime.chat.get"),
+    agentId: z.uuid(),
+    binding: z.string().max(8192),
+  }),
+  z.strictObject({
+    type: z.literal("runtime.chat.save"),
+    agentId: z.uuid(),
+    binding: z.string().max(8192),
+    sessionId: z.uuid(),
+  }),
   z.strictObject({ type: z.literal("runtime.save"), account: accountRecord }),
   z.strictObject({ type: z.literal("runtime.delete"), id: z.uuid() }),
   z.strictObject({
@@ -18,6 +29,7 @@ export const runtimeList = z.strictObject({
   accounts: z.array(accountRecord),
   defaults: z.partialRecord(runtimeId, selection),
 });
+export const chatSession = z.uuid().nullable();
 export const runtimeWrite = z.literal(true);
 
 export function runtimeRepository(db: DatabaseSync) {
@@ -44,6 +56,20 @@ export function runtimeRepository(db: DatabaseSync) {
               ]),
           ),
         });
+      case "runtime.chat.get":
+        return chatSession.parse(
+          db
+            .prepare(
+              "SELECT session_id FROM runtime_chat_sessions WHERE agent_id = ? AND binding = ?",
+            )
+            .get(req.agentId, req.binding)?.session_id ?? null,
+        );
+      case "runtime.chat.save":
+        db.prepare(
+          `INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)
+          ON CONFLICT(agent_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id`,
+        ).run(req.agentId, req.binding, req.sessionId);
+        return true;
       case "runtime.save":
         transaction(db, () => {
           const { id, runtime, isDefault } = req.account;

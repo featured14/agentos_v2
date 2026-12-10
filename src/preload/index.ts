@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { ChatEvent } from "../shared/chat";
 import { channels, type Shell } from "../shared/shell";
 
 const shell: Shell = {
@@ -10,6 +11,16 @@ const shell: Shell = {
   folder: () => ipcRenderer.invoke(channels.folder),
   avatarStage: (input) => ipcRenderer.invoke(channels.avatarStage, input),
   avatarDiscard: (id) => ipcRenderer.invoke(channels.avatarDiscard, id),
+  chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
+  chatInterrupt: (agentId, turnId) =>
+    ipcRenderer.invoke(channels.chatInterrupt, agentId, turnId),
+  onChatEvent(listener) {
+    const receive = (_event: unknown, value: ChatEvent) => listener(value);
+    ipcRenderer.on(channels.chatEvent, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.chatEvent, receive);
+    };
+  },
   activate: (draft) => ipcRenderer.invoke(channels.activate, draft),
 };
 contextBridge.exposeInMainWorld("shell", shell);

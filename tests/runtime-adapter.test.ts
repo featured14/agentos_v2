@@ -1,0 +1,103 @@
+import { resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import {
+  runtimeAdapter,
+  unavailableRuntimeLaunch,
+} from "../src/core/runtime-adapter";
+import type { TurnEvent } from "../src/shared/chat";
+
+const fixture = resolve("tests/fixtures/runtime-chat/cli.mjs");
+
+describe.each(["claude", "codex"] as const)(
+  "%s runtime capability contract",
+  (runtime) => {
+    const turn = {
+      bin: fixture,
+      model: "test-model",
+      effort: "high",
+      context: { cwd: process.cwd(), agentId: "agent", revisionId: "revision" },
+      env: {},
+      prompt: "hello",
+      signal: new AbortController().signal,
+    };
+    const launcher = vi.fn(({ bin, args }) => ({
+      bin: process.execPath,
+      args: [bin, ...args],
+    }));
+    const adapter = runtimeAdapter(runtime, launcher);
+
+    it("streams text and activity before the final message, reports usage, and resumes by ID", async () => {
+      const events: TurnEvent[] = [];
+      const result = await adapter.run(turn, (event) => events.push(event));
+      expect(launcher).toHaveBeenCalledWith(
+        expect.objectContaining({ bin: fixture }),
+        turn.context,
+      );
+      expect(events[0]).toEqual({ type: "start" });
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "activity", phase: "started" }),
+      );
+      expect(events).toContainEqual(
+        expect.objectContaining({ type: "activity", phase: "completed" }),
+      );
+      expect(
+        events
+          .filter((event) => event.type === "delta")
+          .map(({ text }) => text)
+          .join(""),
+      ).toBe("Hello world");
+      expect(events).toContainEqual({
+        type: "usage",
+        inputTokens: 10,
+        cachedInputTokens: 2,
+        outputTokens: 4,
+      });
+      expect(events.at(-1)).toEqual({ type: "final", text: "Hello world" });
+      expect(result?.sessionId).toBe("39d97b84-2c22-4df5-b6d1-1b4e655fbf51");
+      expect(
+        await adapter.run(
+          { ...turn, prompt: "resume", sessionId: result?.sessionId },
+          () => {},
+        ),
+      ).toEqual(result);
+    });
+
+    it("reports unsuccessful exits without returning a session", async () => {
+      const emit = vi.fn();
+      expect(
+        await adapter.run({ ...turn, prompt: "fail" }, emit),
+      ).toBeUndefined();
+      expect(emit.mock.lastCall).toEqual([
+        expect.objectContaining({ type: "error" }),
+      ]);
+      expect(emit).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "final" }),
+      );
+    });
+
+    it("interrupts a live CLI and does not report a final message", async () => {
+      const abort = new AbortController();
+      const events: TurnEvent[] = [];
+      const result = await adapter.run(
+        { ...turn, prompt: "interrupt", signal: abort.signal },
+        (event) => {
+          events.push(event);
+          if (event.type === "delta") abort.abort();
+        },
+      );
+      expect(result).toBeUndefined();
+      expect(events.at(-1)).toEqual({ type: "interrupted" });
+      expect(events.some((event) => event.type === "final")).toBe(false);
+    });
+
+    it("fails closed when the executor is unavailable", async () => {
+      const emit = vi.fn();
+      expect(
+        await runtimeAdapter(runtime, unavailableRuntimeLaunch).run(turn, emit),
+      ).toBeUndefined();
+      expect(emit.mock.lastCall).toEqual([
+        { type: "error", message: "The runtime executor is unavailable." },
+      ]);
+    });
+  },
+);

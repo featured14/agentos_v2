@@ -293,3 +293,29 @@ key, out of shared plaintext indexes, and inaccessible while locked.
 **v1 import placeholder.** No importer in MVP. Revisit definition migration
 later. Sealed memory and history import are out of scope for now and will be
 discussed when migration is planned.
+
+## Runtime adapters
+
+All installed runtime adapters must provide the same capabilities. They run
+under the same executor-generated Seatbelt policy with the CLI's inner sandbox
+off (Codex `danger-full-access`, Claude sandbox disabled). Adapters never
+choose grants or launch model turns without an enforcing executor.
+
+Every adapter must pass one shared capability contract. The first slice tests
+streamed text and activity, final messages, token usage, unsuccessful exits,
+interrupts and native resume with fake CLIs. Claude emits partial text chunks.
+Codex exec emits structured item events, so the adapter sends text as the CLI
+reports it, which may be one complete message rather than token-level chunks.
+That granularity difference is not proof of token-streaming parity.
+
+One native session ID is stored per agent inbox, bound to the active revision,
+runtime, account and workspace. The active revision pins the account and
+model/effort choices made during setup. A changed binding starts a new session.
+The renderer sends a turn ID and receives correlated events through a typed
+IPC bridge. The app refuses live turns until the shared Seatbelt launcher is
+implemented.
+
+Extend the same contract with calls through the app MCP bridge, edits inside
+filesystem grants, host-owned git commits, and builds and tests under the
+executor. Exercise hidden-window Electron e2e for each adapter under that
+policy, including uniform access to the required WindowServer/Mach services.

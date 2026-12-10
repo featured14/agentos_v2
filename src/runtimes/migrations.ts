@@ -19,5 +19,12 @@ export const runtimeSchema: Schema = {
       effort TEXT
     ) STRICT;
   `,
+    `
+    CREATE TABLE runtime_chat_sessions (
+      agent_id TEXT PRIMARY KEY NOT NULL,
+      binding TEXT NOT NULL,
+      session_id TEXT NOT NULL
+    ) STRICT;
+  `,
   ],
 };
