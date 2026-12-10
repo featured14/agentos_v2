@@ -8,8 +8,11 @@ yet. See [the architecture](docs/architecture.md).
 ## Run locally
 
 Use macOS or Linux and Node 24 LTS (Node 22.13+ also runs the SQLite tests).
-Electron supplies its embedded Node runtime to the agent hosts. On macOS, install
-the Xcode Command Line Tools to build the small process-listing helper.
+Electron supplies its embedded Node runtime to the agent hosts. The build
+compiles small native helpers: on macOS, install the Xcode Command Line Tools;
+on Linux, install a C compiler available as `cc` (for example `build-essential`
+or `gcc`). Each build replaces the helpers atomically,
+so a second build in the same checkout never exposes a half-written helper.
 
 ```sh
 npm ci

@@ -1,9 +1,10 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFile, mkdir } from "node:fs/promises";
+import { copyFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { compileNative } from "./native.mjs";
 
 await build({
   entryPoints: [
@@ -89,41 +90,19 @@ await promisify(execFile)(process.execPath, [
   "--minify",
 ]);
 
+// Native helpers: recompiled by every build and replaced atomically
+// (see scripts/native.mjs).
+const native = (source, output) =>
+  compileNative({
+    compiler:
+      process.platform === "darwin" ? ["/usr/bin/xcrun", "clang"] : ["cc"],
+    args: ["-O2", "-Wall", "-Wextra", "-Werror"],
+    source,
+    output,
+  });
 if (process.platform === "darwin") {
-  await mkdir("out/core", { recursive: true });
-  await promisify(execFile)("/usr/bin/xcrun", [
-    "clang",
-    "-O2",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "src/native/group-members.c",
-    "-o",
-    "out/core/group-members",
-  ]);
-  await promisify(execFile)("/usr/bin/xcrun", [
-    "clang",
-    "-O2",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "src/native/runtime-pty.c",
-    "-o",
-    "out/core/runtime-pty",
-  ]);
+  await native("src/native/group-members.c", "out/core/group-members");
+  await native("src/native/runtime-pty.c", "out/core/runtime-pty");
 }
 // The agentos MCP stdio helper the runtime CLIs launch (portable POSIX C).
-await mkdir("out/tools", { recursive: true });
-await promisify(execFile)(
-  process.platform === "darwin" ? "/usr/bin/xcrun" : "cc",
-  [
-    ...(process.platform === "darwin" ? ["clang"] : []),
-    "-O2",
-    "-Wall",
-    "-Wextra",
-    "-Werror",
-    "src/native/tool-bridge.c",
-    "-o",
-    "out/tools/agentos-mcp",
-  ],
-);
+await native("src/native/tool-bridge.c", "out/tools/agentos-mcp");
