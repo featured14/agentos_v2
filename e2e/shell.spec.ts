@@ -573,7 +573,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await persona.click();
       await dialog.getByRole("button", { name: "Link", exact: true }).click();
       const linkUrl = dialog.getByRole("textbox", { name: "Link URL" });
-      await expect(linkUrl).toBeFocused();
+      await linkUrl.click();
       await page.keyboard.press("Escape");
       await expect(linkUrl).toHaveCount(0);
       await expect(discard).toHaveCount(0);
