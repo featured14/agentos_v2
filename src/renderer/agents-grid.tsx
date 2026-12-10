@@ -88,16 +88,25 @@ const columns = [
 // Content widths in rem from which 2, 3 and 4 columns fit.
 const breakpoints = [28, 42, 55];
 
+// Undefined until measured (before the first paint), so the cards first
+// appear in their real columns instead of gliding in from a single one.
 function useColumns() {
   const ref = useRef<HTMLDivElement>(null);
-  const [count, setCount] = useState(1);
+  const [count, setCount] = useState<number>();
   useLayoutEffect(() => {
     const element = ref.current!;
-    const rem = parseFloat(getComputedStyle(element).fontSize);
-    const observer = new ResizeObserver(([entry]) => {
-      const width = entry!.contentRect.width / rem;
-      setCount(1 + breakpoints.filter((min) => width >= min).length);
-    });
+    const style = getComputedStyle(element);
+    const rem = parseFloat(style.fontSize);
+    const update = (width: number) =>
+      setCount(1 + breakpoints.filter((min) => width / rem >= min).length);
+    update(
+      element.clientWidth -
+        parseFloat(style.paddingLeft) -
+        parseFloat(style.paddingRight),
+    );
+    const observer = new ResizeObserver(([entry]) =>
+      update(entry!.contentRect.width),
+    );
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
@@ -121,47 +130,49 @@ export function AgentsGrid({
     <div ref={container} className="p-6">
       {/* Columns never grow past 16rem and never outnumber the cards, so
           justify-center centres the occupied columns, not empty tracks. */}
-      <motion.div
-        className={cn(
-          "grid auto-rows-fr justify-center gap-4",
-          columns[Math.max(Math.min(count, items), 1) - 1],
-        )}
-        variants={stagger}
-        initial="hidden"
-        animate="show"
-      >
-        <AnimatePresence>
-          {agents.map((agent) => (
-            <AgentCard
-              key={agent.id}
-              agent={agent}
-              edit={() => edit(agent)}
-              chat={() => chat(agent)}
-            />
-          ))}
-          {add && (
-            <MotionCard
-              key="add"
-              className="border-dashed bg-transparent p-0 shadow-none"
-              {...cardMotion}
-            >
-              <Button
-                variant="ghost"
-                className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-xl p-4 text-muted-foreground hover:text-foreground"
-                onClick={add}
-              >
-                <span
-                  className="grid size-20 place-items-center rounded-full border border-dashed bg-muted/40"
-                  aria-hidden="true"
-                >
-                  <Plus className="size-6" />
-                </span>
-                <span className="text-sm font-medium">Add agent</span>
-              </Button>
-            </MotionCard>
+      {count !== undefined && (
+        <motion.div
+          className={cn(
+            "grid auto-rows-fr justify-center gap-4",
+            columns[Math.max(Math.min(count, items), 1) - 1],
           )}
-        </AnimatePresence>
-      </motion.div>
+          variants={stagger}
+          initial="hidden"
+          animate="show"
+        >
+          <AnimatePresence>
+            {agents.map((agent) => (
+              <AgentCard
+                key={agent.id}
+                agent={agent}
+                edit={() => edit(agent)}
+                chat={() => chat(agent)}
+              />
+            ))}
+            {add && (
+              <MotionCard
+                key="add"
+                className="border-dashed bg-transparent p-0 shadow-none"
+                {...cardMotion}
+              >
+                <Button
+                  variant="ghost"
+                  className="h-full w-full flex-1 flex-col justify-start gap-4 rounded-xl p-4 text-muted-foreground hover:text-foreground"
+                  onClick={add}
+                >
+                  <span
+                    className="grid size-20 place-items-center rounded-full border border-dashed bg-muted/40"
+                    aria-hidden="true"
+                  >
+                    <Plus className="size-6" />
+                  </span>
+                  <span className="text-sm font-medium">Add agent</span>
+                </Button>
+              </MotionCard>
+            )}
+          </AnimatePresence>
+        </motion.div>
+      )}
     </div>
   );
 }
