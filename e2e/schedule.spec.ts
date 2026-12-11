@@ -325,18 +325,30 @@ test.describe("schedule", coverage, () => {
     await expect(
       page.getByRole("button", { name: /^Reminder: Mira only/ }),
     ).toBeVisible();
-    // Spend the restart budget.
-    for (let crash = 0; crash < 3; crash++) {
+    // Spend the restart budget: each crash is followed by a restart until
+    // the supervisor gives up and the tab says the scheduler isn't answering.
+    const stopped = page.getByText("The scheduler isn’t answering", {
+      exact: false,
+    });
+    for (let crash = 0; crash < 4 && !(await stopped.isVisible()); crash++) {
       const [pid] = await schedulerPids(app);
       if (!pid) break;
       process.kill(pid, "SIGKILL");
       await expect
-        .poll(async () => (await schedulerPids(app))[0] !== pid)
+        .poll(
+          async () => {
+            const pids = await schedulerPids(app);
+            return (
+              (pids.length === 1 && pids[0] !== pid) ||
+              (await stopped.isVisible())
+            );
+          },
+          { timeout: 15_000 },
+        )
         .toBe(true);
     }
-    await expect
-      .poll(async () => (await schedulerPids(app)).length, { timeout: 15_000 })
-      .toBe(0);
+    await expect(stopped).toBeVisible();
+    expect(await schedulerPids(app)).toHaveLength(0);
     await expect(page.getByText("The schedule can’t be loaded")).toBeVisible();
     // The rest of the app keeps working.
     await send("still here?");
