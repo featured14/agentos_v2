@@ -688,10 +688,19 @@ it("binds kernel services to the calling agent", async () => {
       chatPage: vi.fn(),
       chatTurn: vi.fn(),
       chatSearch: vi.fn(),
+      chats: {
+        info: vi.fn(async (owner: string, chatId: string) =>
+          owner === agentId && chatId === projectChat
+            ? { chat: { id: chatId }, project: { id: projectId } }
+            : null,
+        ),
+      },
     } as unknown as Parameters<typeof agentServices>[0]["storage"],
     runtimes: { chatLaunch },
     memory: memory as unknown as Pick<MemoryService, "recall" | "call">,
   });
+  const projectChat = randomUUID();
+  const projectId = randomUUID();
   const who = {
     agentId,
     turnId: randomUUID(),
@@ -704,6 +713,7 @@ it("binds kernel services to the calling agent", async () => {
   await expect(
     serve(agentId, {
       type: "memory.tool",
+      chatId: projectChat,
       who: { ...who, agentId: other },
       name: "memory_search",
       args: {},
@@ -712,6 +722,7 @@ it("binds kernel services to the calling agent", async () => {
   await expect(
     serve(agentId, {
       type: "memory.tool",
+      chatId: projectChat,
       // Grants come from the active definition, not from the host's claim.
       who: { ...who, grants: [{ scope: "secret", write: true }] },
       name: "memory_search",
@@ -722,9 +733,21 @@ it("binds kernel services to the calling agent", async () => {
     expect.objectContaining({
       who: expect.objectContaining({
         grants: [{ scope: "team", write: false }],
+        // The project comes from the chat, never from the host.
+        project: projectId,
       }),
     }),
   );
+  // A chat of another agent is refused.
+  await expect(
+    serve(agentId, {
+      type: "memory.tool",
+      chatId: randomUUID(),
+      who,
+      name: "memory_search",
+      args: {},
+    }),
+  ).rejects.toThrow("Chat not found");
   await expect(
     serve(agentId, {
       type: "runtime.launch",

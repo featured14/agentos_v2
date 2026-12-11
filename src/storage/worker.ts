@@ -67,6 +67,7 @@ function start(port: MessagePort) {
         case "runtime.chat.list":
         case "runtime.chat.create":
         case "runtime.chat.info":
+        case "runtime.chat.ofTurn":
         case "runtime.chat.record":
         case "runtime.chat.save":
         case "runtime.list":

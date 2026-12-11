@@ -225,9 +225,14 @@ export function agentServices({
           if (typeof value === "string") env[key] = value;
         return { bin: target.bin, env };
       }
+      // Memory in a chat sees global memories and its own project's only;
+      // the project comes from the chat, never from the host.
       case "memory.recall":
         return engine().recall(
-          await own(request.who),
+          {
+            ...(await own(request.who)),
+            project: (await scope(request.chatId)).project.id,
+          },
           request.query,
           request.prior,
         );
@@ -235,7 +240,10 @@ export function agentServices({
         return (
           (await engine().call({
             kind: "tool",
-            who: await own(request.who),
+            who: {
+              ...(await own(request.who)),
+              project: (await scope(request.chatId)).project.id,
+            },
             name: request.name,
             args: request.args,
           })) ?? null

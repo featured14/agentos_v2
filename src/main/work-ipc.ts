@@ -65,6 +65,8 @@ export function installWorkIpc(
         });
       case "chats":
         return storage.chats.list(agentId);
+      case "turnChat":
+        return storage.chats.ofTurn(agentId, request.turnId);
       case "chatCreate":
         return storage.chats.create(
           agentId,
@@ -126,6 +128,7 @@ export function installWorkIpc(
   const reads = new Set<WorkRequest["kind"]>([
     "projects",
     "chats",
+    "turnChat",
     "board",
     "archive",
     "task",

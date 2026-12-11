@@ -122,6 +122,10 @@ export function transitionError(
   if (to === "idea") return "A task that left Idea does not return to Idea.";
   if (from === "idea" && actor === "user" && to !== "wont_do")
     return "An Idea moves to To Do only when the agent confirms its scope. Ask the agent, or move it to Won’t Do.";
+  // Confirmed scope comes first: an Idea becomes To Do (or Won't Do), never
+  // In Progress or Done directly. Archiving a project may still close it.
+  if (from === "idea" && to !== "todo" && to !== "wont_do")
+    return "Promote the Idea to To Do once its scope is confirmed, then move it on.";
   return;
 }
 

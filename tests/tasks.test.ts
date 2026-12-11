@@ -268,6 +268,36 @@ describe("projects", () => {
   });
 });
 
+describe("chats", () => {
+  it("titles a chat from its first message without private text, and finds a turn's chat", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const chatId = randomUUID();
+      ok(await storage.chats.create(agentId, chatId, general));
+      const turnId = randomUUID();
+      await storage.runtimes.write({
+        type: "runtime.chat.record",
+        agentId,
+        chatId,
+        turn: {
+          turnId,
+          prompt: "Token <private>hunter2-secret</private> rotation plan",
+          text: "Done",
+          sentAt: t0,
+          repliedAt: t0 + 1,
+          activities: [],
+        },
+      });
+      const [chat] = await storage.chats.list(agentId);
+      expect(chat!.title).not.toContain("hunter2");
+      expect(chat!.title).toContain("rotation plan");
+      expect(await storage.chats.ofTurn(agentId, turnId)).toBe(chatId);
+      const other = await addAgent(storage);
+      expect(await storage.chats.ofTurn(other.agentId, turnId)).toBeNull();
+    });
+  });
+});
+
 describe("task rules", () => {
   it("starts user work as an Idea that only the agent promotes", async () => {
     await withStorage(async (storage) => {
@@ -302,6 +332,17 @@ describe("task rules", () => {
       });
       for (const status of ["todo", "in_progress", "done"])
         rule(await update(storage, agentId, idea.id, { status }));
+      // Not even the agent skips To Do.
+      for (const status of ["in_progress", "done"])
+        rule(
+          await update(
+            storage,
+            agentId,
+            idea.id,
+            { status },
+            { actor: "agent" },
+          ),
+        );
       expect(
         ok(
           await update(

@@ -64,9 +64,11 @@ const schema = {
 type Provenance = ReturnType<typeof provenance>;
 export type Memory = Omit<
   Input<"memory_save">,
-  "allow_duplicate" | "supersedes" | "scope" | "links"
+  "allow_duplicate" | "supersedes" | "scope" | "links" | "global"
 > & {
   id: string;
+  /** The project it was saved in; absent for global memories. */
+  project?: string;
   scope: string;
   rev: number;
   status: "active" | "obsolete" | "forgotten";
@@ -295,6 +297,11 @@ export class Store {
     ];
   }
 
+  /** Whether a project chat may see the memory: global, or its project's. */
+  private inProject(who: Identity, memory: Memory) {
+    return !who.project || !memory.project || memory.project === who.project;
+  }
+
   private lookup(who: Identity, id: string) {
     for (const { key } of this.scopes(who)) {
       if (!existsSync(this.path(key))) continue;
@@ -304,7 +311,9 @@ export class Store {
       const memory = JSON.parse(String(row.data)) as Memory;
       if (
         (!who.operator && memory.status === "forgotten") ||
-        (who.origin === "untrusted" && (!memory.shareable || !active(memory)))
+        (who.origin === "untrusted" &&
+          (!memory.shareable || !active(memory))) ||
+        !this.inProject(who, memory)
       )
         continue;
       return { db, memory };
@@ -437,6 +446,7 @@ export class Store {
         .filter(
           (m) =>
             (who.origin !== "untrusted" || (m.shareable && active(m))) &&
+            this.inProject(who, m) &&
             (input.status === "any"
               ? who.operator || m.status !== "forgotten"
               : m.status === (input.status ?? "active")) &&
@@ -580,6 +590,7 @@ export class Store {
           supersedes,
           allow_duplicate,
           links = [],
+          global,
           ...fields
         } = schemas.memory_save.parse(args);
         const selected = this.scopes(who, true).find(
@@ -701,6 +712,7 @@ export class Store {
           updated,
           confirmed: updated,
           provenance: provenance(who, updated),
+          ...(who.project && !global && { project: who.project }),
         };
         transaction(db, () => {
           if (previous)

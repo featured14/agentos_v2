@@ -92,12 +92,14 @@ export const hostRequest = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("memory.recall"),
+    chatId,
     who: agentIdentity,
     query: z.string().max(65536),
     prior: z.string().max(1_000_000),
   }),
   z.strictObject({
     type: z.literal("memory.tool"),
+    chatId,
     who: agentIdentity,
     name: z.string().min(1).max(64),
     args: z.unknown(),

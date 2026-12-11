@@ -71,6 +71,7 @@ export function loadStorage(workerPath: string, databasePath: string) {
               | "runtime.chat.list"
               | "runtime.chat.create"
               | "runtime.chat.info"
+              | "runtime.chat.ofTurn"
               | "runtime.chat.page"
               | "runtime.chat.turn"
               | "runtime.chat.search"
@@ -149,6 +150,9 @@ export function loadStorage(workerPath: string, databasePath: string) {
         ),
       info: (agentId: string, chatId: string) =>
         call({ type: "runtime.chat.info", agentId, chatId }, chatInfo),
+      /** The chat of one of the agent's turns, or null. */
+      ofTurn: (agentId: string, turnId: string) =>
+        call({ type: "runtime.chat.ofTurn", agentId, turnId }, chatSession),
     },
     /** Projects and the agent's task board (see src/tasks). */
     tasks: <T extends TaskRequest>(request: T) =>

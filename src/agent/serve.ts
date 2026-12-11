@@ -96,10 +96,13 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
     grants: who.grants.map(({ scope, write }) => ({ scope, write })),
     ...(who.delegated !== undefined && { delegated: who.delegated }),
   });
-  const memory: Pick<MemoryService, "recall" | "call"> = {
+  // Bound to the turn's chat: the kernel limits memory to its project.
+  const memoryFor = (
+    chatId: string,
+  ): Pick<MemoryService, "recall" | "call"> => ({
     recall: (who, query, prior) =>
       bus.call(
-        { type: "memory.recall", who: claim(who), query, prior },
+        { type: "memory.recall", chatId, who: claim(who), query, prior },
         2000,
       ) as Promise<Recall>,
     call<T>(op: Parameters<MemoryService["call"]>[0]) {
@@ -107,6 +110,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         return bus.call(
           {
             type: "memory.tool",
+            chatId,
             who: claim(op.who),
             name: op.name,
             args: op.args,
@@ -121,7 +125,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         }) as Promise<T>;
       return Promise.reject(new Error("Memory operation unavailable"));
     },
-  };
+  });
   // Bound to the turn's chat: the kernel derives the project from it.
   const servicesFor = (chatId: string): TurnServices => ({
     agent: () => call({ type: "agent.get" }, registryReplies["registry.get"]),
@@ -142,7 +146,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
     launch: (choice) =>
       call({ type: "runtime.launch", ...choice }, launchTarget, 30_000),
     tasks: (op) => bus.call({ type: "task.op", chatId, op }, 20_000),
-    memory,
+    memory: memoryFor(chatId),
   });
 
   function relay(turnId: string) {

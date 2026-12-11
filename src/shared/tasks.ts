@@ -198,6 +198,11 @@ export const workRequest = z.discriminatedUnion("kind", [
   }),
   z.strictObject({ kind: z.literal("chats"), agentId: z.uuid() }),
   z.strictObject({
+    kind: z.literal("turnChat"),
+    agentId: z.uuid(),
+    turnId: z.uuid(),
+  }),
+  z.strictObject({
     kind: z.literal("chatCreate"),
     agentId: z.uuid(),
     projectId,
@@ -243,6 +248,7 @@ export type WorkResponse = {
   projectArchive: true;
   projectRestore: true;
   chats: ChatSummary[];
+  turnChat: string | null;
   chatCreate: ChatSummary;
   board: Task[];
   archive: ArchivePage;

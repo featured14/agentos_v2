@@ -277,12 +277,20 @@ function App() {
   const clearReveal = useCallback(() => setReveal(undefined), []);
   const showReply = (turnId: string) =>
     setReveal({ turnId, nonce: (reveal?.nonce ?? 0) + 1 });
+  /** Shows a reply in the chat it belongs to. */
+  async function revealTurn(agentId: string, turnId: string) {
+    const owner = await work({ kind: "turnChat", agentId, turnId }).catch(
+      () => null,
+    );
+    if (owner) selectChat(agentId, owner);
+    showReply(turnId);
+  }
   function openAgentReply(agentId: string, turnId: string) {
     const target = agents.find((entry) => entry.id === agentId);
     if (!target) return;
     setScreen(target);
     setAgentTab("chat");
-    showReply(turnId);
+    void revealTurn(agentId, turnId);
   }
 
   useEffect(() => {
@@ -495,7 +503,7 @@ function App() {
                     setTurn={setAgentMemoryTurn}
                     viewReply={(turnId) => {
                       if (smallWindow) setAgentTab("chat");
-                      showReply(turnId);
+                      void revealTurn(agent.id, turnId);
                     }}
                   />
                 }

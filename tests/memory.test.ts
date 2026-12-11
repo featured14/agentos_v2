@@ -236,6 +236,44 @@ describe("memory", () => {
     ).rejects.toThrow();
   });
 
+  it("keeps project memories inside their project and global ones everywhere", async () => {
+    const owner = identity();
+    const home = { ...owner, project: randomUUID() };
+    const work = { ...owner, project: randomUUID(), turnId: randomUUID() };
+    const local = await save(store, home, {
+      ...entry,
+      title: "Planning canary",
+      content: "Planning uses a weekly canary checklist.",
+    });
+    const shared = await save(store, home, {
+      ...entry,
+      title: "Canary preference",
+      content: "Bogdan prefers a canary checklist everywhere.",
+      global: true,
+    });
+    expect(local.project).toBe(home.project);
+    expect(shared.project).toBeUndefined();
+    const ids = async (who: Identity) =>
+      (
+        (await store.tool(who, "memory_search", {
+          query: "canary checklist",
+        })) as { hits: { id: string }[] }
+      ).hits.map((hit) => hit.id);
+    expect(await ids(home)).toEqual(
+      expect.arrayContaining([local.id, shared.id]),
+    );
+    // Another project sees the global memory only, by search, get or recall.
+    expect(await ids(work)).toEqual([shared.id]);
+    expect(await store.tool(work, "memory_get", { ids: [local.id] })).toEqual({
+      memories: [],
+    });
+    const recall = await store.recall(work, "canary checklist", "");
+    expect(recall.injected.map(({ id }) => id)).not.toContain(local.id);
+    expect(
+      await store.tool(work, "memory_forget", { id: local.id, reason: "x" }),
+    ).toMatchObject({ refused: expect.any(String) });
+  });
+
   it("records escaped bounded recall and repeats it only after a revision changes", async () => {
     const who = { ...identity(), operator: true };
     store.profile(who, "Operator profile");

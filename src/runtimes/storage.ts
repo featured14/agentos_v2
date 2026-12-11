@@ -36,6 +36,12 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     agentId: z.uuid(),
     chatId: z.uuid(),
   }),
+  /** The chat a turn of the agent belongs to. */
+  z.strictObject({
+    type: z.literal("runtime.chat.ofTurn"),
+    agentId: z.uuid(),
+    turnId: z.uuid(),
+  }),
   z.strictObject({
     type: z.literal("runtime.chat.save"),
     agentId: z.uuid(),
@@ -248,7 +254,17 @@ export function runtimeRepository(db: DatabaseSync) {
     // A new chat is titled after its first message.
     db.prepare(
       "UPDATE runtime_chats SET title = ? WHERE id = ? AND agent_id = ? AND title = ''",
-    ).run(chatTitle(turn.prompt), chatId, agentId);
+    ).run(
+      // Never from text the user marked private.
+      chatTitle(
+        safeText(
+          turn.prompt,
+          privateSpans(turn.prompt).map((span) => span.value),
+        ),
+      ),
+      chatId,
+      agentId,
+    );
     if (retryId) {
       const previous = db
         .prepare(
@@ -318,6 +334,14 @@ export function runtimeRepository(db: DatabaseSync) {
         );
       case "runtime.chat.info":
         return info(req.agentId, req.chatId);
+      case "runtime.chat.ofTurn":
+        return chatSession.parse(
+          db
+            .prepare(
+              "SELECT chat_id FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ?",
+            )
+            .get(req.agentId, req.turnId)?.chat_id ?? null,
+        );
       case "runtime.chat.create": {
         const owner = db
           .prepare(
