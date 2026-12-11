@@ -330,3 +330,55 @@ test.describe("compacting a Claude chat in place", coverage, () => {
     await expect(divider).toHaveCount(1);
   });
 });
+
+test.describe("compacting right after a reply", coverage, () => {
+  let directory: string;
+  let app: ElectronApplication;
+
+  test.afterAll(async () => {
+    await app?.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  test("Compact clicked as soon as the reply shows still compacts the chat", async () => {
+    test.setTimeout(120_000);
+    directory = await mkdtemp(join(tmpdir(), "agentos-chat-compact-fast-"));
+    app = await launch(directory);
+    let page = await app.firstWindow();
+    await expect(
+      page.getByRole("heading", { name: "Connect a runtime first" }),
+    ).toBeVisible();
+    await activate(page);
+    await app.close();
+    app = await launch(directory);
+    page = await app.firstWindow();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page
+      .getByRole("complementary", { name: "AgentOS sidebar" })
+      .getByRole("button", { name: "Open Mira" })
+      .click();
+    const chat = page.getByRole("region", { name: "Conversation with Mira" });
+    const divider = chat.getByRole("separator", {
+      name: /^Conversation compacted at /,
+    });
+    const alerts = chat.getByRole("alert").filter({ hasText: "Not compacted" });
+    for (let round = 1; round <= 3; round++) {
+      await chat
+        .getByRole("textbox", { name: "Message Mira" })
+        .fill(`Plan the garden, round ${round}`);
+      await chat.getByRole("button", { name: "Send message" }).click();
+      // No waiting for the turn to settle: open the menu and click at once.
+      await expect(
+        chat.getByRole("article", { name: "Reply from Mira" }).last(),
+      ).toContainText("Hello world", { timeout: 30_000 });
+      await chat
+        .getByRole("button", { name: /^Chat: .*\. Switch chat$/ })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Compact conversation" })
+        .click();
+      await expect(divider).toHaveCount(round, { timeout: 30_000 });
+      await expect(alerts).toHaveCount(0);
+    }
+  });
+});
