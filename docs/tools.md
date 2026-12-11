@@ -34,6 +34,12 @@ Registered families today:
   milliseconds (v1's shape). It reads the host clock in the agent process.
 - `memory`: the memory and own-history tools ([memory-m1.md](memory-m1.md)),
   granted when the kernel serves memory and the turn did not opt out.
+- `tasks` (core): `task_list`, `task_search`, `task_get`, `task_create`,
+  `task_update` and `task_comment` on the agent's own board, limited to the
+  project of the turn's chat. User and system turns only. The host sends each
+  call as a typed `task.op` host request; the kernel checks the chat belongs
+  to the agent and forwards it to the storage worker
+  (`src/tasks/tools.ts`, `src/main/agent-services.ts`).
 
 ## Tool-use preamble
 
