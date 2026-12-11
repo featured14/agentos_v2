@@ -79,7 +79,7 @@ export function AppearanceSettings() {
         <div
           role="group"
           aria-labelledby={themeId}
-          className="grid grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-2"
+          className="grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(13rem,1fr))] gap-2"
         >
           {options.map(([mode, label]) => {
             const selected = setting.mode === mode;
@@ -103,9 +103,11 @@ export function AppearanceSettings() {
                     {descriptions[mode]}
                   </span>
                 </span>
-                {selected && (
-                  <Check aria-hidden="true" className="text-primary" />
-                )}
+                {/* Always laid out so selection never changes the size. */}
+                <Check
+                  aria-hidden="true"
+                  className={selected ? "text-primary" : "invisible"}
+                />
               </Button>
             );
           })}
