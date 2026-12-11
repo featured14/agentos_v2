@@ -229,9 +229,15 @@ export function ChatPanel({
   openRecall,
   reveal,
   revealed,
+  header,
+  locked,
 }: {
   agent: ChatAgent;
   chat: ReturnType<typeof useChat>;
+  /** Shown above the transcript: the chat's project and actions. */
+  header?: ReactNode;
+  /** Shown instead of the composer, e.g. for a chat of an archived project. */
+  locked?: ReactNode;
   openSettings: () => void;
   /** Opens the agent's recall log at this turn. */
   openRecall?: (turnId: string) => void;
@@ -394,6 +400,7 @@ export function ChatPanel({
       aria-label={`Conversation with ${agent.name}`}
       className="flex min-h-0 flex-1 flex-col"
     >
+      {header}
       <div
         ref={viewport}
         className="min-h-0 flex-1 overflow-auto [overflow-anchor:none] [scrollbar-width:thin]"
@@ -443,7 +450,9 @@ export function ChatPanel({
                   No messages yet
                 </h2>
                 <p className="text-[13px] text-muted-foreground">
-                  Send a message to {agent.name} to start the conversation.
+                  Send a message to {agent.name} to start the conversation. This
+                  chat starts fresh: {agent.name} knows its project and recalls
+                  what it needs.
                 </p>
               </Presence>
             ) : (
@@ -512,181 +521,187 @@ export function ChatPanel({
           </AnimatePresence>
         </div>
       </div>
-      <form
-        className="mx-auto w-full max-w-[680px] shrink-0 px-5 pb-5"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (active || unavailable || history !== "ready" || !draft.trim())
-            return;
-          stick.current = true;
-          setStopError(false);
-          void chat.send();
-          composer.current?.focus();
-        }}
-      >
-        <AnimatePresence initial={false}>
-          {stopped && (
-            <Fold key="process" className="pb-2.5">
-              <Notice icon={<TriangleAlert />} tone="warning" alert>
-                <p className="font-semibold">
-                  {halted ? "Agent stopped" : "Agent restarting"}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {halted
-                    ? "The agent's process stopped unexpectedly. Restart it to keep chatting."
-                    : "The agent's process stopped unexpectedly and is restarting."}{" "}
-                  Your draft is safe.
-                </p>
-                {halted && (
-                  <Button
-                    className="mt-2"
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={agentProcess.restart}
-                  >
-                    Restart agent
-                  </Button>
-                )}
+      {locked ? (
+        <div className="mx-auto w-full max-w-[680px] shrink-0 px-5 pb-5">
+          {locked}
+        </div>
+      ) : (
+        <form
+          className="mx-auto w-full max-w-[680px] shrink-0 px-5 pb-5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (active || unavailable || history !== "ready" || !draft.trim())
+              return;
+            stick.current = true;
+            setStopError(false);
+            void chat.send();
+            composer.current?.focus();
+          }}
+        >
+          <AnimatePresence initial={false}>
+            {stopped && (
+              <Fold key="process" className="pb-2.5">
+                <Notice icon={<TriangleAlert />} tone="warning" alert>
+                  <p className="font-semibold">
+                    {halted ? "Agent stopped" : "Agent restarting"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {halted
+                      ? "The agent's process stopped unexpectedly. Restart it to keep chatting."
+                      : "The agent's process stopped unexpectedly and is restarting."}{" "}
+                    Your draft is safe.
+                  </p>
+                  {halted && (
+                    <Button
+                      className="mt-2"
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={agentProcess.restart}
+                    >
+                      Restart agent
+                    </Button>
+                  )}
+                </Notice>
+              </Fold>
+            )}
+            {unavailable && (
+              <Fold key="unavailable" className="pb-2.5">
+                <Notice icon={<PlugZap />} tone="warning" alert>
+                  <p className="font-semibold">
+                    {unavailable.code === "runtime-disconnected"
+                      ? "Runtime disconnected"
+                      : unavailable.code === "sandbox-unavailable"
+                        ? "Live chat isn't enabled yet"
+                        : "Chat unavailable"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    {unavailable.message} Your draft is safe.
+                  </p>
+                  {unavailable.code === "runtime-disconnected" && (
+                    <Button
+                      className="mt-2"
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={openSettings}
+                    >
+                      Open runtime settings
+                    </Button>
+                  )}
+                </Notice>
+              </Fold>
+            )}
+          </AnimatePresence>
+          <Reveal show={history === "error"}>
+            <div className="mb-2.5">
+              <Notice icon={<TriangleAlert />} tone="fail" alert>
+                Conversation history is unavailable. Reopen this agent to try
+                again.
               </Notice>
-            </Fold>
-          )}
-          {unavailable && (
-            <Fold key="unavailable" className="pb-2.5">
-              <Notice icon={<PlugZap />} tone="warning" alert>
-                <p className="font-semibold">
-                  {unavailable.code === "runtime-disconnected"
-                    ? "Runtime disconnected"
-                    : unavailable.code === "sandbox-unavailable"
-                      ? "Live chat isn't enabled yet"
-                      : "Chat unavailable"}
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  {unavailable.message} Your draft is safe.
-                </p>
-                {unavailable.code === "runtime-disconnected" && (
-                  <Button
-                    className="mt-2"
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={openSettings}
+            </div>
+          </Reveal>
+          <Reveal show={stopError}>
+            <p role="alert" className="mb-2 text-sm text-destructive">
+              Could not stop the reply. Try again.
+            </p>
+          </Reveal>
+          <div className="rounded-xl border border-[color-mix(in_srgb,var(--input)_79%,var(--muted-foreground))] bg-card p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+            <ChatEmojiInput
+              key={agent.id}
+              composer={composer}
+              draft={draft}
+              label={`Message ${agent.name}`}
+              change={chat.draftChange}
+            />
+            {files.length > 0 && (
+              <div className="flex flex-wrap gap-1 px-1 text-xs">
+                {files.map((name, index) => (
+                  <span
+                    key={index}
+                    className="flex max-w-full items-center gap-1 rounded-md border bg-secondary pl-2"
                   >
-                    Open runtime settings
-                  </Button>
-                )}
-              </Notice>
-            </Fold>
-          )}
-        </AnimatePresence>
-        <Reveal show={history === "error"}>
-          <div className="mb-2.5">
-            <Notice icon={<TriangleAlert />} tone="fail" alert>
-              Conversation history is unavailable. Reopen this agent to try
-              again.
-            </Notice>
-          </div>
-        </Reveal>
-        <Reveal show={stopError}>
-          <p role="alert" className="mb-2 text-sm text-destructive">
-            Could not stop the reply. Try again.
-          </p>
-        </Reveal>
-        <div className="rounded-xl border border-[color-mix(in_srgb,var(--input)_79%,var(--muted-foreground))] bg-card p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
-          <ChatEmojiInput
-            key={agent.id}
-            composer={composer}
-            draft={draft}
-            label={`Message ${agent.name}`}
-            change={chat.draftChange}
-          />
-          {files.length > 0 && (
-            <div className="flex flex-wrap gap-1 px-1 text-xs">
-              {files.map((name, index) => (
-                <span
-                  key={index}
-                  className="flex max-w-full items-center gap-1 rounded-md border bg-secondary pl-2"
-                >
-                  <span className="truncate">{name} (preview only)</span>
+                    <span className="truncate">{name} (preview only)</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      className="size-6"
+                      aria-label={`Remove ${name}`}
+                      onClick={() =>
+                        setFiles(files.filter((_, i) => i !== index))
+                      }
+                    >
+                      <X />
+                    </Button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <input
+                ref={attach}
+                type="file"
+                multiple
+                hidden
+                onChange={(event) => {
+                  setFiles([
+                    ...files,
+                    ...Array.from(
+                      event.currentTarget.files ?? [],
+                      ({ name }) => name,
+                    ),
+                  ]);
+                  event.currentTarget.value = "";
+                }}
+              />
+              <Tooltip>
+                <TooltipTrigger asChild>
                   <Button
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="size-6"
-                    aria-label={`Remove ${name}`}
-                    onClick={() =>
-                      setFiles(files.filter((_, i) => i !== index))
-                    }
+                    className="text-muted-foreground"
+                    aria-label="Attach files"
+                    disabled={!!unavailable}
+                    onClick={() => attach.current?.click()}
                   >
-                    <X />
+                    <Paperclip />
                   </Button>
-                </span>
-              ))}
+                </TooltipTrigger>
+                <TooltipContent>
+                  Preview files only. Sending attachments is not available.
+                </TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    type={active ? "button" : "submit"}
+                    size="icon-lg"
+                    className="size-10 rounded-full disabled:border disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100"
+                    aria-label={active ? "Stop reply" : "Send message"}
+                    disabled={
+                      active
+                        ? stopping
+                        : !!unavailable || history !== "ready" || !draft.trim()
+                    }
+                    onClick={active ? () => void stop() : undefined}
+                  >
+                    {active ? (
+                      <Square className="size-3.5 fill-current" />
+                    ) : (
+                      <Send />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {active ? "Stop reply" : "Send message"}
+                </TooltipContent>
+              </Tooltip>
             </div>
-          )}
-          <div className="mt-1 flex items-center justify-between gap-2">
-            <input
-              ref={attach}
-              type="file"
-              multiple
-              hidden
-              onChange={(event) => {
-                setFiles([
-                  ...files,
-                  ...Array.from(
-                    event.currentTarget.files ?? [],
-                    ({ name }) => name,
-                  ),
-                ]);
-                event.currentTarget.value = "";
-              }}
-            />
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  className="text-muted-foreground"
-                  aria-label="Attach files"
-                  disabled={!!unavailable}
-                  onClick={() => attach.current?.click()}
-                >
-                  <Paperclip />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                Preview files only. Sending attachments is not available.
-              </TooltipContent>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  type={active ? "button" : "submit"}
-                  size="icon-lg"
-                  className="size-10 rounded-full disabled:border disabled:bg-secondary disabled:text-muted-foreground disabled:opacity-100"
-                  aria-label={active ? "Stop reply" : "Send message"}
-                  disabled={
-                    active
-                      ? stopping
-                      : !!unavailable || history !== "ready" || !draft.trim()
-                  }
-                  onClick={active ? () => void stop() : undefined}
-                >
-                  {active ? (
-                    <Square className="size-3.5 fill-current" />
-                  ) : (
-                    <Send />
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>
-                {active ? "Stop reply" : "Send message"}
-              </TooltipContent>
-            </Tooltip>
           </div>
-        </div>
-      </form>
+        </form>
+      )}
     </section>
   );
 }

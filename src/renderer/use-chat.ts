@@ -7,7 +7,9 @@ import {
   type DisplayTurn,
 } from "./chat-state";
 
-export function useChat(agentId?: string) {
+/** One chat of an agent: its history, draft and turns. Conversations are
+ *  kept per chat, so switching chats keeps each one's draft and stream. */
+export function useChat(agentId?: string, chatId?: string) {
   const [state, dispatch] = useReducer(chatReducer, {});
   const requested = useRef(new Set<string>());
   const pending = useRef(new Set<string>());
@@ -20,48 +22,58 @@ export function useChat(agentId?: string) {
     [],
   );
   useEffect(() => {
-    if (!agentId || requested.current.has(agentId)) return;
-    requested.current.add(agentId);
-    void window.shell.chatHistory(agentId).then(
-      (page) => dispatch({ type: "history", agentId, page }),
+    if (!agentId || !chatId || requested.current.has(chatId)) return;
+    requested.current.add(chatId);
+    void window.shell.chatHistory(agentId, chatId).then(
+      (page) => dispatch({ type: "history", chatId, page }),
       () => {
-        requested.current.delete(agentId);
-        dispatch({ type: "history", agentId });
+        requested.current.delete(chatId);
+        dispatch({ type: "history", chatId });
       },
     );
-  }, [agentId]);
+  }, [agentId, chatId]);
 
-  const chat = (agentId && state[agentId]) || initialConversation;
+  const chat = (chatId && state[chatId]) || initialConversation;
   return {
     ...chat,
     /** Loads the page before the oldest loaded turn, if there is one. */
     async loadOlder() {
       if (
         !agentId ||
+        !chatId ||
         chat.history !== "ready" ||
         chat.before === null ||
-        loadingOlder.current.has(agentId)
+        loadingOlder.current.has(chatId)
       )
         return;
-      loadingOlder.current.add(agentId);
-      dispatch({ type: "olderLoading", agentId });
+      loadingOlder.current.add(chatId);
+      dispatch({ type: "olderLoading", chatId });
       try {
-        const page = await window.shell.chatHistory(agentId, chat.before);
-        dispatch({ type: "older", agentId, page });
+        const page = await window.shell.chatHistory(
+          agentId,
+          chatId,
+          chat.before,
+        );
+        dispatch({ type: "older", chatId, page });
       } catch {
-        dispatch({ type: "older", agentId });
+        dispatch({ type: "older", chatId });
       } finally {
-        loadingOlder.current.delete(agentId);
+        loadingOlder.current.delete(chatId);
       }
     },
     clearUnavailable() {
-      if (agentId) dispatch({ type: "connected", agentId });
+      if (chatId) dispatch({ type: "connected", chatId });
     },
     draftChange(draft: string) {
-      if (agentId) dispatch({ type: "draft", agentId, draft });
+      if (chatId) dispatch({ type: "draft", chatId, draft });
     },
     async send(retry?: DisplayTurn) {
-      if (!agentId || chat.history !== "ready" || pending.current.has(agentId))
+      if (
+        !agentId ||
+        !chatId ||
+        chat.history !== "ready" ||
+        pending.current.has(agentId)
+      )
         return;
       const prompt = retry?.prompt ?? chat.draft;
       if (!prompt.trim()) return;
@@ -69,7 +81,7 @@ export function useChat(agentId?: string) {
       pending.current.add(agentId);
       dispatch({
         type: "send",
-        agentId,
+        chatId,
         turnId,
         prompt,
         at: Date.now(),
@@ -78,6 +90,7 @@ export function useChat(agentId?: string) {
       try {
         await window.shell.chatSend({
           agentId,
+          chatId,
           turnId,
           prompt,
           ...(retry && { retryId: retry.turnId }),
@@ -86,6 +99,7 @@ export function useChat(agentId?: string) {
         const event: ChatEvent = {
           type: "error",
           agentId,
+          chatId,
           turnId,
           code: "turn-unavailable",
           message: "The agent cannot accept a message right now.",

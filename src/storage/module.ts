@@ -14,7 +14,11 @@ import {
   storageRequest,
 } from "./protocol";
 
+import { taskReplies, type TaskRequest } from "../tasks/storage";
+import { chatInfo } from "../shared/tasks";
 import {
+  chatCreated,
+  chatList,
   chatSession,
   chatTimes,
   chatTurn,
@@ -64,6 +68,10 @@ export function loadStorage(workerPath: string, databasePath: string) {
             type:
               | "runtime.list"
               | "runtime.chat.get"
+              | "runtime.chat.list"
+              | "runtime.chat.create"
+              | "runtime.chat.info"
+              | "runtime.chat.ofTurn"
               | "runtime.chat.page"
               | "runtime.chat.turn"
               | "runtime.chat.search"
@@ -72,27 +80,41 @@ export function loadStorage(workerPath: string, databasePath: string) {
         >,
       ) => call(request, runtimeWrite, null),
     },
-    /** A page of the agent's chat, newest page first: pass the previous
-     *  page's `before` to get the one before it. `remembered` keeps only
-     *  turns with memory on. */
+    /** A page of one of the agent's chats, newest page first: pass the
+     *  previous page's `before` to get the one before it. `remembered` keeps
+     *  only turns with memory on. */
     chatPage: (
       agentId: string,
+      chatId: string,
       page: { before?: number; limit: number; remembered?: true },
-    ) => call({ type: "runtime.chat.page", agentId, ...page }, chatPage),
-    chatTurn: (agentId: string, turnId: string, remembered?: true) =>
+    ) =>
+      call({ type: "runtime.chat.page", agentId, chatId, ...page }, chatPage),
+    /** One of the agent's turns; with `projectId`, only from that project. */
+    chatTurn: (
+      agentId: string,
+      turnId: string,
+      scope: { remembered?: true; projectId?: string } = {},
+    ) =>
       call(
         {
           type: "runtime.chat.turn",
           agentId,
           turnId,
-          ...(remembered && { remembered }),
+          ...(scope.remembered && { remembered: scope.remembered }),
+          ...(scope.projectId && { projectId: scope.projectId }),
         },
         chatTurn,
       ),
-    /** Searches the agent's remembered messages inside the storage worker. */
-    chatSearch: (agentId: string, query: HistoryQuery) =>
+    /** Searches the agent's remembered messages inside the storage worker,
+     *  in one project's chats when `projectId` is given. */
+    chatSearch: (agentId: string, query: HistoryQuery, projectId?: string) =>
       call(
-        { type: "runtime.chat.search", agentId, ...query },
+        {
+          type: "runtime.chat.search",
+          agentId,
+          ...query,
+          ...(projectId && { projectId }),
+        },
         historyHits,
         // A long history scan may take longer than a keyed read.
         15_000,
@@ -103,8 +125,44 @@ export function loadStorage(workerPath: string, databasePath: string) {
         { type: "runtime.chat.times", agentId, ...(turnIds && { turnIds }) },
         chatTimes,
       ),
-    chatSession: (agentId: string, binding: string) =>
-      call({ type: "runtime.chat.get", agentId, binding }, chatSession),
+    chatSession: (agentId: string, chatId: string, binding: string) =>
+      call({ type: "runtime.chat.get", agentId, chatId, binding }, chatSession),
+    chats: {
+      list: (agentId: string) =>
+        call({ type: "runtime.chat.list", agentId }, chatList),
+      create: (
+        agentId: string,
+        chatId: string,
+        projectId: string,
+        title = "",
+      ) =>
+        call(
+          {
+            type: "runtime.chat.create",
+            agentId,
+            chatId,
+            projectId,
+            title,
+            now: Date.now(),
+          },
+          chatCreated,
+          null,
+        ),
+      info: (agentId: string, chatId: string) =>
+        call({ type: "runtime.chat.info", agentId, chatId }, chatInfo),
+      /** The chat of one of the agent's turns, or null. */
+      ofTurn: (agentId: string, turnId: string) =>
+        call({ type: "runtime.chat.ofTurn", agentId, turnId }, chatSession),
+    },
+    /** Projects and the agent's task board (see src/tasks). */
+    tasks: <T extends TaskRequest>(request: T) =>
+      call(
+        request,
+        taskReplies[request.type] as unknown as z.ZodType<
+          z.infer<(typeof taskReplies)[T["type"]]>
+        >,
+        null,
+      ),
     registry: {
       create: (
         input: Omit<

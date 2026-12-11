@@ -28,14 +28,14 @@ export const initialConversation: Conversation = {
 };
 
 type Action =
-  | { type: "history"; agentId: string; page?: ChatPage }
-  | { type: "older"; agentId: string; page?: ChatPage }
-  | { type: "olderLoading"; agentId: string }
-  | { type: "connected"; agentId: string }
-  | { type: "draft"; agentId: string; draft: string }
+  | { type: "history"; chatId: string; page?: ChatPage }
+  | { type: "older"; chatId: string; page?: ChatPage }
+  | { type: "olderLoading"; chatId: string }
+  | { type: "connected"; chatId: string }
+  | { type: "draft"; chatId: string; draft: string }
   | {
       type: "send";
-      agentId: string;
+      chatId: string;
       turnId: string;
       prompt: string;
       at: number;
@@ -47,12 +47,11 @@ export function chatReducer(
   state: Record<string, Conversation>,
   action: Action,
 ) {
-  const agentId =
-    action.type === "event" ? action.event.agentId : action.agentId;
-  const chat = state[agentId] ?? initialConversation;
+  const chatId = action.type === "event" ? action.event.chatId : action.chatId;
+  const chat = state[chatId] ?? initialConversation;
   const update = (patch: Partial<Conversation>) => ({
     ...state,
-    [agentId]: { ...chat, ...patch },
+    [chatId]: { ...chat, ...patch },
   });
   switch (action.type) {
     case "history":

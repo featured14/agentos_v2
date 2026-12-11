@@ -2,6 +2,7 @@ import type { HostRequest } from "../agent/protocol";
 import type { MemoryService } from "../memory/service";
 import type { Runtimes } from "../runtimes/module";
 import type { loadStorage } from "../storage/module";
+import { agentView, type TaskOp } from "../tasks/tools";
 
 /**
  * The kernel services an agent host may call: its own agent's definition,
@@ -13,6 +14,8 @@ export function agentServices({
   storage,
   runtimes,
   memory,
+  tasksChanged,
+  turnChat,
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
@@ -22,11 +25,100 @@ export function agentServices({
     | "chatPage"
     | "chatTurn"
     | "chatSearch"
+    | "chats"
+    | "tasks"
   >;
   runtimes: Pick<Runtimes, "chatLaunch">;
   memory?: Pick<MemoryService, "recall" | "call">;
+  /** Called after an agent changed its board, so open views refresh. */
+  tasksChanged?: (agentId: string) => void;
+  /** The chat of the agent's running turn. When given, a host may only use
+   *  that chat, so a faulty host cannot reach another project's chats. */
+  turnChat?: (agentId: string) => string | undefined;
 }) {
   return async (agentId: string, request: HostRequest): Promise<unknown> => {
+    /** The agent's board, limited to one project; the agent is the actor. */
+    async function boardOp(chatId: string, projectId: string, op: TaskOp) {
+      const now = Date.now();
+      const failed = (value: object): value is { error: string } =>
+        "error" in value;
+      const numbered = async (number: number) => {
+        const found = await storage.tasks({
+          type: "task.get",
+          agentId,
+          number,
+          projectId,
+        });
+        if (!found) return { error: `No task #${number} in this project.` };
+        return found;
+      };
+      switch (op.op) {
+        case "list": {
+          const tasks = await storage.tasks({
+            type: "task.find",
+            agentId,
+            projectId,
+            query: op.query ?? "",
+            ...(op.statuses && { statuses: op.statuses }),
+            includeArchived: op.includeArchived,
+            limit: op.limit,
+          });
+          return { tasks: tasks.map((task) => agentView(task)) };
+        }
+        case "get": {
+          const found = await numbered(op.number);
+          return failed(found) ? found : { task: agentView(found, true) };
+        }
+        case "create": {
+          const created = await storage.tasks({
+            type: "task.create",
+            agentId,
+            taskId: crypto.randomUUID(),
+            actor: "agent",
+            reporter: op.reporter,
+            status: op.status,
+            originChatId: chatId,
+            draft: {
+              projectId,
+              title: op.title,
+              description: op.description,
+              priority: op.priority,
+              links: op.links,
+            },
+            now,
+          });
+          return failed(created) ? created : { task: agentView(created, true) };
+        }
+        case "update":
+        case "comment": {
+          const found = await numbered(op.number);
+          if (failed(found)) return found;
+          const changed = await storage.tasks(
+            op.op === "update"
+              ? {
+                  type: "task.update",
+                  agentId,
+                  taskId: found.id,
+                  projectId,
+                  actor: "agent",
+                  patch: op.patch,
+                  now,
+                }
+              : {
+                  type: "task.comment",
+                  agentId,
+                  taskId: found.id,
+                  projectId,
+                  actor: "agent",
+                  body: op.body,
+                  now,
+                },
+          );
+          return failed(changed) ? changed : { task: agentView(changed, true) };
+        }
+      }
+    }
+
     // The active definition of an enabled main agent, else undefined.
     const definition = async () => {
       const entry = await storage.registry.get(agentId);
@@ -41,6 +133,15 @@ export function agentServices({
       if (who.agentId !== agentId) throw new Error("Wrong agent");
       return { ...who, grants: (await definition())?.memoryGrants ?? [] };
     };
+    // The turn's chat, which must be this agent's, and its project: the only
+    // scope the agent's history and board tools see.
+    const scope = async (chatId: string) => {
+      if (turnChat && turnChat(agentId) !== chatId)
+        throw new Error("Not the running turn's chat");
+      const found = await storage.chats.info(agentId, chatId);
+      if (!found) throw new Error("Chat not found");
+      return found;
+    };
     const engine = () => {
       if (!memory) throw new Error("Memory unavailable");
       return memory;
@@ -48,38 +149,70 @@ export function agentServices({
     switch (request.type) {
       case "agent.get":
         return storage.registry.get(agentId);
+      case "chat.info":
+        return scope(request.chatId);
       case "chat.session":
-        return storage.chatSession(agentId, request.binding);
-      // The agent's own history tools see only turns with memory on.
+        await scope(request.chatId);
+        return storage.chatSession(agentId, request.chatId, request.binding);
+      // The agent's own history tools see only turns with memory on, of the
+      // chat (follow-ups) or of the chat's project (history tools).
       case "chat.last":
+        await scope(request.chatId);
         return (
-          (await storage.chatPage(agentId, { limit: 1, remembered: true }))
-            .turns[0] ?? null
+          (
+            await storage.chatPage(agentId, request.chatId, {
+              limit: 1,
+              remembered: true,
+            })
+          ).turns[0] ?? null
         );
-      case "chat.turn":
-        return storage.chatTurn(agentId, request.turnId, true);
-      case "chat.search": {
-        const { query, since, until, limit } = request;
-        return storage.chatSearch(agentId, {
-          query,
-          limit,
-          ...(since && { since }),
-          ...(until && { until }),
+      case "chat.turn": {
+        const { project } = await scope(request.chatId);
+        return storage.chatTurn(agentId, request.turnId, {
+          remembered: true,
+          projectId: project.id,
         });
       }
+      case "chat.search": {
+        const { query, since, until, limit } = request;
+        const { project } = await scope(request.chatId);
+        return storage.chatSearch(
+          agentId,
+          {
+            query,
+            limit,
+            ...(since && { since }),
+            ...(until && { until }),
+          },
+          project.id,
+        );
+      }
+      case "task.op": {
+        const { project } = await scope(request.chatId);
+        const result = await boardOp(request.chatId, project.id, request.op);
+        if (request.op.op !== "list" && request.op.op !== "get")
+          tasksChanged?.(agentId);
+        return result;
+      }
+      // A turn is saved in its own chat, even if the project was archived
+      // while it ran.
       case "chat.save":
+        await scope(request.chatId);
         return storage.runtimes.write({
           type: "runtime.chat.save",
           agentId,
+          chatId: request.chatId,
           binding: request.binding,
           sessionId: request.sessionId,
           turn: request.turn,
           ...(request.retryId && { retryId: request.retryId }),
         });
       case "chat.record":
+        await scope(request.chatId);
         return storage.runtimes.write({
           type: "runtime.chat.record",
           agentId,
+          chatId: request.chatId,
           turn: request.turn,
           ...(request.retryId && { retryId: request.retryId }),
         });
@@ -104,9 +237,14 @@ export function agentServices({
           if (typeof value === "string") env[key] = value;
         return { bin: target.bin, env };
       }
+      // Memory in a chat sees global memories and its own project's only;
+      // the project comes from the chat, never from the host.
       case "memory.recall":
         return engine().recall(
-          await own(request.who),
+          {
+            ...(await own(request.who)),
+            project: (await scope(request.chatId)).project.id,
+          },
           request.query,
           request.prior,
         );
@@ -114,7 +252,10 @@ export function agentServices({
         return (
           (await engine().call({
             kind: "tool",
-            who: await own(request.who),
+            who: {
+              ...(await own(request.who)),
+              project: (await scope(request.chatId)).project.id,
+            },
             name: request.name,
             args: request.args,
           })) ?? null

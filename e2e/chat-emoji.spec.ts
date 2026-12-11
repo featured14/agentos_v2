@@ -10,6 +10,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { insertTurnSql, seedChat } from "./seed-chat";
 import type { Shell } from "../src/shared/shell";
 
 const coverage = { tag: ["@renderer", "@main", "@runtimes"] };
@@ -99,7 +100,7 @@ test(
       const registry = new DatabaseSync(join(directory, "agentos.db"));
       try {
         const sentAt = Date.UTC(2026, 10, 1, 9);
-        registry.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+        registry.prepare(insertTurnSql).run(
           randomUUID(),
           agentId,
           JSON.stringify({
@@ -122,6 +123,7 @@ test(
             repliedAt: sentAt + 2000,
             activities: [],
           }),
+          seedChat(registry, agentId),
         );
       } finally {
         registry.close();

@@ -11,6 +11,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { insertTurnSql, seedChat } from "./seed-chat";
 import type { MemoryActivity } from "../src/shared/memory";
 import type { Shell } from "../src/shared/shell";
 
@@ -154,7 +155,7 @@ test(
       const sentAt = Date.UTC(2026, 11, 10, 16, 36);
       const registry = new DatabaseSync(join(directory, "agentos.db"));
       try {
-        registry.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+        registry.prepare(insertTurnSql).run(
           turnId,
           ids.mira,
           JSON.stringify({
@@ -168,6 +169,7 @@ test(
               { id: "tool-1", kind: "Read project notes", phase: "completed" },
             ],
           }),
+          seedChat(registry, ids.mira),
         );
       } finally {
         registry.close();
@@ -536,6 +538,7 @@ test(
         const tabs = page.getByRole("tablist", { name: "Mira page" });
         await expect(tabs.getByRole("tab")).toHaveText([
           "Chat",
+          "Tasks",
           "Memory",
           "Overview",
         ]);

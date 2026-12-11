@@ -2,6 +2,11 @@ import { z } from "zod";
 import type { Recall } from "../memory/store";
 import { historyQuery, savedChatTurn } from "../shared/chat";
 import { runtimeId, selection } from "../shared/runtimes";
+import { taskOp } from "../tasks/tools";
+
+/** The turn's chat. The kernel checks it is the connection's agent's and
+ *  derives the project from it, never from the host. */
+const chatId = z.uuid();
 
 /** A memory identity as an agent host may claim it: always its own agent,
  *  never an operator. The kernel checks the agent ID against the connection. */
@@ -56,15 +61,19 @@ export const recallLog = z.strictObject({
  */
 export const hostRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("agent.get") }),
+  z.strictObject({ type: z.literal("chat.info"), chatId }),
   z.strictObject({
     type: z.literal("chat.session"),
+    chatId,
     binding: z.string().max(8192),
   }),
-  z.strictObject({ type: z.literal("chat.last") }),
-  z.strictObject({ type: z.literal("chat.turn"), turnId: z.uuid() }),
-  historyQuery.extend({ type: z.literal("chat.search") }),
+  z.strictObject({ type: z.literal("chat.last"), chatId }),
+  z.strictObject({ type: z.literal("chat.turn"), chatId, turnId: z.uuid() }),
+  historyQuery.extend({ type: z.literal("chat.search"), chatId }),
+  z.strictObject({ type: z.literal("task.op"), chatId, op: taskOp }),
   z.strictObject({
     type: z.literal("chat.save"),
+    chatId,
     binding: z.string().max(8192),
     sessionId: z.uuid(),
     turn: savedChatTurn,
@@ -72,6 +81,7 @@ export const hostRequest = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("chat.record"),
+    chatId,
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
   }),
@@ -82,12 +92,14 @@ export const hostRequest = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("memory.recall"),
+    chatId,
     who: agentIdentity,
     query: z.string().max(65536),
     prior: z.string().max(1_000_000),
   }),
   z.strictObject({
     type: z.literal("memory.tool"),
+    chatId,
     who: agentIdentity,
     name: z.string().min(1).max(64),
     args: z.unknown(),

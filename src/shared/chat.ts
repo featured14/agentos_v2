@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const chatRequest = z.strictObject({
   agentId: z.uuid(),
+  /** The agent's chat: the kernel checks it is the agent's and active. */
+  chatId: z.uuid(),
   turnId: z.uuid(),
   retryId: z.uuid().optional(),
   noMemory: z.boolean().optional(),
@@ -96,7 +98,8 @@ export type TurnEvent =
   | { type: "error"; message: string; code?: ChatUnavailableCode }
   | { type: "interrupted"; beforeStart?: true };
 
-export type ChatEvent = TurnEvent & Pick<ChatRequest, "agentId" | "turnId">;
+export type ChatEvent = TurnEvent &
+  Pick<ChatRequest, "agentId" | "chatId" | "turnId">;
 
 const unavailableCode = z.enum([
   "runtime-disconnected",

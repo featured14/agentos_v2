@@ -72,6 +72,14 @@ export const schemas = {
     volatility: z.enum(["stable", "slow", "fast"]).optional(),
     review_after: date.optional(),
     allow_duplicate: z.boolean().optional(),
+    /** In a project chat: true for a fact that holds in every project (for
+     *  example about the user). Otherwise the memory stays in the project. */
+    global: z
+      .boolean()
+      .describe(
+        "In a project chat: true for a fact that holds in every project, such as a user preference. Otherwise the memory stays in this project.",
+      )
+      .optional(),
   }),
   memory_update: z.strictObject({
     id,
@@ -132,6 +140,9 @@ export type Identity = {
   grants: ReadonlyArray<{ scope: string; write: boolean }>;
   delegated?: boolean;
   operator?: boolean;
+  /** The project of the chat the turn runs in, set by the kernel. Such a
+   *  turn sees only global memories and those of its own project. */
+  project?: string;
 };
 export function visible(
   identity: Pick<Identity, "origin">,

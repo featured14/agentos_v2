@@ -2,23 +2,30 @@ import { expect, it } from "vitest";
 import { chatReducer, clampChatWidth } from "../src/renderer/chat-state";
 
 it("streams into one turn, tracks activity by ID and ignores stale or other-agent events", () => {
-  const agentId = "agent";
+  const chatId = "chat";
   const turnId = "turn";
   const begin = chatReducer(
     {},
-    { type: "send", agentId, turnId, prompt: "Hello", at: 1 },
+    { type: "send", chatId, turnId, prompt: "Hello", at: 1 },
   );
   const action = { type: "event", at: 2 } as const;
-  const delta = { agentId, turnId, type: "delta", text: "Hel" } as const;
+  const delta = {
+    agentId: "agent",
+    chatId,
+    turnId,
+    type: "delta",
+    text: "Hel",
+  } as const;
   expect(
-    chatReducer(begin, { ...action, event: { ...delta, agentId: "other" } }),
+    chatReducer(begin, { ...action, event: { ...delta, chatId: "other" } }),
   ).toBe(begin);
   expect(
     chatReducer(begin, { ...action, event: { ...delta, turnId: "old" } }),
   ).toBe(begin);
   const awaiting = chatReducer(begin, { ...action, event: delta });
   const activity = {
-    agentId,
+    agentId: "agent",
+    chatId,
     turnId,
     type: "activity",
     id: "read",
@@ -34,13 +41,19 @@ it("streams into one turn, tracks activity by ID and ignores stale or other-agen
   });
   const final = chatReducer(done, {
     ...action,
-    event: { agentId, turnId, type: "final", text: "Hello back" },
+    event: {
+      agentId: "agent",
+      chatId,
+      turnId,
+      type: "final",
+      text: "Hello back",
+    },
   });
-  expect(awaiting.agent?.turns[0]).toMatchObject({
+  expect(awaiting.chat?.turns[0]).toMatchObject({
     text: "Hel",
     state: "streaming",
   });
-  expect(final.agent?.turns).toEqual([
+  expect(final.chat?.turns).toEqual([
     {
       turnId,
       prompt: "Hello",
@@ -57,24 +70,25 @@ it("streams into one turn, tracks activity by ID and ignores stale or other-agen
 it.each(["runtime-disconnected", "sandbox-unavailable"] as const)(
   "restores a draft blocked by %s without committing a message",
   (code) => {
-    const agentId = "agent";
+    const chatId = "chat";
     const turnId = "turn";
     const pending = chatReducer(
-      chatReducer({}, { type: "draft", agentId, draft: "Hello\nworld" }),
-      { type: "send", agentId, turnId, prompt: "Hello\nworld", at: 1 },
+      chatReducer({}, { type: "draft", chatId, draft: "Hello\nworld" }),
+      { type: "send", chatId, turnId, prompt: "Hello\nworld", at: 1 },
     );
     const offline = chatReducer(pending, {
       type: "event",
       at: 2,
       event: {
-        agentId,
+        agentId: "agent",
+        chatId,
         turnId,
         type: "error",
         code,
         message: "Unavailable",
       },
     });
-    expect(offline.agent).toMatchObject({
+    expect(offline.chat).toMatchObject({
       draft: "Hello\nworld",
       turns: [],
       unavailable: { code, message: "Unavailable" },
@@ -83,38 +97,50 @@ it.each(["runtime-disconnected", "sandbox-unavailable"] as const)(
 );
 
 it("keeps a prompt only in the composer when stopped before start", () => {
-  const agentId = "agent";
+  const chatId = "chat";
   const turnId = "turn";
   const pending = chatReducer(
-    chatReducer({}, { type: "draft", agentId, draft: "Hello" }),
-    { type: "send", agentId, turnId, prompt: "Hello", at: 1 },
+    chatReducer({}, { type: "draft", chatId, draft: "Hello" }),
+    { type: "send", chatId, turnId, prompt: "Hello", at: 1 },
   );
   const stopped = chatReducer(pending, {
     type: "event",
     at: 2,
-    event: { agentId, turnId, type: "interrupted", beforeStart: true },
+    event: {
+      agentId: "agent",
+      chatId,
+      turnId,
+      type: "interrupted",
+      beforeStart: true,
+    },
   });
-  expect(stopped.agent).toMatchObject({ draft: "Hello", turns: [] });
+  expect(stopped.chat).toMatchObject({ draft: "Hello", turns: [] });
 });
 
 it("retries a failed turn in place and retains an interrupted partial reply", () => {
-  const agentId = "agent";
+  const chatId = "chat";
   const start = chatReducer(
     {},
-    { type: "send", agentId, turnId: "first", prompt: "Hi", at: 1 },
+    { type: "send", chatId, turnId: "first", prompt: "Hi", at: 1 },
   );
   const failed = chatReducer(start, {
     type: "event",
     at: 2,
-    event: { agentId, turnId: "first", type: "error", message: "Failed" },
+    event: {
+      agentId: "agent",
+      chatId,
+      turnId: "first",
+      type: "error",
+      message: "Failed",
+    },
   });
-  expect(failed.agent?.turns[0]).toMatchObject({
+  expect(failed.chat?.turns[0]).toMatchObject({
     state: "failed",
     error: "Failed",
   });
   const retried = chatReducer(failed, {
     type: "send",
-    agentId,
+    chatId,
     turnId: "retry",
     prompt: "Hi",
     at: 3,
@@ -123,20 +149,26 @@ it("retries a failed turn in place and retains an interrupted partial reply", ()
   const started = chatReducer(retried, {
     type: "event",
     at: 4,
-    event: { agentId, turnId: "retry", type: "start" },
+    event: { agentId: "agent", chatId, turnId: "retry", type: "start" },
   });
   const partial = chatReducer(started, {
     type: "event",
     at: 4,
-    event: { agentId, turnId: "retry", type: "delta", text: "Par" },
+    event: {
+      agentId: "agent",
+      chatId,
+      turnId: "retry",
+      type: "delta",
+      text: "Par",
+    },
   });
   const stopped = chatReducer(partial, {
     type: "event",
     at: 5,
-    event: { agentId, turnId: "retry", type: "interrupted" },
+    event: { agentId: "agent", chatId, turnId: "retry", type: "interrupted" },
   });
-  expect(stopped.agent?.turns).toHaveLength(1);
-  expect(stopped.agent?.turns[0]).toMatchObject({
+  expect(stopped.chat?.turns).toHaveLength(1);
+  expect(stopped.chat?.turns[0]).toMatchObject({
     sentAt: 1,
     repliedAt: 5,
     state: "interrupted",
@@ -164,17 +196,17 @@ it("pages history in: the newest page first, earlier pages prepended once", () =
     {},
     {
       type: "history",
-      agentId: "a",
+      chatId: "a",
       page: { turns: [saved("c"), saved("d")], before: 3 },
     },
   );
   expect(opened.a).toMatchObject({ history: "ready", before: 3 });
-  const loading = chatReducer(opened, { type: "olderLoading", agentId: "a" });
+  const loading = chatReducer(opened, { type: "olderLoading", chatId: "a" });
   expect(loading.a?.older).toBe("loading");
   // A turn already on screen is not shown twice.
   const older = chatReducer(loading, {
     type: "older",
-    agentId: "a",
+    chatId: "a",
     page: { turns: [saved("a"), saved("b"), saved("c")], before: null },
   });
   expect(older.a?.turns.map((turn) => turn.turnId)).toEqual([
@@ -185,7 +217,7 @@ it("pages history in: the newest page first, earlier pages prepended once", () =
   ]);
   expect(older.a).toMatchObject({ before: null, older: "idle" });
   // A failed page keeps what is shown and its cursor, for a retry.
-  const failed = chatReducer(loading, { type: "older", agentId: "a" });
+  const failed = chatReducer(loading, { type: "older", chatId: "a" });
   expect(failed.a).toMatchObject({ before: 3, older: "error" });
   expect(failed.a?.turns).toHaveLength(2);
 });

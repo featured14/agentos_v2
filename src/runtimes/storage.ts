@@ -11,17 +11,41 @@ import {
 } from "../shared/chat";
 import { privateSpans, queryTerms, safeText } from "../memory/protocol";
 import { transaction } from "../storage/migrations";
+import { chatInfo, chatSummary } from "../shared/tasks";
+import { orRule } from "../tasks/storage";
 
 export const runtimeRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("runtime.list") }),
   z.strictObject({
     type: z.literal("runtime.chat.get"),
     agentId: z.uuid(),
+    chatId: z.uuid(),
     binding: z.string().max(8192),
+  }),
+  z.strictObject({ type: z.literal("runtime.chat.list"), agentId: z.uuid() }),
+  z.strictObject({
+    type: z.literal("runtime.chat.create"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+    projectId: z.uuid(),
+    title: z.string().trim().max(120),
+    now: z.number().int(),
+  }),
+  z.strictObject({
+    type: z.literal("runtime.chat.info"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+  }),
+  /** The chat a turn of the agent belongs to. */
+  z.strictObject({
+    type: z.literal("runtime.chat.ofTurn"),
+    agentId: z.uuid(),
+    turnId: z.uuid(),
   }),
   z.strictObject({
     type: z.literal("runtime.chat.save"),
     agentId: z.uuid(),
+    chatId: z.uuid(),
     binding: z.string().max(8192),
     sessionId: z.uuid(),
     turn: savedChatTurn,
@@ -30,12 +54,14 @@ export const runtimeRequest = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("runtime.chat.record"),
     agentId: z.uuid(),
+    chatId: z.uuid(),
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
   }),
   z.strictObject({
     type: z.literal("runtime.chat.page"),
     agentId: z.uuid(),
+    chatId: z.uuid(),
     before: historyCursor.optional(),
     limit: z.number().int().min(1).max(200),
     /** Only turns with memory on, as the agent's own history tools see it. */
@@ -45,11 +71,15 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     type: z.literal("runtime.chat.turn"),
     agentId: z.uuid(),
     turnId: z.uuid(),
+    /** Only a turn of a chat in this project (the agent's history tools). */
+    projectId: z.uuid().optional(),
     remembered: z.literal(true).optional(),
   }),
   historyQuery.extend({
     type: z.literal("runtime.chat.search"),
     agentId: z.uuid(),
+    /** Only chats of this project. */
+    projectId: z.uuid().optional(),
   }),
   z.strictObject({
     type: z.literal("runtime.chat.times"),
@@ -76,6 +106,8 @@ export const chatTimes = z.array(
 );
 export const runtimeWrite = z.literal(true);
 export const chatTurn = savedChatTurn.nullable();
+export const chatList = z.array(chatSummary);
+export const chatCreated = orRule(chatSummary);
 
 const remembered = "json_extract(data, '$.noMemory') IS NULL";
 const day = 86_400_000;
@@ -89,12 +121,14 @@ function searchTurns(
   db: DatabaseSync,
   {
     agentId,
+    projectId,
     query,
     since,
     until,
     limit,
   }: z.infer<typeof historyQuery> & {
     agentId: string;
+    projectId?: string;
   },
 ) {
   const terms = queryTerms(safeText(query));
@@ -120,6 +154,9 @@ function searchTurns(
     `${pick}(json_extract(data, '$.sentAt'), json_extract(data, '$.repliedAt'))`;
   const filters = [
     "agent_id = ?",
+    ...(projectId
+      ? ["chat_id IN (SELECT id FROM runtime_chats WHERE project_id = ?)"]
+      : []),
     remembered,
     ...(since ? [`${times("max")} >= ?`] : []),
     ...(until ? [`${times("min")} < ?`] : []),
@@ -131,6 +168,7 @@ function searchTurns(
     )
     .iterate(
       agentId,
+      ...(projectId ? [projectId] : []),
       ...(since ? [Date.parse(since)] : []),
       ...(until ? [Date.parse(until) + day] : []),
       ...pushed,
@@ -165,21 +203,74 @@ function searchTurns(
   return hits;
 }
 
+/** A chat title from its first message: the first line, shortened. */
+export function chatTitle(prompt: string) {
+  const line = prompt.trim().split("\n")[0]!.trim();
+  return line.length > 60 ? line.slice(0, 59).trimEnd() + "…" : line;
+}
+
 export function runtimeRepository(db: DatabaseSync) {
+  const chatSelect = `SELECT c.id, c.project_id, c.title, c.created_at,
+    coalesce((SELECT max(json_extract(t.data, '$.sentAt')) FROM runtime_chat_turns AS t WHERE t.chat_id = c.id), c.created_at) AS last_at
+    FROM runtime_chats AS c`;
+  const readChat = (row: Record<string, unknown>) =>
+    chatSummary.parse({
+      id: row.id,
+      projectId: row.project_id,
+      title: row.title,
+      createdAt: row.created_at,
+      lastAt: row.last_at,
+    });
+  function info(agentId: string, chatId: string) {
+    const row = db
+      .prepare(`${chatSelect} WHERE c.id = ? AND c.agent_id = ?`)
+      .get(chatId, agentId);
+    if (!row) return null;
+    const owner = db
+      .prepare("SELECT * FROM projects WHERE id = ? AND agent_id = ?")
+      .get(String(row.project_id), agentId)!;
+    return chatInfo.parse({
+      chat: readChat(row),
+      project: {
+        id: owner.id,
+        name: owner.name,
+        general: owner.general === 1,
+        createdAt: owner.created_at,
+        archivedAt: owner.archived_at,
+      },
+    });
+  }
   function recordTurn({
     agentId,
+    chatId,
     turn,
     retryId,
   }: Extract<
     RuntimeRequest,
     { type: "runtime.chat.record" | "runtime.chat.save" }
   >) {
+    // The chat's own agent only (the composite foreign key). A turn that
+    // started before its project was archived is still saved there.
+    // A new chat is titled after its first message.
+    db.prepare(
+      "UPDATE runtime_chats SET title = ? WHERE id = ? AND agent_id = ? AND title = ''",
+    ).run(
+      // Never from text the user marked private.
+      chatTitle(
+        safeText(
+          turn.prompt,
+          privateSpans(turn.prompt).map((span) => span.value),
+        ),
+      ),
+      chatId,
+      agentId,
+    );
     if (retryId) {
       const previous = db
         .prepare(
-          "SELECT data FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ?",
+          "SELECT data FROM runtime_chat_turns WHERE agent_id = ? AND chat_id = ? AND turn_id = ?",
         )
-        .get(agentId, retryId);
+        .get(agentId, chatId, retryId);
       if (previous) {
         const failed = savedChatTurn.parse(JSON.parse(String(previous.data)));
         if (
@@ -199,11 +290,9 @@ export function runtimeRepository(db: DatabaseSync) {
         return;
       }
     }
-    db.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
-      turn.turnId,
-      agentId,
-      JSON.stringify(turn),
-    );
+    db.prepare(
+      "INSERT INTO runtime_chat_turns (turn_id, agent_id, data, chat_id) VALUES (?, ?, ?, ?)",
+    ).run(turn.turnId, agentId, JSON.stringify(turn), chatId);
   }
   return (req: RuntimeRequest) => {
     switch (req.type) {
@@ -232,20 +321,51 @@ export function runtimeRepository(db: DatabaseSync) {
         return chatSession.parse(
           db
             .prepare(
-              "SELECT session_id FROM runtime_chat_sessions WHERE agent_id = ? AND binding = ?",
+              "SELECT session_id FROM runtime_chat_sessions WHERE chat_id = ? AND agent_id = ? AND binding = ?",
             )
-            .get(req.agentId, req.binding)?.session_id ?? null,
+            .get(req.chatId, req.agentId, req.binding)?.session_id ?? null,
         );
+      case "runtime.chat.list":
+        return chatList.parse(
+          db
+            .prepare(`${chatSelect} WHERE c.agent_id = ? ORDER BY last_at DESC`)
+            .all(req.agentId)
+            .map(readChat),
+        );
+      case "runtime.chat.info":
+        return info(req.agentId, req.chatId);
+      case "runtime.chat.ofTurn":
+        return chatSession.parse(
+          db
+            .prepare(
+              "SELECT chat_id FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ?",
+            )
+            .get(req.agentId, req.turnId)?.chat_id ?? null,
+        );
+      case "runtime.chat.create": {
+        const owner = db
+          .prepare(
+            "SELECT archived_at FROM projects WHERE id = ? AND agent_id = ?",
+          )
+          .get(req.projectId, req.agentId);
+        if (!owner || owner.archived_at !== null)
+          return { error: "Choose an active project of this agent." };
+        db.prepare(
+          "INSERT INTO runtime_chats (id, agent_id, project_id, title, created_at) VALUES (?, ?, ?, ?, ?)",
+        ).run(req.chatId, req.agentId, req.projectId, req.title, req.now);
+        return info(req.agentId, req.chatId)!.chat;
+      }
       case "runtime.chat.page": {
         // Newest first, one extra row to know whether an older page exists.
         const rows = db
           .prepare(
             `SELECT rowid, data FROM runtime_chat_turns
-            WHERE agent_id = ? AND rowid < ? ${req.remembered ? "AND " + remembered : ""}
+            WHERE agent_id = ? AND chat_id = ? AND rowid < ? ${req.remembered ? "AND " + remembered : ""}
             ORDER BY rowid DESC LIMIT ?`,
           )
           .all(
             req.agentId,
+            req.chatId,
             req.before ?? Number.MAX_SAFE_INTEGER,
             req.limit + 1,
           );
@@ -258,9 +378,15 @@ export function runtimeRepository(db: DatabaseSync) {
       case "runtime.chat.turn": {
         const row = db
           .prepare(
-            `SELECT data FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ? ${req.remembered ? "AND " + remembered : ""}`,
+            `SELECT data FROM runtime_chat_turns WHERE agent_id = ? AND turn_id = ?
+            ${req.projectId ? "AND chat_id IN (SELECT id FROM runtime_chats WHERE project_id = ?)" : ""}
+            ${req.remembered ? "AND " + remembered : ""}`,
           )
-          .get(req.agentId, req.turnId);
+          .get(
+            req.agentId,
+            req.turnId,
+            ...(req.projectId ? [req.projectId] : []),
+          );
         return chatTurn.parse(row ? JSON.parse(String(row.data)) : null);
       }
       case "runtime.chat.search":
@@ -285,11 +411,11 @@ export function runtimeRepository(db: DatabaseSync) {
         return true;
       case "runtime.chat.save":
         transaction(db, () => {
-          db.prepare(
-            `INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)
-            ON CONFLICT(agent_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id`,
-          ).run(req.agentId, req.binding, req.sessionId);
           recordTurn(req);
+          db.prepare(
+            `INSERT INTO runtime_chat_sessions (chat_id, agent_id, binding, session_id) VALUES (?, ?, ?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id`,
+          ).run(req.chatId, req.agentId, req.binding, req.sessionId);
         });
         return true;
       case "runtime.save":

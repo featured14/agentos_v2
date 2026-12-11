@@ -1,10 +1,5 @@
-import {
-  Brain,
-  ListTodo,
-  Monitor,
-  Settings,
-  TriangleAlert,
-} from "lucide-react";
+import type { ReactNode } from "react";
+import { Brain, Monitor, Settings, TriangleAlert } from "lucide-react";
 import type { ChatAgent } from "../shared/shell";
 import logo from "./assets/agentos-64.png";
 import logo2x from "./assets/agentos-128.png";
@@ -24,8 +19,8 @@ import {
 } from "./components/ui/sidebar";
 import { AgentAvatar } from "./ui/feedback";
 
+// System items only: an agent's Tasks open from its page header.
 const items = [
-  ["Tasks", ListTodo],
   ["Memory", Brain],
   ["Settings", Settings],
   ["System", Monitor],
@@ -46,6 +41,7 @@ export function AppSidebar({
   showMemory,
   openAgent,
   working,
+  projects,
 }: {
   agents: ChatAgent[];
   selected?: string;
@@ -57,6 +53,8 @@ export function AppSidebar({
   memoryOpen: boolean;
   showMemory(): void;
   openAgent(agent: ChatAgent): void;
+  /** The selected agent's project folders, under the agents. */
+  projects?: ReactNode;
 }) {
   const { open } = useSidebar();
 
@@ -165,6 +163,7 @@ export function AppSidebar({
             ))}
           </SidebarMenu>
         </SidebarGroup>
+        {projects}
       </SidebarContent>
       {limited && (
         <SidebarFooter

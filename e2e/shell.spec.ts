@@ -17,6 +17,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { insertTurnSql, seedChat } from "./seed-chat";
 import type { Page } from "@playwright/test";
 import type { Shell } from "../src/shared/shell";
 
@@ -1308,7 +1309,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await app.close();
     const database = new DatabaseSync(join(directory, "agentos.db"));
     try {
-      database.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+      database.prepare(insertTurnSql).run(
         crypto.randomUUID(),
         atlasId,
         JSON.stringify({
@@ -1319,10 +1320,18 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           repliedAt: 2,
           activities: [],
         }),
+        seedChat(database, atlasId),
       );
       database
-        .prepare("INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)")
-        .run(atlasId, "binding", crypto.randomUUID());
+        .prepare(
+          "INSERT INTO runtime_chat_sessions (chat_id, agent_id, binding, session_id) VALUES (?, ?, ?, ?)",
+        )
+        .run(
+          seedChat(database, atlasId),
+          atlasId,
+          "binding",
+          crypto.randomUUID(),
+        );
     } finally {
       database.close();
     }
@@ -1477,15 +1486,17 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       });
       await view.emulateMedia({ reducedMotion: "no-preference" });
       const history = (id: string) =>
-        view.evaluate(
-          async (id) =>
-            (
-              await (window as unknown as { shell: Shell }).shell.chatHistory(
-                id,
-              )
-            ).turns,
-          id,
-        );
+        view.evaluate(async (id) => {
+          const { shell } = window as unknown as { shell: Shell };
+          const chats = await shell.work({ kind: "chats", agentId: id });
+          // A deleted agent has no chats left; any other failure is one.
+          if (!chats.ok) {
+            if (chats.error === "Agent not found.") return [];
+            throw new Error(chats.error);
+          }
+          const chatId = chats.value[0]?.id;
+          return chatId ? (await shell.chatHistory(id, chatId)).turns : [];
+        }, id);
       const main = view.getByRole("main");
       const cards = main.getByRole("region", { name: /./ });
       // Cards come in registry order (by ID), not creation order.
@@ -1604,10 +1615,14 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       ).toHaveCount(0);
       expect(
         await restarted.evaluate(
-          (id) => (window as unknown as { shell: Shell }).shell.chatHistory(id),
+          (id) =>
+            (window as unknown as { shell: Shell }).shell.work({
+              kind: "chats",
+              agentId: id,
+            }),
           atlasId,
         ),
-      ).toEqual({ turns: [], before: null });
+      ).toEqual({ ok: false, error: "Agent not found." });
     });
   } finally {
     try {

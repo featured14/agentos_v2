@@ -12,6 +12,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { insertTurnSql, seedChat } from "./seed-chat";
 import { deflateSync } from "node:zlib";
 import type { Shell } from "../src/shared/shell";
 
@@ -158,7 +159,7 @@ function addReplies(directory: string, agents: Record<string, string>) {
     const sentAt = Date.UTC(2026, 11, 10, 16, 36);
     for (const [name, agentId] of Object.entries(agents)) {
       const turnId = randomUUID();
-      registry.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+      registry.prepare(insertTurnSql).run(
         turnId,
         agentId,
         JSON.stringify({
@@ -169,6 +170,7 @@ function addReplies(directory: string, agents: Record<string, string>) {
           repliedAt: sentAt + 1400,
           activities: [],
         }),
+        seedChat(registry, agentId),
       );
     }
   } finally {

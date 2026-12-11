@@ -8,6 +8,8 @@ import { registryRepository } from "../agent-registry/repository";
 import { Bus } from "../core/bus";
 import { runtimeSchema } from "../runtimes/migrations";
 import { runtimeRepository } from "../runtimes/storage";
+import { projectsSchema, tasksSchema } from "../tasks/migrations";
+import { taskRepository } from "../tasks/repository";
 import { migrate, snapshot } from "./migrations";
 import { storageEvent, storageReply, storageRequest } from "./protocol";
 
@@ -41,9 +43,14 @@ function start(port: MessagePort) {
     )
       throw new Error("Could not enable WAL");
     connection.exec("PRAGMA synchronous = FULL");
-    migrate(connection, [agentRegistrySchema, runtimeSchema], backups);
+    migrate(
+      connection,
+      [agentRegistrySchema, projectsSchema, tasksSchema, runtimeSchema],
+      backups,
+    );
     const registry = registryRepository(connection);
     const runtimes = runtimeRepository(connection);
+    const tasks = taskRepository(connection);
     bus.onRequest = (request) => {
       switch (request.type) {
         case "storage.snapshot":
@@ -57,6 +64,10 @@ function start(port: MessagePort) {
         case "runtime.chat.search":
         case "runtime.chat.times":
         case "runtime.chat.get":
+        case "runtime.chat.list":
+        case "runtime.chat.create":
+        case "runtime.chat.info":
+        case "runtime.chat.ofTurn":
         case "runtime.chat.record":
         case "runtime.chat.save":
         case "runtime.list":
@@ -64,6 +75,19 @@ function start(port: MessagePort) {
         case "runtime.delete":
         case "runtime.default":
           return runtimes(request);
+        case "project.list":
+        case "project.create":
+        case "project.archive":
+        case "project.restore":
+        case "task.board":
+        case "task.archive":
+        case "task.get":
+        case "task.create":
+        case "task.update":
+        case "task.comment":
+        case "task.find":
+        case "task.archiveDue":
+          return tasks(request);
         default:
           return registry(request);
       }

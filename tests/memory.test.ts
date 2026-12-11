@@ -18,6 +18,7 @@ import { memoryService } from "../src/memory/service";
 import { safeText, type Identity } from "../src/memory/protocol";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { runtimeSchema } from "../src/runtimes/migrations";
+import { projectsSchema } from "../src/tasks/migrations";
 import { runtimeRepository } from "../src/runtimes/storage";
 import { migrate } from "../src/storage/migrations";
 import type {
@@ -49,11 +50,16 @@ function storedHistory(root: string, turns: SavedChatTurn[]): HistoryReader {
   const db = new DatabaseSync(":memory:", {
     enableForeignKeyConstraints: false,
   });
-  migrate(db, [agentRegistrySchema, runtimeSchema], join(root, "backups"));
+  migrate(
+    db,
+    [agentRegistrySchema, projectsSchema, runtimeSchema],
+    join(root, "backups"),
+  );
   const agentId = randomUUID();
+  const chatId = randomUUID();
   const serve = runtimeRepository(db);
   for (const turn of turns)
-    serve({ type: "runtime.chat.record", agentId, turn });
+    serve({ type: "runtime.chat.record", agentId, chatId, turn });
   return {
     last: async () => null,
     turn: async (turnId) =>
@@ -228,6 +234,67 @@ describe("memory", () => {
     await expect(
       store.tool(who, "memory_save", { ...entry, agentId: randomUUID() }),
     ).rejects.toThrow();
+  });
+
+  it("keeps project memories inside their project and global ones everywhere", async () => {
+    const owner = identity();
+    const home = { ...owner, project: randomUUID() };
+    const work = { ...owner, project: randomUUID(), turnId: randomUUID() };
+    const local = await save(store, home, {
+      ...entry,
+      title: "Planning canary",
+      content: "Planning uses a weekly canary checklist.",
+    });
+    const shared = await save(store, home, {
+      ...entry,
+      title: "Canary preference",
+      content: "Bogdan prefers a canary checklist everywhere.",
+      global: true,
+    });
+    expect(local.project).toBe(home.project);
+    expect(shared.project).toBeUndefined();
+    // A shared store's memory stays readable by the other agents it serves.
+    const team = await save(
+      store,
+      { ...home, grants: [{ scope: "team", write: true }] },
+      { ...entry, title: "Team canary", scope: "team" },
+    );
+    expect(team.project).toBeUndefined();
+    const ids = async (who: Identity) =>
+      (
+        (await store.tool(who, "memory_search", {
+          query: "canary checklist",
+        })) as { hits: { id: string }[] }
+      ).hits.map((hit) => hit.id);
+    expect(await ids(home)).toEqual(
+      expect.arrayContaining([local.id, shared.id]),
+    );
+    // Another project sees the global memory only, by search, get or recall.
+    expect(await ids(work)).toEqual([shared.id]);
+    expect(await store.tool(work, "memory_get", { ids: [local.id] })).toEqual({
+      memories: [],
+    });
+    const recall = await store.recall(work, "canary checklist", "");
+    expect(recall.injected.map(({ id }) => id)).not.toContain(local.id);
+    expect(
+      await store.tool(work, "memory_forget", { id: local.id, reason: "x" }),
+    ).toMatchObject({ refused: expect.any(String) });
+    // Replacing a global memory from a project chat keeps it global.
+    const replaced = await save(store, home, {
+      ...entry,
+      title: "Canary preference v2",
+      content: "Bogdan prefers two canary checklists everywhere.",
+      supersedes: shared.id,
+    });
+    expect(replaced.project).toBeUndefined();
+    // A global memory can't be retired in favour of a project-only one.
+    expect(
+      await store.tool(home, "memory_forget", {
+        id: replaced.id,
+        reason: "Replaced",
+        superseded_by: local.id,
+      }),
+    ).toEqual({ refused: "invalid_replacement" });
   });
 
   it("records escaped bounded recall and repeats it only after a revision changes", async () => {
