@@ -88,6 +88,17 @@ export const taskComment = z.strictObject({
 });
 export type TaskComment = z.infer<typeof taskComment>;
 
+/** One status change of a task, with who made it. */
+export const taskStatusChange = z.strictObject({
+  id: z.uuid(),
+  from: taskStatus,
+  to: taskStatus,
+  actor: taskAuthor,
+  reason: z.string().nullable(),
+  createdAt: z.number().int(),
+});
+export type TaskStatusChange = z.infer<typeof taskStatusChange>;
+
 export const task = z.strictObject({
   id: z.uuid(),
   /** Per-agent number agents use to name a task. */
@@ -114,7 +125,11 @@ export const task = z.strictObject({
   comments: z.number().int().nonnegative(),
 });
 export type Task = z.infer<typeof task>;
-export const taskDetail = task.extend({ thread: z.array(taskComment) });
+export const taskDetail = task.extend({
+  thread: z.array(taskComment),
+  /** Status changes, oldest first. */
+  history: z.array(taskStatusChange),
+});
 export type TaskDetail = z.infer<typeof taskDetail>;
 
 /** Filters shared by the board and the archive. */
@@ -152,7 +167,9 @@ export const taskDraft = z.strictObject({
   links: taskLinks,
 });
 export type TaskDraft = z.infer<typeof taskDraft>;
-/** Edits the user or an agent may make. Project and reporter never change. */
+/** Edits the user or an agent may make. Project and reporter never change.
+ *  An archived task (in an active project) takes only a status change from
+ *  the user. */
 export const taskPatch = z
   .strictObject({
     title: taskTitle,
@@ -160,7 +177,8 @@ export const taskPatch = z
     priority: taskPriority,
     links: taskLinks,
     status: taskStatus,
-    /** Required when the status becomes Won't Do. */
+    /** Required when the status becomes Won't Do; kept in the status
+     *  history with any status change. */
     reason: taskReason,
   })
   .partial();

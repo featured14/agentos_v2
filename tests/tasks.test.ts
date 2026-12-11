@@ -299,7 +299,7 @@ describe("chats", () => {
 });
 
 describe("task rules", () => {
-  it("starts user work as an Idea that only the agent promotes", async () => {
+  it("starts user work as an Idea that only the agent's tools must promote", async () => {
     await withStorage(async (storage) => {
       const { agentId, general } = await addAgent(storage);
       rule(
@@ -330,9 +330,7 @@ describe("task rules", () => {
         reporter: "user",
         links: { branch: "feature/x", artifacts: ["a.md"] },
       });
-      for (const status of ["todo", "in_progress", "done"])
-        rule(await update(storage, agentId, idea.id, { status }));
-      // Not even the agent skips To Do.
+      // The agent does not skip To Do.
       for (const status of ["in_progress", "done"])
         rule(
           await update(
@@ -354,8 +352,16 @@ describe("task rules", () => {
           ),
         ).status,
       ).toBe("todo");
-      // Once promoted, it never returns to Idea.
-      rule(await update(storage, agentId, idea.id, { status: "idea" }));
+      // Once promoted, the agent never returns it to Idea.
+      rule(
+        await update(
+          storage,
+          agentId,
+          idea.id,
+          { status: "idea" },
+          { actor: "agent" },
+        ),
+      );
       const agentTodo = await addTask(
         storage,
         agentId,
@@ -410,13 +416,149 @@ describe("task rules", () => {
         ),
       );
       const reopened = ok(
-        await update(storage, agentId, idea.id, { status: "idea" }),
+        await update(
+          storage,
+          agentId,
+          idea.id,
+          { status: "idea" },
+          { actor: "agent" },
+        ),
       );
       expect(reopened).toMatchObject({
         status: "idea",
         closedAt: null,
         dueAt: null,
       });
+    });
+  });
+
+  it("lets the user move any task to any status and records every change", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const idea = await addTask(storage, agentId, general);
+      expect(idea.history).toEqual([]);
+      const path: [string, number][] = [
+        ["in_progress", t0 + 1],
+        ["idea", t0 + 2],
+        ["done", t0 + 3],
+        ["todo", t0 + 4],
+      ];
+      for (const [status, now] of path)
+        expect(
+          ok(await update(storage, agentId, idea.id, { status }, { now }))
+            .status,
+        ).toBe(status);
+      const closed = ok(
+        await update(
+          storage,
+          agentId,
+          idea.id,
+          { status: "wont_do", reason: "Covered elsewhere" },
+          { actor: "agent", now: t0 + 5 },
+        ),
+      );
+      expect(closed.history).toEqual([
+        expect.objectContaining({
+          from: "idea",
+          to: "in_progress",
+          actor: "user",
+          reason: null,
+          createdAt: t0 + 1,
+        }),
+        expect.objectContaining({
+          from: "in_progress",
+          to: "idea",
+          createdAt: t0 + 2,
+        }),
+        expect.objectContaining({
+          from: "idea",
+          to: "done",
+          createdAt: t0 + 3,
+        }),
+        expect.objectContaining({
+          from: "done",
+          to: "todo",
+          createdAt: t0 + 4,
+        }),
+        expect.objectContaining({
+          from: "todo",
+          to: "wont_do",
+          actor: "agent",
+          reason: "Covered elsewhere",
+          createdAt: t0 + 5,
+        }),
+      ]);
+      // A refused change and an edit without a status change record nothing.
+      ok(await update(storage, agentId, idea.id, { title: "Renamed" }));
+      expect((await get(storage, agentId, idea.id)).history).toHaveLength(5);
+    });
+  });
+
+  it("lets the user change an archived task's status, reopening it out of the archive", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const done = await addTask(storage, agentId, general);
+      await move(storage, agentId, done.id, "done", t0);
+      await storage.tasks({
+        type: "task.archiveDue",
+        now: t0 + archiveAfterMs,
+      });
+      // Only the status, and only by the user.
+      rule(
+        await update(storage, agentId, done.id, { status: "todo", title: "X" }),
+      );
+      rule(
+        await update(
+          storage,
+          agentId,
+          done.id,
+          { status: "in_progress" },
+          { actor: "agent" },
+        ),
+      );
+      // Between Done and Won't Do it stays archived, with no timer.
+      expect(
+        ok(
+          await update(
+            storage,
+            agentId,
+            done.id,
+            { status: "wont_do", reason: "Superseded" },
+            { now: t0 + archiveAfterMs + 1 },
+          ),
+        ),
+      ).toMatchObject({
+        status: "wont_do",
+        archivedAt: t0 + archiveAfterMs,
+        dueAt: null,
+      });
+      const reopened = ok(
+        await update(
+          storage,
+          agentId,
+          done.id,
+          { status: "in_progress" },
+          { now: t0 + archiveAfterMs + 2 },
+        ),
+      );
+      expect(reopened).toMatchObject({
+        status: "in_progress",
+        archivedAt: null,
+        closedAt: null,
+        dueAt: null,
+      });
+      expect(reopened.history.map((change) => change.to)).toEqual([
+        "todo",
+        "done",
+        "wont_do",
+        "in_progress",
+      ]);
+      const board = await storage.tasks({
+        type: "task.board",
+        agentId,
+        filters: {},
+      });
+      expect(board.map((task) => task.id)).toEqual([done.id]);
     });
   });
 
@@ -548,7 +690,17 @@ describe("archiving a project", () => {
         status: "wont_do",
         comments: 0,
         dueAt: null,
+        history: [
+          expect.objectContaining({
+            from: "idea",
+            to: "wont_do",
+            actor: "user",
+            reason: null,
+            createdAt: at,
+          }),
+        ],
       });
+      rule(await update(storage, agentId, idea.id, { status: "idea" }));
       const raw = new DatabaseSync(path, { readOnly: true });
       try {
         const paused = (id: string) =>

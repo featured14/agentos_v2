@@ -97,5 +97,21 @@ export const tasksSchema: Schema = {
     ) STRICT;
     CREATE INDEX task_comments_task ON task_comments(task_id);
   `,
+    // Status history: one row per status change, with who made it and the
+    // reason when one was given. Additive; older changes have no rows.
+    `
+    CREATE TABLE task_status_changes (
+      id TEXT PRIMARY KEY NOT NULL,
+      task_id TEXT NOT NULL REFERENCES task_items(id) ON DELETE CASCADE,
+      from_status TEXT NOT NULL
+        CHECK (from_status IN ('idea', 'todo', 'in_progress', 'done', 'wont_do')),
+      to_status TEXT NOT NULL
+        CHECK (to_status IN ('idea', 'todo', 'in_progress', 'done', 'wont_do')),
+      actor TEXT NOT NULL,
+      reason TEXT,
+      created_at INTEGER NOT NULL
+    ) STRICT;
+    CREATE INDEX task_status_changes_task ON task_status_changes(task_id);
+  `,
   ],
 };
