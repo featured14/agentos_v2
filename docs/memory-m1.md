@@ -86,7 +86,8 @@ native session binding and are excluded from memory history tools. The renderer 
 Each agent's task board is indexed in its own private store (`memory_tasks`,
 FTS5 and vectors), never in a shared one. The tasks stay in the Tasks store:
 after every board write (create, update, comment, project archive or
-restore) and once at startup, the kernel relays pages of changed tasks
+restore), after the tasks module archived due tasks and once at startup,
+the kernel relays pages of changed tasks
 (`task.feed` from the storage worker) to the memory writer, which redacts
 and indexes them without waiting for the embedder; recall embeds missing
 entries within its budget. The feed follows a per-task change number kept

@@ -196,7 +196,13 @@ export function startApp(
     },
     {
       manifest: tasksManifest,
-      load: () => loadTasks(storage, () => tasksArchived()),
+      // Archiving moves tasks on boards across agents: catch up their recall
+      // indexes, then refresh open boards.
+      load: () =>
+        loadTasks(storage, () => {
+          syncAllBoards();
+          tasksArchived();
+        }),
     },
   ]);
   const sandboxPassed = () =>
