@@ -1,7 +1,9 @@
 import type {
+  ChatCompaction,
   ChatEvent,
   ChatPage,
   ChatUnavailableCode,
+  ContextUsage,
   SavedChatTurn,
 } from "../shared/chat";
 
@@ -18,6 +20,14 @@ type Conversation = {
   older: "idle" | "loading" | "error";
   unavailable?: { code: ChatUnavailableCode; message: string };
   retried?: DisplayTurn;
+  /** Where the loaded turns were compacted. */
+  compactions: ChatCompaction[];
+  /** A compaction that is running (its own turn ID). */
+  compacting?: { turnId: string; auto?: true };
+  compactError?: string;
+  /** How full the native context was after the last reply; null when
+   *  unknown (no reply yet, or compacted since). */
+  context: ContextUsage | null;
 };
 export const initialConversation: Conversation = {
   draft: "",
@@ -25,6 +35,8 @@ export const initialConversation: Conversation = {
   turns: [],
   before: null,
   older: "idle",
+  compactions: [],
+  context: null,
 };
 
 type Action =
@@ -32,6 +44,8 @@ type Action =
   | { type: "older"; chatId: string; page?: ChatPage }
   | { type: "olderLoading"; chatId: string }
   | { type: "connected"; chatId: string }
+  /** A compaction could not start, or its error was dismissed. */
+  | { type: "compactError"; chatId: string; message?: string }
   | { type: "draft"; chatId: string; draft: string }
   | {
       type: "send";
@@ -59,6 +73,8 @@ export function chatReducer(
         history: action.page ? "ready" : "error",
         turns: action.page?.turns ?? chat.turns,
         before: action.page ? action.page.before : chat.before,
+        compactions: action.page?.compactions ?? chat.compactions,
+        context: action.page?.context ?? chat.context,
       });
     case "olderLoading":
       return update({ older: "loading" });
@@ -69,6 +85,12 @@ export function chatReducer(
       return update({
         older: "idle",
         before: action.page.before,
+        compactions: [
+          ...(action.page.compactions ?? []).filter(
+            (item) => !shown.has(item.after),
+          ),
+          ...chat.compactions,
+        ],
         turns: [
           ...action.page.turns.filter((turn) => !shown.has(turn.turnId)),
           ...chat.turns,
@@ -77,6 +99,8 @@ export function chatReducer(
     }
     case "connected":
       return update({ unavailable: undefined });
+    case "compactError":
+      return update({ compactError: action.message });
     case "draft":
       return update({ draft: action.draft });
     case "send": {
@@ -103,6 +127,40 @@ export function chatReducer(
     }
     case "event": {
       const { event, at } = action;
+      if (event.type === "compacting")
+        return update({
+          compacting: {
+            turnId: event.turnId,
+            ...(event.auto && { auto: event.auto }),
+          },
+          compactError: undefined,
+        });
+      if (chat.compacting && chat.compacting.turnId === event.turnId) {
+        const last = chat.turns.at(-1);
+        switch (event.type) {
+          case "compacted":
+            return update({
+              compacting: undefined,
+              context: null,
+              compactions: last
+                ? [...chat.compactions, { at: event.at, after: last.turnId }]
+                : chat.compactions,
+            });
+          case "error":
+            return update({
+              compacting: undefined,
+              compactError: event.message,
+            });
+          case "interrupted":
+            return update({ compacting: undefined });
+          default:
+            return state;
+        }
+      }
+      if (event.type === "context")
+        return update({
+          context: { tokens: event.tokens, window: event.window },
+        });
       const turn = chat.turns.find((item) => item.turnId === event.turnId);
       if (turn?.state !== "streaming") return state;
       const patch = (

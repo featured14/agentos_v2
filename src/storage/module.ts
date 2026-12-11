@@ -18,6 +18,7 @@ import { taskReplies, type TaskRequest } from "../tasks/storage";
 import { chatInfo } from "../shared/tasks";
 import {
   chatChanged,
+  chatContinuation,
   chatCreated,
   chatList,
   chatSession,
@@ -81,7 +82,8 @@ export function loadStorage(workerPath: string, databasePath: string) {
               | "runtime.chat.page"
               | "runtime.chat.turn"
               | "runtime.chat.search"
-              | "runtime.chat.times";
+              | "runtime.chat.times"
+              | "runtime.chat.continuation";
           }
         >,
       ) => call(request, runtimeWrite, null),
@@ -133,6 +135,12 @@ export function loadStorage(workerPath: string, databasePath: string) {
       ),
     chatSession: (agentId: string, chatId: string, binding: string) =>
       call({ type: "runtime.chat.get", agentId, chatId, binding }, chatSession),
+    /** The continuation note a compaction left for the chat's next turn. */
+    chatContinuation: (agentId: string, chatId: string) =>
+      call(
+        { type: "runtime.chat.continuation", agentId, chatId },
+        chatContinuation,
+      ),
     chats: {
       list: (agentId: string) =>
         call({ type: "runtime.chat.list", agentId }, chatList),

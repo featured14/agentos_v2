@@ -23,6 +23,7 @@ export function agentServices({
     | "registry"
     | "runtimes"
     | "chatSession"
+    | "chatContinuation"
     | "chatPage"
     | "chatTurn"
     | "chatSearch"
@@ -211,7 +212,22 @@ export function agentServices({
           sessionId: request.sessionId,
           turn: request.turn,
           ...(request.retryId && { retryId: request.retryId }),
+          ...(request.context && { context: request.context }),
         });
+      case "chat.compact":
+        await scope(request.chatId);
+        return storage.runtimes.write({
+          type: "runtime.chat.compact",
+          agentId,
+          chatId: request.chatId,
+          sessionId: request.sessionId,
+          continuation: request.continuation,
+          at: request.at,
+        });
+      case "chat.continuation":
+        await scope(request.chatId);
+        return (await storage.chatContinuation(agentId, request.chatId))
+          .continuation;
       case "chat.record":
         await scope(request.chatId);
         return storage.runtimes.write({

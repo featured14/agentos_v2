@@ -6,6 +6,7 @@ import { taskReplies, taskRequest } from "../tasks/storage";
 import { chatInfo } from "../shared/tasks";
 import {
   chatChanged,
+  chatContinuation,
   chatCreated,
   chatList,
   chatSession,
@@ -40,6 +41,7 @@ export const storageReply = z.union([
   chatCreated,
   chatInfo,
   chatChanged,
+  chatContinuation,
   unreadCount,
   ...Object.values(taskReplies),
   z.null(),

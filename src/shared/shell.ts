@@ -26,6 +26,7 @@ export const channels = {
   chatHistory: "shell:chat-history",
   chatSend: "shell:chat-send",
   chatInterrupt: "shell:chat-interrupt",
+  chatCompact: "shell:chat-compact",
   memory: "shell:memory",
   memoryView: "shell:memory-view",
   memoryActivity: "shell:memory-activity",
@@ -120,6 +121,8 @@ export interface Shell {
   onTasksChanged(listener: (agentId: string | null) => void): () => void;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
+  /** Compacts the chat in place; its events arrive as chat events. */
+  chatCompact(agentId: string, chatId: string): Promise<void>;
   onChatEvent(listener: (event: ChatEvent) => void): () => void;
   agentProcess(agentId: string): Promise<AgentProcessState | null>;
   agentRestart(agentId: string): Promise<boolean>;

@@ -67,6 +67,12 @@ export const agentRequest = z.discriminatedUnion("type", [
     /** Whether the kernel's Seatbelt check passed. */
     sandbox: z.boolean(),
   }),
+  /** Compacts a chat (see runCompaction); events go out as turn `turnId`. */
+  z.strictObject({
+    type: z.literal("compact.start"),
+    request: chatRequest.pick({ agentId: true, chatId: true, turnId: true }),
+    sandbox: z.boolean(),
+  }),
   z.strictObject({ type: z.literal("turn.cancel"), turnId: z.uuid() }),
   /** A one-shot chat title: the kernel picks the account and hands over its
    *  launch target; the host runs the CLI under Seatbelt and parses it. */

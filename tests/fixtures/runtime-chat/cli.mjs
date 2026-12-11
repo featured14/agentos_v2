@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { join } from "node:path";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 if (process.env.AGENTOS_SPAWN_MARKER)
@@ -65,6 +66,8 @@ const prompt = fullPrompt
   .replace("You may use emojis (Unicode or :shortcodes:) sparingly.\n\n", "")
   // A new chat's project note.
   .replace(/^This chat belongs to your project "[^"\n]*"\. [^\n]*\n\n/, "")
+  // A compacted chat's continuation note opens its fresh session.
+  .replace(/^<agentos_compacted>\n[\s\S]*?\n<\/agentos_compacted>\n\n/, "")
   .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "")
   // Recalled memories (and share decisions) come next.
   .replace(/^<agentos_memories>\n[\s\S]*?\n<\/agentos_memories>\n\n/, "");
@@ -132,6 +135,106 @@ if (claude) {
     assert.equal(args.at(-2), id);
   }
   send({ type: "thread.started", thread_id: id });
+}
+// Context use: "fill" leaves the context 90% full, other turns 5%. Claude
+// reports it per API call, Codex in its session log under CODEX_HOME.
+const contextTokens = prompt === "fill" ? 180_000 : 10_000;
+if (claude)
+  send({
+    type: "stream_event",
+    parent_tool_use_id: null,
+    event: {
+      type: "message_start",
+      message: {
+        usage: {
+          input_tokens: 1000,
+          cache_read_input_tokens: contextTokens - 1000,
+          cache_creation_input_tokens: 0,
+          output_tokens: 1,
+        },
+      },
+    },
+  });
+function codexLog() {
+  const home = process.env.CODEX_HOME;
+  if (claude || !home) return;
+  const now = new Date();
+  const two = (n) => String(n).padStart(2, "0");
+  const dir = join(
+    home,
+    "sessions",
+    String(now.getFullYear()),
+    two(now.getMonth() + 1),
+    two(now.getDate()),
+  );
+  fs.mkdirSync(dir, { recursive: true });
+  const usage = {
+    input_tokens: contextTokens,
+    cached_input_tokens: 0,
+    output_tokens: 500,
+    total_tokens: contextTokens + 500,
+  };
+  fs.appendFileSync(
+    join(dir, `rollout-2026-01-01T00-00-00-${id}.jsonl`),
+    JSON.stringify({
+      timestamp: now.toISOString(),
+      type: "event_msg",
+      payload: {
+        type: "token_count",
+        info: {
+          total_token_usage: usage,
+          last_token_usage: usage,
+          model_context_window: 200_000,
+        },
+      },
+    }) + "\n",
+  );
+}
+const claudeResult = (result) => {
+  send({
+    type: "stream_event",
+    parent_tool_use_id: null,
+    event: { type: "message_delta", usage: { output_tokens: 500 } },
+  });
+  send({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result,
+    usage: { input_tokens: 8, cache_read_input_tokens: 2, output_tokens: 4 },
+    modelUsage: {
+      [process.env.AGENTOS_FIXTURE_MODEL ?? "test-model"]: {
+        contextWindow: 200_000,
+      },
+    },
+  });
+};
+// A compaction asks for a continuation note; "continued?" tells whether the
+// turn opened a session with one.
+const plain = fullPrompt.startsWith("This conversation is being compacted")
+  ? "Continuation note: the user said hello."
+  : prompt === "continued?"
+    ? fullPrompt.includes("<agentos_compacted>\n") &&
+      fullPrompt.includes("Continuation note: the user said hello.")
+      ? "Continued from the note."
+      : "No note."
+    : undefined;
+if (plain !== undefined) {
+  if (claude) claudeResult(plain);
+  else {
+    send({
+      type: "item.completed",
+      item: { type: "agent_message", id: "message", text: plain },
+    });
+    codexLog();
+    send({
+      type: "turn.completed",
+      usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 4 },
+    });
+  }
+  // Exits once the output is flushed (pipes are asynchronous on macOS).
+  process.stdout.write("", () => process.exit(0));
+  await new Promise(() => {});
 }
 // Tool contract: discovers the `agentos` MCP server the way each CLI is
 // configured, lists its tools, calls `now` (and memory_search when served)
@@ -302,13 +405,7 @@ if (prompt === "flood") {
         delta: { type: "text_delta", text: " world" },
       },
     });
-    send({
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      result: "Hello world",
-      usage: { input_tokens: 8, cache_read_input_tokens: 2, output_tokens: 4 },
-    });
+    claudeResult("Hello world");
   }, 20);
 } else {
   const command = {
@@ -330,9 +427,11 @@ if (prompt === "flood") {
   });
   if (["interrupt", "active", "long-line"].includes(prompt))
     setInterval(() => {}, 1000);
-  else
+  else {
+    codexLog();
     send({
       type: "turn.completed",
       usage: { input_tokens: 10, cached_input_tokens: 2, output_tokens: 4 },
     });
+  }
 }

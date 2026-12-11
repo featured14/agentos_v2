@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 import type { TurnEvent } from "../shared/chat";
 import { z } from "zod";
 import type { RuntimeId, Selection } from "../shared/runtimes";
+import { codexContext } from "../runtimes/codex-context";
 import { jsonLines } from "../runtimes/models";
 import {
   RuntimeProcessLimit,
@@ -59,6 +60,19 @@ const usage = z.object({
   cache_read_input_tokens: count.optional(),
   cache_creation_input_tokens: count.optional(),
 });
+/** One Claude API call's usage (message_start, message_delta). */
+const callUsage = z.object({
+  input_tokens: count.optional(),
+  output_tokens: count.optional(),
+  cache_read_input_tokens: count.nullish(),
+  cache_creation_input_tokens: count.nullish(),
+});
+const modelUsage = z.record(
+  z.string(),
+  z.object({ contextWindow: z.number().int().positive().optional() }),
+);
+/** Claude's window when its result reports none. */
+const claudeWindow = 200_000;
 
 export function runtimeAdapter(
   runtime: RuntimeId,
@@ -73,6 +87,10 @@ export function runtimeAdapter(
       let final: string | undefined;
       let failed = false;
       const activity = new Map<number, { id: string; kind: string }>();
+      // Claude: the newest main-thread API call's context (its input and
+      // output). A turn's summed usage would overstate it.
+      let lastCall: { input: number; output: number } | undefined;
+      let context: { tokens: number; window: number } | undefined;
       const reportUsage = (value: unknown) => {
         const parsed = usage.safeParse(value);
         if (!parsed.success) return;
@@ -229,6 +247,28 @@ export function runtimeAdapter(
                 if (event.type === "stream_event") {
                   const frame = record.parse(event.event);
                   if (frame.type === "message_start") partial = "";
+                  if (event.parent_tool_use_id == null) {
+                    if (frame.type === "message_start") {
+                      const call = callUsage.safeParse(
+                        record.safeParse(frame.message).data?.usage,
+                      ).data;
+                      lastCall = call && {
+                        input:
+                          (call.input_tokens ?? 0) +
+                          (call.cache_read_input_tokens ?? 0) +
+                          (call.cache_creation_input_tokens ?? 0),
+                        output: call.output_tokens ?? 0,
+                      };
+                    }
+                    const output = callUsage.safeParse(frame.usage).data
+                      ?.output_tokens;
+                    if (
+                      frame.type === "message_delta" &&
+                      lastCall &&
+                      output !== undefined
+                    )
+                      lastCall.output = output;
+                  }
                   if (frame.type === "content_block_delta") {
                     const content = record.parse(frame.delta);
                     if (
@@ -287,6 +327,19 @@ export function runtimeAdapter(
                     final = event.result;
                     if (!partial) delta(final);
                     reportUsage(event.usage);
+                    if (lastCall) {
+                      const windows = Object.values(
+                        modelUsage.safeParse(event.modelUsage).data ?? {},
+                      ).flatMap(({ contextWindow }) =>
+                        contextWindow ? [contextWindow] : [],
+                      );
+                      context = {
+                        tokens: lastCall.input + lastCall.output,
+                        window: windows.length
+                          ? Math.max(...windows)
+                          : claudeWindow,
+                      };
+                    }
                   }
                 }
               } else {
@@ -354,6 +407,10 @@ export function runtimeAdapter(
         );
         turn.signal.throwIfAborted();
         if (nativeId && final !== undefined) {
+          // Codex reports its context only in its own session log.
+          if (!claude && turn.env?.CODEX_HOME)
+            context = await codexContext(turn.env.CODEX_HOME, nativeId);
+          if (context) emit({ type: "context", ...context });
           emit({ type: "final", text: final });
           return { sessionId: nativeId, text: final };
         }

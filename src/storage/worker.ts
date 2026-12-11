@@ -74,6 +74,8 @@ function start(port: MessagePort) {
         case "runtime.chat.unread":
         case "runtime.chat.record":
         case "runtime.chat.save":
+        case "runtime.chat.compact":
+        case "runtime.chat.continuation":
         case "runtime.list":
         case "runtime.save":
         case "runtime.delete":

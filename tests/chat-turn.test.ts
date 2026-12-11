@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
 import {
+  compactPrompt,
+  runCompaction,
   runTurn,
   type SandboxPrepare,
   type TurnServices,
@@ -411,4 +413,111 @@ it("serves the core now tool to an agent without memory and records the call in 
       }),
     }),
   );
+});
+
+it.each(["claude", "codex"] as const)(
+  "%s: compacts a chat by swapping its native session for a continuation note",
+  async (runtime) => {
+    const services = {
+      ...servicesFor({ runtime }),
+      compact: vi.fn<NonNullable<TurnServices["compact"]>>(),
+      continuation: vi.fn<NonNullable<TurnServices["continuation"]>>(),
+    };
+    services.compact.mockResolvedValue(true);
+    const compaction = async () => {
+      const events: TurnEvent[] = [];
+      await runCompaction({
+        agentId: randomUUID(),
+        services,
+        sandbox: nodeSandbox(),
+        workspaceRoot: process.cwd(),
+        signal: new AbortController().signal,
+        emit: (event) => events.push(event),
+      });
+      return events;
+    };
+    // A chat without a native session has nothing to compact.
+    expect(await compaction()).toEqual([
+      {
+        type: "error",
+        message: "There is nothing to compact in this chat yet.",
+      },
+    ]);
+    expect(services.compact).not.toHaveBeenCalled();
+
+    // The agent writes the note in its current session; nothing of it is
+    // shown, and the session ends with it.
+    services.session.mockResolvedValue(sessionId);
+    services.launch.mockResolvedValueOnce({
+      bin: cli,
+      env: { AGENTOS_EXPECT_PROMPT: compactPrompt },
+    });
+    const events = await compaction();
+    expect(events).toEqual([{ type: "compacted", at: expect.any(Number) }]);
+    expect(services.compact).toHaveBeenCalledWith({
+      sessionId,
+      continuation: "Continuation note: the user said hello.",
+      at: (events[0] as { at: number }).at,
+    });
+    expect(services.save).not.toHaveBeenCalled();
+    expect(services.record).not.toHaveBeenCalled();
+
+    // The next turn opens a fresh session with the note and saves it there
+    // with its context use.
+    services.session.mockResolvedValue(null);
+    services.continuation.mockResolvedValue(
+      "Continuation note: the user said hello.",
+    );
+    const next = await turn(services, "continued?");
+    expect(next.events.at(-1)).toEqual({
+      type: "final",
+      text: "Continued from the note.",
+    });
+    expect(services.save).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sessionId,
+        // Codex reports its context in a session log only (none here).
+        ...(runtime === "claude" && {
+          context: { tokens: 10_500, window: 200_000 },
+        }),
+      }),
+    );
+    // A resumed session never asks for a note.
+    services.continuation.mockClear();
+    services.session.mockResolvedValue(sessionId);
+    await turn(services, "hello");
+    expect(services.continuation).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the session when the note cannot be written", async () => {
+  const services = {
+    ...servicesFor({ runtime: "claude" }),
+    compact: vi.fn<NonNullable<TurnServices["compact"]>>(),
+  };
+  services.session.mockResolvedValue(sessionId);
+  const events: TurnEvent[] = [];
+  // The runtime exits before writing anything.
+  const failing: SandboxPrepare = async (input) => ({
+    ...(await nodeSandbox()(input)),
+    launch: ({ bin, args }) => ({
+      bin: process.execPath,
+      args: ["-e", "process.exit(3)", bin, ...args],
+    }),
+  });
+  await runCompaction({
+    agentId: randomUUID(),
+    services,
+    sandbox: failing,
+    workspaceRoot: process.cwd(),
+    signal: new AbortController().signal,
+    emit: (event) => events.push(event),
+  });
+  expect(events).toEqual([
+    {
+      type: "error",
+      message: "The agent could not write a continuation note.",
+    },
+  ]);
+  expect(services.compact).not.toHaveBeenCalled();
 });

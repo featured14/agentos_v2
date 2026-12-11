@@ -134,6 +134,7 @@ function kernel({
     },
     runtimes: { write, list: vi.fn() },
     chatSession: vi.fn().mockResolvedValue(null),
+    chatContinuation: vi.fn().mockResolvedValue({ continuation: null }),
     chatPage: vi.fn().mockResolvedValue({ turns: [], before: null }),
     chatTurn: vi.fn().mockResolvedValue(null),
     chatSearch: vi.fn().mockResolvedValue([]),
@@ -235,6 +236,7 @@ function kernel({
         ...request,
       }),
     interrupt: handler(channels.chatInterrupt),
+    compact: handler(channels.chatCompact),
     history: handler(channels.chatHistory),
     restart: handler(channels.agentRestart),
     processState: handler(channels.agentProcess),
@@ -974,3 +976,101 @@ it("keeps a title's helpers through a turn's sweep, and sweeps what a title leav
     await k.close();
   }
 });
+
+it.each(["claude", "codex"] as const)(
+  "%s: compacts a chat on request and by itself after a reply that fills the context",
+  async (runtime) => {
+    const agentId = randomUUID();
+    const chatId = chatFor(agentId);
+    const home = await mkdtemp(join(tmpdir(), "agentos-codex-home-"));
+    const k = kernel({
+      runtime,
+      enabled: new Set([agentId]),
+      env: { CODEX_HOME: home },
+    });
+    const native = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
+    const compactions = () =>
+      k.frame.send.mock.calls
+        .map(([, payload]) => payload as ChatEvent)
+        .filter(
+          (value) =>
+            value.agentId === agentId &&
+            ["compacting", "compacted", "error"].includes(value.type),
+        );
+    try {
+      // Before any reply there is nothing to compact.
+      await k.compact(agentId, chatId);
+      expect(compactions()).toEqual([
+        expect.objectContaining({ type: "compacting" }),
+        expect.objectContaining({
+          type: "error",
+          message: "There is nothing to compact in this chat yet.",
+        }),
+      ]);
+      await expect(k.compact(agentId)).rejects.toThrow("Unauthorized");
+      await expect(k.compact(agentId, randomUUID())).rejects.toThrow(
+        "cannot accept another turn",
+      );
+      k.frame.send.mockClear();
+
+      // A reply far from the limit leaves the chat as it is.
+      vi.mocked(k.storage.chatSession).mockResolvedValue(native);
+      const quiet = randomUUID();
+      await k.send({ agentId, turnId: quiet, prompt: "hello" });
+      expect(k.events(agentId, quiet)).toContainEqual({
+        agentId,
+        turnId: quiet,
+        type: "context",
+        tokens: 10_500,
+        window: 200_000,
+      });
+      expect(k.write).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          type: "runtime.chat.save",
+          context: { tokens: 10_500, window: 200_000 },
+        }),
+      );
+
+      // Manual: the same chat keeps its turns; its native session ends.
+      await k.compact(agentId, chatId);
+      const [started, done] = compactions();
+      expect(started).toMatchObject({ type: "compacting", chatId });
+      expect(started).not.toHaveProperty("auto");
+      expect(done).toEqual({
+        agentId,
+        chatId,
+        turnId: started!.turnId,
+        type: "compacted",
+        at: expect.any(Number),
+      });
+      expect(k.write).toHaveBeenLastCalledWith({
+        type: "runtime.chat.compact",
+        agentId,
+        chatId,
+        sessionId: native,
+        continuation: "Continuation note: the user said hello.",
+        at: (done as { at: number }).at,
+      });
+      k.frame.send.mockClear();
+
+      // Automatic: a reply that fills the context is followed by a
+      // compaction, and the agent takes no message until it ends.
+      const full = randomUUID();
+      await k.send({ agentId, turnId: full, prompt: "fill" });
+      expect(k.events(agentId, full).at(-1)).toMatchObject({ type: "final" });
+      await vi.waitFor(() =>
+        expect(compactions().map(({ type }) => type)).toEqual([
+          "compacting",
+          "compacted",
+        ]),
+      );
+      expect(compactions()[0]).toMatchObject({ auto: true });
+      expect(k.write).toHaveBeenLastCalledWith(
+        expect.objectContaining({ type: "runtime.chat.compact" }),
+      );
+    } finally {
+      await k.close();
+      await rm(home, { recursive: true, force: true });
+    }
+  },
+);

@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { chatReducer, clampChatWidth } from "../src/renderer/chat-state";
+import { compactThreshold, needsCompaction } from "../src/shared/chat";
 
 it("streams into one turn, tracks activity by ID and ignores stale or other-agent events", () => {
   const chatId = "chat";
@@ -220,4 +221,121 @@ it("pages history in: the newest page first, earlier pages prepended once", () =
   const failed = chatReducer(loading, { type: "older", chatId: "a" });
   expect(failed.a).toMatchObject({ before: 3, older: "error" });
   expect(failed.a?.turns).toHaveLength(2);
+});
+
+it("compacts at the threshold of the context window, never without usage", () => {
+  expect(compactThreshold).toBe(0.85);
+  expect(needsCompaction(null)).toBe(false);
+  expect(needsCompaction(undefined)).toBe(false);
+  expect(needsCompaction({ tokens: 169_999, window: 200_000 })).toBe(false);
+  expect(needsCompaction({ tokens: 170_000, window: 200_000 })).toBe(true);
+  expect(needsCompaction({ tokens: 900_000, window: 1_000_000 })).toBe(true);
+});
+
+it("shows a running compaction, then its divider after the newest turn, and resets the context", () => {
+  const chatId = "chat";
+  const ids = { agentId: "agent", chatId };
+  const turn = {
+    turnId: "11111111-1111-4111-8111-111111111111",
+    prompt: "Hello",
+    text: "Hi",
+    sentAt: 1,
+    repliedAt: 2,
+    activities: [],
+  };
+  const loaded = chatReducer(
+    {},
+    {
+      type: "history",
+      chatId,
+      page: {
+        turns: [turn],
+        before: null,
+        compactions: [],
+        context: { tokens: 10, window: 100 },
+      },
+    },
+  );
+  expect(loaded.chat).toMatchObject({
+    compactions: [],
+    context: { tokens: 10, window: 100 },
+  });
+  // A reply's context use updates the meter.
+  const used = chatReducer(loaded, {
+    type: "event",
+    at: 3,
+    event: {
+      ...ids,
+      turnId: turn.turnId,
+      type: "context",
+      tokens: 90,
+      window: 100,
+    },
+  });
+  expect(used.chat?.context).toEqual({ tokens: 90, window: 100 });
+  const compacting = chatReducer(used, {
+    type: "event",
+    at: 4,
+    event: { ...ids, turnId: "compaction", type: "compacting", auto: true },
+  });
+  expect(compacting.chat?.compacting).toEqual({
+    turnId: "compaction",
+    auto: true,
+  });
+  // Events of other turns don't end it.
+  expect(
+    chatReducer(compacting, {
+      type: "event",
+      at: 5,
+      event: { ...ids, turnId: "other", type: "compacted", at: 5 },
+    }),
+  ).toBe(compacting);
+  const done = chatReducer(compacting, {
+    type: "event",
+    at: 6,
+    event: { ...ids, turnId: "compaction", type: "compacted", at: 6 },
+  });
+  expect(done.chat).toMatchObject({
+    turns: [turn],
+    compactions: [{ at: 6, after: turn.turnId }],
+    context: null,
+  });
+  expect(done.chat?.compacting).toBeUndefined();
+  // A failed compaction says why until dismissed; nothing else changes.
+  const again = chatReducer(done, {
+    type: "event",
+    at: 7,
+    event: { ...ids, turnId: "second", type: "compacting" },
+  });
+  const failed = chatReducer(again, {
+    type: "event",
+    at: 8,
+    event: { ...ids, turnId: "second", type: "error", message: "Nope" },
+  });
+  expect(failed.chat).toMatchObject({
+    compactError: "Nope",
+    compactions: [{ at: 6, after: turn.turnId }],
+    turns: [turn],
+  });
+  expect(failed.chat?.compacting).toBeUndefined();
+  expect(
+    chatReducer(failed, { type: "compactError", chatId }).chat?.compactError,
+  ).toBeUndefined();
+  // Earlier pages bring their own dividers.
+  const older = chatReducer(
+    { chat: { ...done.chat!, before: 5 } },
+    {
+      type: "older",
+      chatId,
+      page: {
+        turns: [{ ...turn, turnId: "22222222-2222-4222-8222-222222222222" }],
+        before: null,
+        compactions: [{ at: 1, after: "22222222-2222-4222-8222-222222222222" }],
+      },
+    },
+  );
+  expect(older.chat?.compactions).toEqual([
+    { at: 1, after: "22222222-2222-4222-8222-222222222222" },
+    { at: 6, after: turn.turnId },
+  ]);
 });

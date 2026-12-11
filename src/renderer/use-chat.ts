@@ -111,6 +111,31 @@ export function useChat(agentId?: string, chatId?: string) {
         pending.current.delete(agentId);
       }
     },
+    /** Compacts the chat in place (also done automatically when a reply
+     *  fills the context). */
+    async compact() {
+      if (
+        !agentId ||
+        !chatId ||
+        chat.history !== "ready" ||
+        chat.compacting ||
+        pending.current.has(agentId)
+      )
+        return;
+      try {
+        await window.shell.chatCompact(agentId, chatId);
+      } catch {
+        dispatch({
+          type: "compactError",
+          chatId,
+          message:
+            "The conversation can't be compacted right now. Try again after the current reply.",
+        });
+      }
+    },
+    dismissCompactError() {
+      if (chatId) dispatch({ type: "compactError", chatId });
+    },
     async stop(turnId: string) {
       if (agentId) await window.shell.chatInterrupt(agentId, turnId);
     },

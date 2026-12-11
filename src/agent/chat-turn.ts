@@ -18,6 +18,7 @@ import type { Recall } from "../memory/store";
 import { memoryTools } from "../memory/tools";
 import type {
   ChatRequest,
+  ContextUsage,
   HistoryReader,
   SavedChatTurn,
   TurnEvent,
@@ -45,7 +46,17 @@ export interface TurnServices {
     sessionId: string;
     turn: SavedChatTurn;
     retryId?: string;
+    context?: ContextUsage;
   }): Promise<unknown>;
+  /** Ends the chat's native session `sessionId` and keeps `continuation`
+   *  for the chat's next turn (see runCompaction). */
+  compact?(write: {
+    sessionId: string;
+    continuation: string;
+    at: number;
+  }): Promise<unknown>;
+  /** The continuation note a compaction left for this chat's next turn. */
+  continuation?(): Promise<string | null>;
   record(write: { turn: SavedChatTurn; retryId?: string }): Promise<unknown>;
   launch(
     choice: Selection & { runtime: RuntimeId; accountId: string },
@@ -59,6 +70,110 @@ export type SandboxPrepare = ReturnType<typeof seatbeltLauncher>;
  *  conversation, brief or preloaded facts. */
 export const projectNote = (name: string) =>
   `This chat belongs to your project "${name.replace(/["\n\r]/g, " ")}". Your task tools, chat history and memories cover this project (plus memories saved as global). Tasks you create here belong to it.\n\n`;
+
+/** Asks the agent, in its own session, for the note a compacted chat
+ *  continues from. */
+export const compactPrompt =
+  "This conversation is being compacted to free context. Write a continuation note for yourself: the user's goals and preferences, decisions and their reasons, facts, names, paths and IDs in play, work done and its state, open questions and next steps. Be complete but concise, and write it as plain notes. Do not use tools. Reply with the note only.";
+
+/** Opens a fresh session that continues a compacted chat. */
+export const continuationNote = (note: string) =>
+  `<agentos_compacted>\nThis chat was compacted to free context. Your continuation note from its earlier part follows; every earlier message stays in this chat's history (your history tools can search it).\n\n${note.replace(/<\/?agentos_compacted>/g, "")}\n</agentos_compacted>\n\n`;
+
+/**
+ * What every run of the agent's runtime needs: its active definition, the
+ * bound account's launch target, the workspace, the chat's native session
+ * for this binding and the sandboxed launch. Undefined, after an error
+ * event, when no runtime account is connected.
+ */
+async function prepare({
+  agentId,
+  noMemory,
+  services,
+  sandbox,
+  toolHelper,
+  workspaceRoot,
+  signal,
+  emit,
+  setStage,
+}: {
+  agentId: string;
+  noMemory?: boolean;
+  services: TurnServices;
+  sandbox: SandboxPrepare | undefined;
+  toolHelper?: string;
+  workspaceRoot: string;
+  signal: AbortSignal;
+  emit: (event: TurnEvent) => void;
+  setStage: (stage: string) => void;
+}) {
+  const entry = await services.agent();
+  signal.throwIfAborted();
+  const revision = entry?.revision;
+  const config = revision?.definition.config;
+  if (!entry?.agent.enabled || revision?.definition.kind !== "main" || !config)
+    throw new Error("Agent is not configured.");
+  const accountId = config.accountId;
+  const target = accountId
+    ? await services.launch({
+        runtime: config.runtime,
+        accountId,
+        model: config.model,
+        effort: config.effort,
+      })
+    : undefined;
+  signal.throwIfAborted();
+  if (!target || !accountId) {
+    emit({
+      type: "error",
+      code: "runtime-disconnected",
+      message: "Connect a runtime account to start chatting.",
+    });
+    return undefined;
+  }
+  const revisionId = revision.id;
+  const selected = config.folders[0]?.path;
+  const workspace = selected ?? join(workspaceRoot, agentId);
+  if (!selected) await mkdir(workspace, { recursive: true, mode: 0o700 });
+  const cwd = await realpath(workspace);
+  if ((selected && cwd !== selected) || !(await stat(cwd)).isDirectory())
+    throw new Error("Agent workspace changed.");
+  const bindingFor = (memoryOff?: boolean) =>
+    JSON.stringify([
+      revisionId,
+      config.runtime,
+      config.accountId,
+      cwd,
+      ...(memoryOff ? ["memory-off"] : []),
+    ]);
+  const binding = bindingFor(noMemory);
+  const sessionId = await services.session(binding);
+  setStage("sandbox launcher");
+  const toolBridge =
+    sandbox && toolHelper ? { command: await realpath(toolHelper) } : undefined;
+  const prepared = sandbox
+    ? await sandbox({
+        ...target,
+        agentId,
+        accountId,
+        cwd,
+        folders: config.folders,
+        fullAccess: config.fullAccess,
+        bridgeFiles: toolBridge ? [toolBridge.command] : undefined,
+      })
+    : { launch: unavailableRuntimeLaunch, env: {} };
+  return {
+    config,
+    revisionId,
+    target,
+    cwd,
+    binding,
+    bindingFor,
+    sessionId,
+    toolBridge,
+    prepared,
+  };
+}
 
 /**
  * Runs one chat turn for `agentId`: resolves the agent's definition, session
@@ -114,67 +229,30 @@ export async function runTurn({
   let stage = "setup";
   let broker: Awaited<ReturnType<typeof bridge>> | undefined;
   try {
-    const entry = await services.agent();
-    signal.throwIfAborted();
-    const revision = entry?.revision;
-    const config = revision?.definition.config;
-    if (
-      !entry?.agent.enabled ||
-      revision?.definition.kind !== "main" ||
-      !config
-    )
-      throw new Error("Agent is not configured.");
-    const accountId = config.accountId;
-    const target = accountId
-      ? await services.launch({
-          runtime: config.runtime,
-          accountId,
-          model: config.model,
-          effort: config.effort,
-        })
-      : undefined;
-    signal.throwIfAborted();
-    if (!target || !accountId) {
-      emit({
-        type: "error",
-        code: "runtime-disconnected",
-        message: "Connect a runtime account to start chatting.",
-      });
-      return;
-    }
-    const revisionId = revision.id;
-    const selected = config.folders[0]?.path;
-    const workspace = selected ?? join(workspaceRoot, agentId);
-    if (!selected) await mkdir(workspace, { recursive: true, mode: 0o700 });
-    const cwd = await realpath(workspace);
-    if ((selected && cwd !== selected) || !(await stat(cwd)).isDirectory())
-      throw new Error("Agent workspace changed.");
-    const binding = JSON.stringify([
+    const ready = await prepare({
+      agentId,
+      noMemory,
+      services,
+      sandbox,
+      toolHelper,
+      workspaceRoot,
+      signal,
+      emit,
+      setStage: (value) => (stage = value),
+    });
+    if (!ready) return;
+    const {
+      config,
       revisionId,
-      config.runtime,
-      config.accountId,
       cwd,
-      ...(noMemory ? ["memory-off"] : []),
-    ]);
-    const sessionId = await services.session(binding);
+      binding,
+      sessionId,
+      toolBridge,
+      prepared,
+      target,
+    } = ready;
     // The chat's project: the agent learns it on the chat's first turn.
     const scope = services.chat ? await services.chat() : undefined;
-    stage = "sandbox launcher";
-    const toolBridge =
-      sandbox && toolHelper
-        ? { command: await realpath(toolHelper) }
-        : undefined;
-    const prepared = sandbox
-      ? await sandbox({
-          ...target,
-          agentId,
-          accountId,
-          cwd,
-          folders: config.folders,
-          fullAccess: config.fullAccess,
-          bridgeFiles: toolBridge ? [toolBridge.command] : undefined,
-        })
-      : { launch: unavailableRuntimeLaunch, env: {} };
     signal.throwIfAborted();
     const who: Identity = {
       agentId,
@@ -221,6 +299,12 @@ export async function runTurn({
       // sessions keep the persona but the tools may differ per turn.
       toolPreamble = catalogue.preamble(context);
     }
+    // A fresh session after a compaction continues from its note.
+    const continuation =
+      !sessionId && services.continuation
+        ? await services.continuation()
+        : null;
+    let usage: ContextUsage | undefined;
     stage = "runtime";
     const result = await runtimeAdapter(config.runtime, prepared.launch).run(
       {
@@ -237,7 +321,8 @@ export async function runTurn({
             ? ""
             : (config.persona ? config.persona + "\n\n" : "") +
               "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
-              (scope ? projectNote(scope.project.name) : "")) +
+              (scope ? projectNote(scope.project.name) : "") +
+              (continuation ? continuationNote(continuation) : "")) +
           toolPreamble +
           (recalled?.prompt ?? "") +
           prompt,
@@ -257,6 +342,8 @@ export async function runTurn({
         }
         if (value.type === "delta") text += value.text;
         if (value.type === "activity") activities.set(value.id, value);
+        if (value.type === "context")
+          usage = { tokens: value.tokens, window: value.window };
         if (value.type === "error" || value.type === "interrupted")
           terminal = value;
         else if (value.type !== "final") emit(value);
@@ -277,6 +364,7 @@ export async function runTurn({
         sessionId: result.sessionId,
         turn: transcript(result.text),
         ...(retryId && { retryId }),
+        ...(usage && { context: usage }),
       });
       emit({ type: "final", text: result.text });
     } else if (terminal) {
@@ -316,5 +404,91 @@ export async function runTurn({
     );
   } finally {
     broker?.close();
+  }
+}
+
+/**
+ * Compacts the chat in place: the agent writes a continuation note in its
+ * current native session, then that session ends and the chat's next turn
+ * starts a fresh one from the note. The chat keeps its ID, project and
+ * every saved turn. Every runtime compacts this same way: their own
+ * compaction commands differ and are not all available to a one-shot turn.
+ */
+export async function runCompaction({
+  agentId,
+  services,
+  sandbox,
+  workspaceRoot,
+  signal,
+  emit,
+}: {
+  agentId: string;
+  services: TurnServices;
+  sandbox: SandboxPrepare | undefined;
+  workspaceRoot: string;
+  signal: AbortSignal;
+  emit: (event: TurnEvent) => void;
+}): Promise<void> {
+  let stage = "setup";
+  const failed = (message: string) => emit({ type: "error", message });
+  try {
+    const ready = await prepare({
+      agentId,
+      services,
+      sandbox,
+      workspaceRoot,
+      signal,
+      emit,
+      setStage: (value) => (stage = value),
+    });
+    if (!ready) return;
+    const { config, revisionId, cwd, prepared, target, bindingFor } = ready;
+    // The chat's session, whether its last turn had memory on or off.
+    const sessionId =
+      ready.sessionId ?? (await services.session(bindingFor(true)));
+    signal.throwIfAborted();
+    if (!sessionId || !services.compact) {
+      failed("There is nothing to compact in this chat yet.");
+      return;
+    }
+    stage = "runtime";
+    let terminal: Extract<TurnEvent, { type: "interrupted" }> | undefined;
+    const result = await runtimeAdapter(config.runtime, prepared.launch).run(
+      {
+        ...target,
+        env: prepared.env,
+        model: config.model,
+        effort: config.effort,
+        context: { agentId, revisionId, cwd },
+        prompt: compactPrompt,
+        sessionId,
+        signal,
+        group: "inherit",
+      },
+      // The note is not shown in the chat.
+      (value) => {
+        if (value.type === "interrupted") terminal = value;
+      },
+    );
+    const note = result?.text.trim().slice(0, 32_000);
+    if (!note) {
+      if (terminal || signal.aborted) emit({ type: "interrupted" });
+      else failed("The agent could not write a continuation note.");
+      return;
+    }
+    stage = "storage";
+    const at = Date.now();
+    await services.compact({ sessionId, continuation: note, at });
+    emit({ type: "compacted", at });
+  } catch (error) {
+    if (signal.aborted) {
+      emit({ type: "interrupted" });
+      return;
+    }
+    console.error(
+      `Chat compaction failed during ${stage}:`,
+      error instanceof Error ? error.message : "Unknown error",
+    );
+    failed("The conversation could not be compacted. Try again later.");
   }
 }

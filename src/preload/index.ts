@@ -37,6 +37,8 @@ const shell: Shell = {
   chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
   chatInterrupt: (agentId, turnId) =>
     ipcRenderer.invoke(channels.chatInterrupt, agentId, turnId),
+  chatCompact: (agentId, chatId) =>
+    ipcRenderer.invoke(channels.chatCompact, agentId, chatId),
   onChatEvent(listener) {
     const receive = (_event: unknown, value: ChatEvent) => listener(value);
     ipcRenderer.on(channels.chatEvent, receive);
