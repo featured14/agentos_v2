@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { BrowserWindow, IpcMainInvokeEvent, WebContents } from "electron";
@@ -931,6 +931,7 @@ it("keeps a title's helpers through a turn's sweep, and sweeps what a title leav
   const agentId = randomUUID();
   const k = kernel({ enabled: new Set([agentId]) });
   const pidFile = join(root, `title-helper-${agentId}`);
+  const releaseFile = join(root, `title-release-${agentId}`);
   const title = (mode: string) =>
     k.supervisor.get(agentId)!.request(
       {
@@ -942,6 +943,7 @@ it("keeps a title's helpers through a turn's sweep, and sweeps what a title leav
           PATH: process.env.PATH ?? "",
           AGENTOS_TITLE_HELPER: mode,
           AGENTOS_HELPER_PID_FILE: pidFile,
+          AGENTOS_HELPER_RELEASE: releaseFile,
         },
       },
       20_000,
@@ -955,6 +957,7 @@ it("keeps a title's helpers through a turn's sweep, and sweeps what a title leav
     const helper = Number(await readFile(pidFile, "utf8"));
     await k.send({ agentId, turnId: randomUUID(), prompt: "hello" });
     expect(alive(helper)).toBe(true);
+    await writeFile(releaseFile, "");
     await expect(waiting).resolves.toEqual({
       type: "title",
       title: "Plan the spring notes",

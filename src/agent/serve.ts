@@ -81,6 +81,37 @@ async function sweepGroup(graceMs: number) {
   throw new Error("Runtime processes outlived the turn");
 }
 
+/**
+ * Orders a host's group sweeps: one at a time, each with a fresh scan, and a
+ * turn or title starts only once the last one is done. A title that ends
+ * while a turn runs makes that turn's cleanup sweep again, so a scan taken
+ * before the title's CLI exited never hides what it left behind.
+ */
+export function groupCleanup(sweepOnce: () => Promise<void>) {
+  let sweeping: Promise<void> = Promise.resolve();
+  let turnRunning = false;
+  let resweep = false;
+  const sweep = () => (sweeping = sweeping.then(sweepOnce));
+  return {
+    /** Resolves once no sweep is running or queued. */
+    ready: () => sweeping,
+    turnStarted() {
+      turnRunning = true;
+    },
+    async turnEnded() {
+      do {
+        resweep = false;
+        await sweep();
+      } while (resweep);
+      turnRunning = false;
+    },
+    async titleEnded() {
+      if (turnRunning) resweep = true;
+      else await sweep();
+    },
+  };
+}
+
 export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
   let queue: RunQueue | undefined;
   let chat: { settings: ChatSettings; sandbox: SandboxPrepare } | undefined;
@@ -88,14 +119,13 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
   // At most one title job at a time; a second request gets no title.
   let titling = false;
   let graceMs = 3000;
-  // The sweep after a title; a turn or title starts only once it is done.
-  let sweeping: Promise<void> = Promise.resolve();
-  const sweep = () =>
+  const cleanup = groupCleanup(() =>
     sweepGroup(graceMs).catch(() => {
       // Cleanup cannot be confirmed: end the whole group, so the
       // supervisor reaps it and restarts this host.
       signalGroup(process.pid, "SIGKILL");
-    });
+    }),
+  );
   const bus = hostBus((frame) => {
     if (process.connected) process.send?.(frame, () => {});
   });
@@ -219,10 +249,11 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           abort: new AbortController(),
         };
         turn = current;
+        cleanup.turnStarted();
         const events = relay(current.turnId);
         const services = servicesFor(request.request.chatId);
         try {
-          await sweeping;
+          await cleanup.ready();
           await runTurn({
             agentId: settings.agentId,
             request: request.request,
@@ -237,7 +268,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           });
         } finally {
           events.flush();
-          await sweep();
+          await cleanup.turnEnded();
           turn = undefined;
         }
         return { type: "turn.done" };
@@ -246,7 +277,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         if (!chat || titling) return { type: "title", title: null };
         titling = true;
         try {
-          await sweeping;
+          await cleanup.ready();
           const title = await hostTitle({
             agentId: chat.settings.agentId,
             workspaceRoot: chat.settings.workspaceRoot,
@@ -255,12 +286,9 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
             message: request.message,
             signal: AbortSignal.timeout(35_000),
           }).catch(() => undefined);
-          // What the title CLI left behind goes now, unless a turn runs:
-          // then the sweep after that turn takes it.
-          if (!turn) {
-            sweeping = sweep();
-            await sweeping;
-          }
+          // What the title CLI left behind goes now, or in the running
+          // turn's cleanup before that turn settles.
+          await cleanup.titleEnded();
           return { type: "title", title: title ?? null };
         } finally {
           titling = false;

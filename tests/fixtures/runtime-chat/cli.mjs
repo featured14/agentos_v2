@@ -26,12 +26,19 @@ if (args.includes("--no-session-persistence")) {
   assert.equal(args[args.indexOf("--model") + 1], "claude-haiku-5-5");
   const message = /<message>\n([\s\S]*)\n<\/message>/.exec(fullPrompt)[1];
   const words = message.split(/\s+/).slice(0, 3).join(" ");
-  // A helper the title CLI waits on ("wait") or leaves behind ("leave").
+  // A helper the title CLI waits on ("wait": until the file named by
+  // AGENTOS_HELPER_RELEASE exists) or leaves behind ("leave").
   const helperMode = process.env.AGENTOS_TITLE_HELPER;
   if (helperMode) {
     const helper = spawn(
       process.execPath,
-      ["-e", `setTimeout(() => {}, ${helperMode === "wait" ? 1500 : 60000})`],
+      helperMode === "wait"
+        ? [
+            "-e",
+            "const fs = require('node:fs'); setInterval(() => fs.existsSync(process.argv[1]) && process.exit(0), 20)",
+            process.env.AGENTOS_HELPER_RELEASE,
+          ]
+        : ["-e", "setInterval(() => {}, 1000)"],
       { stdio: "ignore" },
     );
     fs.writeFileSync(process.env.AGENTOS_HELPER_PID_FILE, String(helper.pid));

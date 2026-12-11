@@ -73,8 +73,10 @@ CLI's output and returns at most the cleaned title; the kernel checks it again
 before renaming the chat. A host runs one title at a time; a failure keeps the
 first-line title. The group sweep after a turn spares the process trees of the
 host's live children, so a title running beside a turn keeps its helpers.
-When a title ends with no turn running, the host sweeps its group at once, and
-a turn waits for that sweep before it starts.
+When a title ends with no turn running, the host sweeps its group at once; when it
+ends during a turn, that turn's cleanup sweeps again before the turn settles.
+Sweeps run one at a time, each with a fresh scan, and a turn or title waits
+for them before it starts.
 
 ## Chat in the agent host
 
