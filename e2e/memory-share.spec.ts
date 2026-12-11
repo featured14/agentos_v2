@@ -274,4 +274,44 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
       "approved",
     );
   });
+
+  test("a pending share's detail view on the Memory page has Approve and Reject", async () => {
+    await send("memory_save", {
+      title: "Standup time",
+      content: "The team standup starts at 10:00.",
+      kind: "fact",
+      scope: "everyone",
+      global: true,
+    });
+    await sidebar()
+      .getByRole("button", { name: "Memory", exact: true })
+      .click();
+    await page.getByRole("tab", { name: "Memories" }).click();
+    await page.getByRole("combobox", { name: "Status" }).click();
+    await page
+      .getByRole("option", { name: "Waiting for approval", exact: true })
+      .click();
+    await page
+      .getByRole("list", { name: "Memories across agents" })
+      .getByRole("button", { name: /Standup time/ })
+      .click();
+    const detail = page.getByRole("article", { name: "Memory detail" });
+    await expect(detail).toContainText("Mira asked to share this");
+    await expect(
+      detail.getByRole("button", { name: /^(Approve|Reject)$/ }),
+    ).toHaveText(["Approve", "Reject"]);
+    await capture(app, "05-detail-pending");
+    await detail.getByRole("button", { name: "Approve" }).click();
+    await expect
+      .poll(async () => {
+        const found = (await library()).memories.find(
+          (memory) => memory.title === "Standup time",
+        );
+        return found?.status;
+      })
+      .toBe("active");
+    await expect(
+      page.getByRole("tab", { name: "Inbox", exact: true }),
+    ).toBeVisible();
+  });
 });
