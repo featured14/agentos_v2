@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFile } from "node:fs/promises";
+import { copyFile, cp } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { compileNative } from "./native.mjs";
@@ -74,6 +74,10 @@ await build({
   define: { "process.env.NODE_ENV": '"production"' },
 });
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
+// The bundled fonts and their OFL licences, loaded by index.css as ./fonts/*.
+await cp("src/renderer/assets/fonts", "out/renderer/fonts", {
+  recursive: true,
+});
 // Tailwind v4 compiles the shadcn theme and every utility class used in src/renderer.
 const tailwindCli = join(
   dirname(
