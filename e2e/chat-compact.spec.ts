@@ -14,26 +14,27 @@ const coverage = {
   tag: ["@main", "@renderer", "@runtimes", "@storage", "@agent"],
 };
 
-function launch(directory: string) {
+function launch(directory: string, extra: Record<string, string> = {}) {
   return electron.launch({
     args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
     env: {
       ...process.env,
       AGENTOS_E2E_USER_DATA: directory,
       AGENTOS_E2E_FAKE_CHAT: "1",
+      ...extra,
     },
   });
 }
 
 /** Mira on a fixture Codex account: real turns through the fixture CLI,
  *  which logs its context use as Codex does. */
-async function activate(page: Page) {
-  return page.evaluate(async () => {
+async function activate(page: Page, runtime: "codex" | "claude" = "codex") {
+  return page.evaluate(async (runtime) => {
     const shell = (window as unknown as { shell: Shell }).shell;
     for (let i = 0; i < 100; i++) {
       const result = await shell.runtimeAction({
         type: "add",
-        runtime: "codex",
+        runtime,
         label: "Work",
       });
       if (!result.error) break;
@@ -52,7 +53,7 @@ async function activate(page: Page) {
       preset: "personal",
       color: "Teal",
       persona: "",
-      runtime: "codex",
+      runtime,
       accountId,
       model: "fixture-model",
       effort: "medium",
@@ -63,7 +64,7 @@ async function activate(page: Page) {
     });
     if ("error" in result) throw new Error(result.error);
     return result.agent.id;
-  });
+  }, runtime);
 }
 
 async function capture(app: ElectronApplication, name: string) {
@@ -195,5 +196,137 @@ test.describe("compacting a chat in place", coverage, () => {
       chat().getByRole("article", { name: "Message from you" }),
     ).toHaveCount(4);
     await expect(meter()).toHaveText("5%");
+  });
+});
+
+for (const runtime of ["claude", "codex"] as const) {
+  test.describe(`compaction that cannot finish (${runtime})`, coverage, () => {
+    test.describe.configure({ mode: "serial" });
+    let directory: string;
+    let app: ElectronApplication;
+    let page: Page;
+    const chat = () =>
+      page.getByRole("region", { name: "Conversation with Mira" });
+    const replies = () =>
+      chat().getByRole("article", { name: "Reply from Mira" });
+    async function send(text: string, reply: string) {
+      await chat().getByRole("textbox", { name: "Message Mira" }).fill(text);
+      await chat().getByRole("button", { name: "Send message" }).click();
+      await expect(replies().last()).toContainText(reply, { timeout: 30_000 });
+    }
+    async function open(extra: Record<string, string>) {
+      app = await launch(directory, extra);
+      page = await app.firstWindow();
+      await page.emulateMedia({ reducedMotion: "reduce" });
+      await app.evaluate(({ BrowserWindow }) => {
+        BrowserWindow.getAllWindows()[0]!.setContentSize(1400, 860);
+      });
+      await page
+        .getByRole("complementary", { name: "AgentOS sidebar" })
+        .getByRole("button", { name: "Open Mira" })
+        .click();
+      await expect(chat()).toBeVisible();
+    }
+
+    test.beforeAll(async () => {
+      test.setTimeout(120_000);
+      directory = await mkdtemp(join(tmpdir(), "agentos-chat-compact-fail-"));
+      app = await launch(directory);
+      page = await app.firstWindow();
+      await expect(
+        page.getByRole("heading", { name: "Connect a runtime first" }),
+      ).toBeVisible();
+      await activate(page, runtime);
+      await app.close();
+      // The agent's summary turn reaches for a tool, so it cannot finish.
+      await open({ AGENTOS_FIXTURE_COMPACT_TOOL: "1" });
+    });
+
+    test.afterAll(async () => {
+      await app?.close().catch(() => undefined);
+      await rm(directory, { recursive: true, force: true });
+    });
+
+    test("a failed compaction shows the error and the chat keeps its session", async () => {
+      await send("Plan the spring garden layout", "Hello world");
+      await chat()
+        .getByRole("button", { name: /^Chat: .*\. Switch chat$/ })
+        .click();
+      await page
+        .getByRole("menuitem", { name: "Compact conversation" })
+        .click();
+      const error = chat().getByRole("alert").filter({
+        hasText: "Not compacted",
+      });
+      await expect(error).toBeVisible({ timeout: 30_000 });
+      await capture(app, `${runtime}-04-compact-error`);
+      // No divider, nothing lost, and the old session still takes messages.
+      await expect(
+        chat().getByRole("separator", { name: /^Conversation compacted at / }),
+      ).toHaveCount(0);
+      await expect(
+        chat().getByRole("article", { name: "Message from you" }),
+      ).toContainText("Plan the spring garden layout");
+      await send("still here?", "Hello world");
+      await expect(
+        chat().getByRole("article", { name: "Message from you" }),
+      ).toHaveCount(2);
+      await error.getByRole("button", { name: "Dismiss" }).click();
+      await expect(error).toHaveCount(0);
+    });
+  });
+}
+
+test.describe("compacting a Claude chat in place", coverage, () => {
+  let directory: string;
+  let app: ElectronApplication;
+
+  test.afterAll(async () => {
+    await app?.close().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true });
+  });
+
+  test("Compact keeps the Claude chat, adds a divider and continues from the note", async () => {
+    test.setTimeout(120_000);
+    directory = await mkdtemp(join(tmpdir(), "agentos-chat-compact-claude-"));
+    app = await launch(directory);
+    let page = await app.firstWindow();
+    await expect(
+      page.getByRole("heading", { name: "Connect a runtime first" }),
+    ).toBeVisible();
+    await activate(page, "claude");
+    await app.close();
+    app = await launch(directory);
+    page = await app.firstWindow();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page
+      .getByRole("complementary", { name: "AgentOS sidebar" })
+      .getByRole("button", { name: "Open Mira" })
+      .click();
+    const chat = page.getByRole("region", { name: "Conversation with Mira" });
+    const replies = chat.getByRole("article", { name: "Reply from Mira" });
+    const send = async (text: string, reply: string) => {
+      await chat.getByRole("textbox", { name: "Message Mira" }).fill(text);
+      await chat.getByRole("button", { name: "Send message" }).click();
+      await expect(replies.last()).toContainText(reply, { timeout: 30_000 });
+    };
+    await send("Plan the spring garden layout", "Hello world");
+    await expect(chat.getByRole("meter", { name: "Context used" })).toHaveText(
+      "5%",
+    );
+    await chat
+      .getByRole("button", { name: /^Chat: .*\. Switch chat$/ })
+      .click();
+    await page.getByRole("menuitem", { name: "Compact conversation" }).click();
+    const divider = chat.getByRole("separator", {
+      name: /^Conversation compacted at /,
+    });
+    await expect(divider).toHaveCount(1, { timeout: 30_000 });
+    await capture(app, "claude-02-compacted-divider");
+    await expect(
+      chat.getByRole("article", { name: "Message from you" }),
+    ).toContainText("Plan the spring garden layout");
+    await send("continued?", "Continued from the note.");
+    await expect(divider).toHaveCount(1);
   });
 });
