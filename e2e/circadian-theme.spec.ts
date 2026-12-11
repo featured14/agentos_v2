@@ -320,6 +320,50 @@ test.describe("circadian theme", coverage, () => {
     await expect(page.getByTestId("ambient-wave").first()).toBeVisible();
   });
 
+  test("the options and the switch work by keyboard with a visible focus ring", async () => {
+    await openAppearance();
+    const aurora = themes().getByRole("button", {
+      name: "Aurora",
+      exact: true,
+    });
+    await aurora.focus();
+    await page.keyboard.press("Tab"); // Zenith
+    await expect(
+      themes().getByRole("button", { name: "Zenith", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(
+      themes().getByRole("button", { name: "Zenith", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(await phase()).toBe("zenith");
+    const ring = async (locator: ReturnType<typeof waveSwitch>) =>
+      locator.evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          focusVisible: element.matches(":focus-visible"),
+          outline:
+            style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0,
+          shadow: style.boxShadow !== "none",
+        };
+      });
+    const zenith = await ring(
+      themes().getByRole("button", { name: "Zenith", exact: true }),
+    );
+    expect(zenith.focusVisible).toBe(true);
+    expect(zenith.outline || zenith.shadow).toBe(true);
+    await capture(app, "appearance-keyboard-focus-option");
+    await waveSwitch().focus();
+    await expect(waveSwitch()).toBeFocused();
+    const switchRing = await ring(waveSwitch());
+    expect(switchRing.focusVisible).toBe(true);
+    expect(switchRing.outline || switchRing.shadow).toBe(true);
+    await capture(app, "appearance-keyboard-focus-switch");
+    await page.keyboard.press("Space");
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "false");
+    await page.keyboard.press("Space");
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "true");
+  });
+
   test("the running wave costs no layout or paint per frame", async () => {
     await choose("Aurora");
     await backToChat();
