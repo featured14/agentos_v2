@@ -279,6 +279,22 @@ describe("memory", () => {
     expect(
       await store.tool(work, "memory_forget", { id: local.id, reason: "x" }),
     ).toMatchObject({ refused: expect.any(String) });
+    // Replacing a global memory from a project chat keeps it global.
+    const replaced = await save(store, home, {
+      ...entry,
+      title: "Canary preference v2",
+      content: "Bogdan prefers two canary checklists everywhere.",
+      supersedes: shared.id,
+    });
+    expect(replaced.project).toBeUndefined();
+    // A global memory can't be retired in favour of a project-only one.
+    expect(
+      await store.tool(home, "memory_forget", {
+        id: replaced.id,
+        reason: "Replaced",
+        superseded_by: local.id,
+      }),
+    ).toEqual({ refused: "invalid_replacement" });
   });
 
   it("records escaped bounded recall and repeats it only after a revision changes", async () => {

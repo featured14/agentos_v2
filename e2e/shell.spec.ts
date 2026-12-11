@@ -1489,8 +1489,11 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         view.evaluate(async (id) => {
           const { shell } = window as unknown as { shell: Shell };
           const chats = await shell.work({ kind: "chats", agentId: id });
-          // A deleted agent has no chats left.
-          if (!chats.ok) return [];
+          // A deleted agent has no chats left; any other failure is one.
+          if (!chats.ok) {
+            if (chats.error === "Agent not found.") return [];
+            throw new Error(chats.error);
+          }
           const chatId = chats.value[0]?.id;
           return chatId ? (await shell.chatHistory(id, chatId)).turns : [];
         }, id);

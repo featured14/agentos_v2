@@ -713,10 +713,14 @@ export class Store {
           confirmed: updated,
           provenance: provenance(who, updated),
           // Only private memories belong to a project: shared stores serve
-          // other agents, whose projects are their own.
-          ...(who.project &&
-            !global &&
-            scope === "private" && { project: who.project }),
+          // other agents, whose projects are their own. A replacement keeps
+          // the visibility of the memory it replaces, so no project loses a
+          // fact it could see.
+          ...(previous
+            ? previous.memory.project && { project: previous.memory.project }
+            : who.project &&
+              !global &&
+              scope === "private" && { project: who.project }),
         };
         transaction(db, () => {
           if (previous)
@@ -795,7 +799,9 @@ export class Store {
           (!target ||
             target.db !== found.db ||
             !active(target.memory) ||
-            target.memory.id === input.id)
+            target.memory.id === input.id ||
+            // The replacement must be visible wherever the original was.
+            target.memory.project !== found.memory.project)
         )
           return { refused: "invalid_replacement" };
         const refused = refusal(input.reason);
