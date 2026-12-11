@@ -103,7 +103,13 @@ if (claude) {
   flag("--effort", process.env.AGENTOS_FIXTURE_EFFORT ?? "high");
   flag("--output-format", "stream-json");
   flag("--include-partial-messages");
-  flag("--tools", "default");
+  // A compaction's summary turn runs without tools.
+  flag(
+    "--tools",
+    fullPrompt.startsWith("This conversation is being compacted")
+      ? ""
+      : "default",
+  );
   flag("--permission-mode", "bypassPermissions");
   flag("--permission-prompts", "none");
   flag("--setting-sources", "");

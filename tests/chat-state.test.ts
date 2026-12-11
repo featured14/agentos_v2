@@ -339,3 +339,51 @@ it("shows a running compaction, then its divider after the newest turn, and rese
     { at: 6, after: turn.turnId },
   ]);
 });
+
+it("keeps a divider on its turn while that turn is retried", () => {
+  const chatId = "chat";
+  const failed = {
+    turnId: "11111111-1111-4111-8111-111111111111",
+    prompt: "Hello",
+    text: "",
+    sentAt: 1,
+    repliedAt: 2,
+    activities: [],
+    state: "failed" as const,
+  };
+  const loaded = chatReducer(
+    {},
+    {
+      type: "history",
+      chatId,
+      page: {
+        turns: [failed],
+        before: null,
+        compactions: [{ at: 3, after: failed.turnId }],
+      },
+    },
+  );
+  const retrying = chatReducer(loaded, {
+    type: "send",
+    chatId,
+    turnId: "retry",
+    prompt: "Hello",
+    at: 4,
+    retryId: failed.turnId,
+  });
+  expect(retrying.chat?.compactions).toEqual([{ at: 3, after: "retry" }]);
+  // A retry that never starts puts the turn and its divider back.
+  const restored = chatReducer(retrying, {
+    type: "event",
+    at: 5,
+    event: {
+      agentId: "agent",
+      chatId,
+      turnId: "retry",
+      type: "interrupted",
+      beforeStart: true,
+    },
+  });
+  expect(restored.chat?.turns).toEqual([failed]);
+  expect(restored.chat?.compactions).toEqual([{ at: 3, after: failed.turnId }]);
+});

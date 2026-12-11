@@ -418,18 +418,28 @@ it("serves the core now tool to an agent without memory and records the call in 
 it.each(["claude", "codex"] as const)(
   "%s: compacts a chat by swapping its native session for a continuation note",
   async (runtime) => {
+    const cwd = await realpath(process.cwd());
     const services = {
-      ...servicesFor({ runtime }),
+      ...servicesFor({
+        runtime,
+        folders: [{ path: cwd, mode: "write" }],
+        fullAccess: true,
+      }),
       compact: vi.fn<NonNullable<TurnServices["compact"]>>(),
       continuation: vi.fn<NonNullable<TurnServices["continuation"]>>(),
     };
     services.compact.mockResolvedValue(true);
+    const launches: Parameters<SandboxPrepare>[0][] = [];
+    const sandbox: SandboxPrepare = (input) => {
+      launches.push(input);
+      return nodeSandbox()(input);
+    };
     const compaction = async () => {
       const events: TurnEvent[] = [];
       await runCompaction({
         agentId: randomUUID(),
         services,
-        sandbox: nodeSandbox(),
+        sandbox,
         workspaceRoot: process.cwd(),
         signal: new AbortController().signal,
         emit: (event) => events.push(event),
@@ -461,6 +471,12 @@ it.each(["claude", "codex"] as const)(
     });
     expect(services.save).not.toHaveBeenCalled();
     expect(services.record).not.toHaveBeenCalled();
+    // The summary turn can't change the user's folders, whatever the
+    // agent's grants (Claude also runs it without tools).
+    expect(launches.at(-1)).toMatchObject({
+      folders: [{ path: cwd, mode: "read" }],
+      fullAccess: false,
+    });
 
     // The next turn opens a fresh session with the note and saves it there
     // with its context use.
@@ -519,5 +535,35 @@ it("keeps the session when the note cannot be written", async () => {
       message: "The agent could not write a continuation note.",
     },
   ]);
+  expect(services.compact).not.toHaveBeenCalled();
+});
+
+it("keeps the session when the compaction is canceled", async () => {
+  const services = {
+    ...servicesFor({ runtime: "codex" }),
+    compact: vi.fn<NonNullable<TurnServices["compact"]>>(),
+  };
+  services.session.mockResolvedValue(sessionId);
+  const abort = new AbortController();
+  const events: TurnEvent[] = [];
+  const canceling: SandboxPrepare = async (input) => {
+    const prepared = await nodeSandbox()(input);
+    return {
+      ...prepared,
+      launch: (command) => {
+        abort.abort();
+        return prepared.launch(command, {} as never);
+      },
+    };
+  };
+  await runCompaction({
+    agentId: randomUUID(),
+    services,
+    sandbox: canceling,
+    workspaceRoot: process.cwd(),
+    signal: abort.signal,
+    emit: (event) => events.push(event),
+  });
+  expect(events).toEqual([{ type: "interrupted" }]);
   expect(services.compact).not.toHaveBeenCalled();
 });

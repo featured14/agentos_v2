@@ -362,12 +362,19 @@ export function installChatIpc(
           null,
         );
       } catch {
-        // The host died or dropped it: nothing was swapped unless storage
-        // committed, which the chat shows on its next load.
-        if (!turn.finished) {
-          turn.finished = true;
-          turn.emit({ type: "error", message: compactFailed });
-        }
+        if (turn.finished) return;
+        // The host died or dropped it. Storage may have committed the swap
+        // before: then the chat is compacted, as its next load shows.
+        turn.finished = true;
+        const page = await storage
+          .chatPage(agentId, chatId, { limit: 1 })
+          .catch(() => undefined);
+        const done = page?.compactions?.find(({ at }) => at >= turn.sentAt);
+        turn.emit(
+          done
+            ? { type: "compacted", at: done.at }
+            : { type: "error", message: compactFailed },
+        );
       }
     })();
     turn.work = work;

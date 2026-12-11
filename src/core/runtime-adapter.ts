@@ -27,6 +27,10 @@ type Turn = Selection & {
   signal: AbortSignal;
   /** Process group placement of the runtime (see ProcessOptions). */
   group?: ProcessOptions["group"];
+  /** A summary only (compaction): Claude runs without tools, and no
+   *  context use is reported. The caller also makes every granted folder
+   *  read-only, which covers every runtime's own tools. */
+  summaryOnly?: true;
 };
 
 export interface RuntimeAdapter {
@@ -152,7 +156,7 @@ export function runtimeAdapter(
                 ]
               : []),
             "--tools",
-            "default",
+            turn.summaryOnly ? "" : "default",
             "--permission-mode",
             "bypassPermissions",
             "--permission-prompts",
@@ -408,9 +412,12 @@ export function runtimeAdapter(
         turn.signal.throwIfAborted();
         if (nativeId && final !== undefined) {
           // Codex reports its context only in its own session log.
-          if (!claude && turn.env?.CODEX_HOME)
+          if (!claude && turn.env?.CODEX_HOME && !turn.summaryOnly) {
             context = await codexContext(turn.env.CODEX_HOME, nativeId);
-          if (context) emit({ type: "context", ...context });
+            turn.signal.throwIfAborted();
+          }
+          if (context && !turn.summaryOnly)
+            emit({ type: "context", ...context });
           emit({ type: "final", text: final });
           return { sessionId: nativeId, text: final };
         }

@@ -96,9 +96,12 @@ async function prepare({
   signal,
   emit,
   setStage,
+  readOnly,
 }: {
   agentId: string;
   noMemory?: boolean;
+  /** Every granted folder read-only, whatever the agent's grants. */
+  readOnly?: boolean;
   services: TurnServices;
   sandbox: SandboxPrepare | undefined;
   toolHelper?: string;
@@ -157,8 +160,10 @@ async function prepare({
         agentId,
         accountId,
         cwd,
-        folders: config.folders,
-        fullAccess: config.fullAccess,
+        folders: readOnly
+          ? config.folders.map(({ path }) => ({ path, mode: "read" as const }))
+          : config.folders,
+        fullAccess: readOnly ? false : config.fullAccess,
         bridgeFiles: toolBridge ? [toolBridge.command] : undefined,
       })
     : { launch: unavailableRuntimeLaunch, env: {} };
@@ -432,6 +437,8 @@ export async function runCompaction({
   let stage = "setup";
   const failed = (message: string) => emit({ type: "error", message });
   try {
+    // The note is all it may produce: the runtime's own tools can't change
+    // the user's folders (and Claude gets none).
     const ready = await prepare({
       agentId,
       services,
@@ -440,6 +447,7 @@ export async function runCompaction({
       signal,
       emit,
       setStage: (value) => (stage = value),
+      readOnly: true,
     });
     if (!ready) return;
     const { config, revisionId, cwd, prepared, target, bindingFor } = ready;
@@ -464,6 +472,7 @@ export async function runCompaction({
         sessionId,
         signal,
         group: "inherit",
+        summaryOnly: true,
       },
       // The note is not shown in the chat.
       (value) => {
@@ -476,6 +485,8 @@ export async function runCompaction({
       else failed("The agent could not write a continuation note.");
       return;
     }
+    // A cancel that came in meanwhile keeps the session.
+    signal.throwIfAborted();
     stage = "storage";
     const at = Date.now();
     await services.compact({ sessionId, continuation: note, at });

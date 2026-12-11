@@ -57,6 +57,15 @@ type Action =
     }
   | { type: "event"; event: ChatEvent; at: number };
 
+const moveCompactions = (
+  compactions: ChatCompaction[],
+  from: string,
+  to: string,
+) =>
+  compactions.map((item) =>
+    item.after === from ? { ...item, after: to } : item,
+  );
+
 export function chatReducer(
   state: Record<string, Conversation>,
   action: Action,
@@ -116,6 +125,10 @@ export function chatReducer(
       return update({
         unavailable: undefined,
         retried: chat.turns.find((item) => item.turnId === action.retryId),
+        // A retried turn keeps its place, and so its divider.
+        compactions: action.retryId
+          ? moveCompactions(chat.compactions, action.retryId, action.turnId)
+          : chat.compactions,
         turns: action.retryId
           ? chat.turns.map((item) =>
               item.turnId === action.retryId
@@ -178,6 +191,13 @@ export function chatReducer(
       const restore = (unavailable?: Conversation["unavailable"]) =>
         update({
           unavailable,
+          compactions: chat.retried
+            ? moveCompactions(
+                chat.compactions,
+                turn.turnId,
+                chat.retried.turnId,
+              )
+            : chat.compactions,
           draft: chat.retried ? chat.draft : chat.draft || turn.prompt,
           retried: undefined,
           turns: chat.turns.flatMap((item) =>

@@ -1,4 +1,5 @@
-import { open, readdir } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ContextUsage } from "../shared/chat";
@@ -22,10 +23,30 @@ const tokenCount = z.object({
 const tailBytes = 2 * 1024 * 1024;
 /** Day folders searched, newest first, for a resumed session's log. */
 const maxDays = 400;
+/** Entries read from one folder of the log tree. */
+const maxEntries = 2000;
+
+/** Up to `maxEntries` entries of `dir` (the folder is the runtime's). */
+async function entries(dir: string) {
+  const found: { name: string; directory: boolean; file: boolean }[] = [];
+  try {
+    for await (const entry of await opendir(dir)) {
+      found.push({
+        name: entry.name,
+        directory: entry.isDirectory(),
+        file: entry.isFile(),
+      });
+      if (found.length >= maxEntries) break;
+    }
+  } catch {
+    // Missing or unreadable: nothing here.
+  }
+  return found;
+}
 
 const newestFirst = async (dir: string, pattern: RegExp) =>
-  (await readdir(dir, { withFileTypes: true }).catch(() => []))
-    .filter((entry) => entry.isDirectory() && pattern.test(entry.name))
+  (await entries(dir))
+    .filter((entry) => entry.directory && pattern.test(entry.name))
     .map((entry) => entry.name)
     .sort()
     .reverse();
@@ -40,11 +61,9 @@ async function sessionLog(home: string, threadId: string) {
       for (const day of await newestFirst(join(root, year, month), /^\d{2}$/)) {
         if (++days > maxDays) return;
         const dir = join(root, year, month, day);
-        const found = (
-          await readdir(dir, { withFileTypes: true }).catch(() => [])
-        ).find(
+        const found = (await entries(dir)).find(
           (entry) =>
-            entry.isFile() &&
+            entry.file &&
             entry.name.startsWith("rollout-") &&
             entry.name.endsWith(`-${threadId}.jsonl`),
         );
@@ -65,10 +84,16 @@ export async function codexContext(
   try {
     const path = await sessionLog(home, threadId);
     if (!path) return;
-    const file = await open(path, "r");
+    // Never through a link the runtime may have put there.
+    const file = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
     let text: string;
     try {
-      const { size } = await file.stat();
+      const stats = await file.stat();
+      if (!stats.isFile()) return;
+      const { size } = stats;
       const start = Math.max(0, size - tailBytes);
       const buffer = Buffer.alloc(size - start);
       await file.read(buffer, 0, buffer.length, start);
