@@ -12,7 +12,8 @@ import {
 export function useChat(agentId?: string, chatId?: string) {
   const [state, dispatch] = useReducer(chatReducer, {});
   const requested = useRef(new Set<string>());
-  const pending = useRef(new Set<string>());
+  // Each agent's message being sent, until the kernel has finished its turn.
+  const pending = useRef(new Map<string, Promise<unknown>>());
   const loadingOlder = useRef(new Set<string>());
   useEffect(
     () =>
@@ -80,7 +81,8 @@ export function useChat(agentId?: string, chatId?: string) {
       const prompt = retry?.prompt ?? chat.draft;
       if (!prompt.trim()) return;
       const turnId = crypto.randomUUID();
-      pending.current.add(agentId);
+      let sent!: () => void;
+      pending.current.set(agentId, new Promise<void>((done) => (sent = done)));
       dispatch({
         type: "send",
         chatId,
@@ -109,20 +111,18 @@ export function useChat(agentId?: string, chatId?: string) {
         dispatch({ type: "event", event, at: Date.now() });
       } finally {
         pending.current.delete(agentId);
+        sent();
       }
     },
     /** Compacts the chat in place (also done automatically when a reply
      *  fills the context). */
     async compact() {
-      if (
-        !agentId ||
-        !chatId ||
-        chat.history !== "ready" ||
-        chat.compacting ||
-        pending.current.has(agentId)
-      )
+      if (!agentId || !chatId || chat.history !== "ready" || chat.compacting)
         return;
       try {
+        // A reply can show before its turn has finished: wait for it rather
+        // than drop the click.
+        await pending.current.get(agentId);
         await window.shell.chatCompact(agentId, chatId);
       } catch {
         dispatch({
