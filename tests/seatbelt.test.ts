@@ -376,6 +376,7 @@ it("keeps the agent home read-only for a summary run, and its runtime state writ
   try {
     const home = join(f.data, "agent-workspaces", "selected");
     await mkdir(home, { recursive: true });
+    await writeFile(join(home, "notes.md"), "fixture");
     const readOnly = { cwd: home, folders: [], readOnlyHome: true };
     const { launch, env } = await f.prepare(false, process.execPath, readOnly);
     const context = { agentId: "selected", revisionId: "r", cwd: home };
@@ -423,12 +424,21 @@ it("keeps the agent home read-only for a summary run, and its runtime state writ
       const assert = require("node:assert/strict");
       const fs = require("node:fs");
       const path = require("node:path");
-      assert.throws(() => fs.writeFileSync(path.join(process.argv[1], "x"), "no"), { code: /^(EPERM|EACCES)$/ });
-      fs.readdirSync(process.argv[1]);
-      fs.writeFileSync(path.join(process.env.HOME, "session"), "ok");
+      const [home, other] = process.argv.slice(1);
+      const denied = (fn) => assert.throws(fn, { code: /^(EPERM|EACCES)$/ });
+      denied(() => fs.writeFileSync(path.join(home, "x"), "no"));
+      assert.equal(fs.readFileSync(path.join(home, "notes.md"), "utf8"), "fixture");
+      fs.readdirSync(home);
+      const session = path.join(process.env.HOME, "session");
+      fs.writeFileSync(session, "ok");
+      denied(() => fs.linkSync(session, path.join(home, "linked")));
+      denied(() => fs.renameSync(session, path.join(home, "moved")));
+      denied(() => fs.renameSync(path.join(home, "notes.md"), path.join(process.env.HOME, "notes.md")));
+      denied(() => fs.readFileSync(path.join(other, "private.txt")));
+      denied(() => fs.readdirSync(other));
     `;
     const command = launch(
-      { bin: process.execPath, args: ["-e", script, home] },
+      { bin: process.execPath, args: ["-e", script, home, f.other] },
       context,
     );
     const result = spawnSync(command.bin, command.args, {

@@ -13,6 +13,8 @@ import {
 } from "../src/agent/chat-turn";
 import * as toolBridge from "../src/tools/bridge";
 import type { TurnEvent } from "../src/shared/chat";
+import type { Identity } from "../src/memory/protocol";
+import { Store, type Recall } from "../src/memory/store";
 
 const cli = resolve("tests/fixtures/runtime-chat/cli.mjs");
 const sessionId = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
@@ -509,6 +511,95 @@ it.each(["claude", "codex"] as const)(
     expect(services.continuation).not.toHaveBeenCalled();
   },
 );
+
+it("recalls the chat's project tasks again in the session a compaction opens", async () => {
+  const root = await mkdtemp(join(tmpdir(), "chat-compact-recall-"));
+  const store = new Store(root);
+  try {
+    const agentId = randomUUID();
+    const project = randomUUID();
+    const at = Date.parse("2026-12-01T09:00:00.000Z");
+    await store.indexTasks(agentId, {
+      cursor: 1,
+      projects: [{ id: project, archived: false }],
+      tasks: [
+        {
+          id: randomUUID(),
+          number: 7,
+          projectId: project,
+          title: "Release train notes",
+          description: "Write the release train notes.",
+          status: "todo",
+          priority: "medium",
+          reporter: "user",
+          links: {},
+          originChatId: null,
+          createdAt: at,
+          updatedAt: at,
+          closedAt: null,
+          closedFrom: null,
+          dueAt: null,
+          archivedAt: null,
+          projectArchivedAt: null,
+          comments: 0,
+          thread: [],
+          history: [],
+        },
+      ],
+    });
+    // The kernel scopes recall to the chat's project, which a compaction
+    // keeps (same chat).
+    const services = {
+      ...servicesFor({ runtime: "claude" }),
+      continuation: vi.fn<NonNullable<TurnServices["continuation"]>>(),
+    };
+    const recalls: Recall[] = [];
+    services.memory = {
+      // Every turn asks about the task; the fixture CLI's own commands are
+      // the user's text.
+      recall: async (who: Identity, _query: string, prior: string) => {
+        const value = await store.recall(
+          { ...who, project },
+          "release train notes",
+          prior,
+        );
+        recalls.push(value);
+        return value;
+      },
+      call: async (op: { kind: string; who: Identity; value?: Recall }) => {
+        if (op.kind === "log") store.log(op.who, op.value);
+        return null;
+      },
+    } as unknown as TurnServices["memory"];
+    const tasksOf = (value: Recall | undefined) => (value?.tasks ?? []).length;
+
+    // Before the compaction the task is recalled once in the session.
+    services.session.mockResolvedValue(sessionId);
+    await turn(services, "release train notes", { agentId });
+    expect(tasksOf(recalls.at(-1))).toBe(1);
+    await turn(services, "release train notes", { agentId });
+    expect(tasksOf(recalls.at(-1))).toBe(0);
+
+    // After the swap the fresh session starts from the note, and recall
+    // brings the project's task back into it.
+    services.session.mockResolvedValue(null);
+    services.continuation.mockResolvedValue(
+      "Continuation note: the user said hello.",
+    );
+    // The fixture replies so only if the note and then the recall open the
+    // prompt.
+    const next = await turn(services, "continued?", { agentId });
+    expect(next.events.at(-1)).toEqual({
+      type: "final",
+      text: "Continued from the note.",
+    });
+    expect(tasksOf(recalls.at(-1))).toBe(1);
+    expect(recalls.at(-1)!.prompt).toContain("Release train notes");
+  } finally {
+    store.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 it("keeps the session when the note cannot be written", async () => {
   const services = {
