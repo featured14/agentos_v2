@@ -16,11 +16,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { replaceDir, replaceFile } from "../scripts/assets.mjs";
 
 // Lets a test pause one build at its next rename (after it has decided what
-// to replace) while other builds run.
-const gate = vi.hoisted(() => ({ pause: null }));
+// to replace) while other builds run, and records every rename.
+const gate = vi.hoisted(() => ({ pause: null, renames: [] }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const fs = await importOriginal();
   const rename = async (...args) => {
+    gate.renames.push(args.map(String));
     const pause = gate.pause;
     gate.pause = null;
     if (pause) {
@@ -45,6 +46,10 @@ const build = (fn, source, target) =>
     source,
     target,
   ]);
+
+// Everything under the font folder, temp files included, once builds are done.
+const layout = async (dir) => (await readdir(dir, { recursive: true })).sort();
+const fontLayout = ["Sans.woff2", "licences", "licences/OFL.txt"];
 
 // Every file under `dir` with its contents, without builds' temp files.
 const snapshot = async (dir) => {
@@ -99,6 +104,7 @@ describe("build asset copies", () => {
       await builds;
       if (!fresh) expect(reads).toBeGreaterThan(0);
       expect(await snapshot(target)).toEqual(await snapshot(source));
+      expect(await layout(target)).toEqual(fontLayout);
       expect(await readdir(out)).toEqual(["fonts"]);
     }
   });
@@ -115,6 +121,7 @@ describe("build asset copies", () => {
       released: new Promise((resolve) => (release = resolve)),
     };
     const atRename = new Promise((resolve) => (reached = resolve));
+    gate.renames = [];
     const slow = replaceDir(source, target);
     await atRename;
     // Build B finishes in the meantime.
@@ -129,7 +136,11 @@ describe("build asset copies", () => {
     while (!done);
     await slow;
     expect(await snapshot(target)).toEqual(published);
+    expect(await layout(target)).toEqual(fontLayout);
     expect(await readdir(out)).toEqual(["fonts"]);
+    // Neither build moved the published folder itself.
+    expect(gate.renames.length).toBeGreaterThan(0);
+    for (const paths of gate.renames) expect(paths).not.toContain(target);
   });
 
   it("drops a file removed from the sources and leaves a matching copy alone", async () => {
@@ -143,6 +154,7 @@ describe("build asset copies", () => {
     const { ino } = await stat(join(target, "Sans.woff2"));
     await replaceDir(source, target);
     expect((await stat(join(target, "Sans.woff2"))).ino).toBe(ino);
+    expect(await layout(target)).toEqual(fontLayout);
     expect(await readdir(out)).toEqual(["fonts"]);
   });
 
