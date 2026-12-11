@@ -9,6 +9,7 @@ React shell → sandboxed preload → Electron kernel (main process)
                                      │     └─ embedder child (nice 10)
                                      ├─ memory reader thread → Memory page views (read-only)
                                      ├─ tasks module: archive timer (SQL runs in the storage worker)
+                                     ├─ scheduler module → scheduler process (own group, restart budget)
                                      └─ process supervisor
                                           ├─ IPC → agent host A (POSIX group A)
                                           │         ├─ chat turns, recall, agentos MCP bridge
@@ -53,12 +54,17 @@ sets. Every branch that adds a feature says here which process it runs in.
 | Memory page views                                                                             | Memory reader thread                                                                                                                                                                                                                                                                 | Turn times still pass through the kernel (open: audit slip 3)                      |
 | Embedder                                                                                      | Forked child, nice 10, exits when idle                                                                                                                                                                                                                                               |                                                                                    |
 | Fonts, board drag and layout                                                                  | Renderer                                                                                                                                                                                                                                                                             | Fonts are local assets under CSP `font-src 'self'`                                 |
+| Scheduler: clock, due times, catch-up, limits, chains                                         | Scheduler process (`scheduler/host.ts`, `scheduler/engine.ts`), started by the `scheduler` module as a process-backed module; SQL in the storage worker through the kernel                                                                                                           | See [scheduler.md](scheduler.md). Down: schedules wait, the rest keeps working     |
+| Scheduler delivery: reminder cards, wake-up turns, notification events                        | Kernel forwards (`main/schedule-delivery.ts`, `main/chat-ipc.ts`); wake-up turns run in the agent host like any turn                                                                                                                                                                 | Events are content-free; no consumer yet                                           |
 | Window state                                                                                  | Kernel, small debounced write                                                                                                                                                                                                                                                        |                                                                                    |
 
-Memory is still created by `startApp` rather than registered as a module, and
-there is no process-backed module kind or bus handshake yet (audit items G, K
-and J). Land those before the next process (scheduler, delegated agents, gate,
-connectors) so it is not wired by hand.
+Memory is still created by `startApp` rather than registered as a module,
+and there is no bus handshake yet (audit items G and J). The process-backed
+module kind (audit item K) is `core/process-module.ts`: a Node-mode child
+that leads its own POSIX group, a private typed bus with a hello request,
+restart within a budget (two by default, reset after 30 seconds running),
+group reaping on stop, and `degraded` health while it is not running. The
+scheduler is its first user; agent hosts still use `AgentProcess`.
 
 ## Chat titles
 

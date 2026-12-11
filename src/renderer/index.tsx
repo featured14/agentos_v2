@@ -41,6 +41,7 @@ import {
 import { cn } from "./lib/utils";
 import { useUnreadAgents, useWorkspace, work } from "./work/api";
 import { TasksView, type TasksPreset } from "./work/tasks-view";
+import { ScheduleView, type ScheduleRoute } from "./schedule/schedule-view";
 import {
   ArchiveProjectDialog,
   ArchivedProjects,
@@ -184,6 +185,22 @@ function App() {
   const unreadAgents = useUnreadAgents(agents.map((entry) => entry.id));
   const [renaming, setRenaming] = useState<ChatSummary>();
   const [tasksPreset, setTasksPreset] = useState<TasksPreset>();
+  // Where each agent's Schedule tab is: never another agent's schedule.
+  const [scheduleRoutes, setScheduleRoutes] = useState<
+    Record<string, ScheduleRoute>
+  >({});
+  const scheduleRoute: ScheduleRoute = (agent && scheduleRoutes[agent.id]) || {
+    view: "upcoming",
+  };
+  const setScheduleRoute = (route: ScheduleRoute) => {
+    if (agent)
+      setScheduleRoutes((current) => ({ ...current, [agent.id]: route }));
+  };
+  /** Opens one of the agent's schedules in its Schedule tab. */
+  function openSchedule(scheduleId: string) {
+    setScheduleRoute({ view: "detail", scheduleId, from: "upcoming" });
+    setAgentTab("schedule");
+  }
   const [projectDialog, setProjectDialog] = useState<
     { kind: "new" } | { kind: "archive"; project: Project }
   >();
@@ -538,6 +555,17 @@ function App() {
                     openChat={openChat}
                   />
                 }
+                schedule={
+                  <ScheduleView
+                    key={agent.id}
+                    agent={agent}
+                    projects={workspace.projects}
+                    chats={workspace.chats}
+                    route={scheduleRoute}
+                    setRoute={setScheduleRoute}
+                    openChat={openChat}
+                  />
+                }
                 archived={
                   <ArchivedProjects
                     key={agent.id}
@@ -585,6 +613,7 @@ function App() {
                   key={`${agent.id}:${chatId ?? ""}`}
                   agent={agent}
                   chat={chat}
+                  openSchedule={openSchedule}
                   header={
                     currentChat &&
                     currentProject &&

@@ -6,6 +6,7 @@ import type {
   ContextUsage,
   SavedChatTurn,
 } from "../shared/chat";
+import type { ScheduleMark } from "../shared/schedule";
 
 export type DisplayTurn = Omit<SavedChatTurn, "state"> & {
   state?: SavedChatTurn["state"] | "streaming";
@@ -28,6 +29,8 @@ type Conversation = {
   /** How full the native context was after the last reply; null when
    *  unknown (no reply yet, or compacted since). */
   context: ContextUsage | null;
+  /** The scheduler's cards, markers and notices around the loaded turns. */
+  schedule: ScheduleMark[];
 };
 export const initialConversation: Conversation = {
   draft: "",
@@ -37,11 +40,14 @@ export const initialConversation: Conversation = {
   older: "idle",
   compactions: [],
   context: null,
+  schedule: [],
 };
 
 type Action =
   | { type: "history"; chatId: string; page?: ChatPage }
   | { type: "older"; chatId: string; page?: ChatPage }
+  /** The newest page again, after the scheduler changed the chat. */
+  | { type: "refresh"; chatId: string; page: ChatPage }
   | { type: "olderLoading"; chatId: string }
   | { type: "connected"; chatId: string }
   /** A compaction could not start, or its error was dismissed. */
@@ -66,6 +72,11 @@ const moveCompactions = (
     item.after === from ? { ...item, after: to } : item,
   );
 
+/** Scheduler marks by ID, later ones winning. */
+const mergeMarks = (...lists: ScheduleMark[][]) => [
+  ...new Map(lists.flat().map((mark) => [mark.id, mark])).values(),
+];
+
 export function chatReducer(
   state: Record<string, Conversation>,
   action: Action,
@@ -84,7 +95,37 @@ export function chatReducer(
         before: action.page ? action.page.before : chat.before,
         compactions: action.page?.compactions ?? chat.compactions,
         context: action.page?.context ?? chat.context,
+        schedule: action.page ? (action.page.schedule ?? []) : chat.schedule,
       });
+    case "refresh": {
+      if (chat.history !== "ready") return state;
+      const { page } = action;
+      const ids = new Set(page.turns.map((turn) => turn.turnId));
+      const first = page.turns[0]?.sentAt ?? Infinity;
+      // Earlier pages already loaded stay; the newest page is replaced;
+      // turns still streaming (not saved yet) stay at the end.
+      const earlier = chat.turns.filter(
+        (turn) =>
+          !ids.has(turn.turnId) &&
+          turn.state !== "streaming" &&
+          turn.sentAt < first,
+      );
+      const streaming = chat.turns.filter(
+        (turn) => turn.state === "streaming" && !ids.has(turn.turnId),
+      );
+      return update({
+        turns: [...earlier, ...page.turns, ...streaming],
+        before: earlier.length ? chat.before : page.before,
+        compactions: [
+          ...chat.compactions.filter((item) =>
+            earlier.some((turn) => turn.turnId === item.after),
+          ),
+          ...(page.compactions ?? []),
+        ],
+        context: page.context ?? chat.context,
+        schedule: mergeMarks(chat.schedule, page.schedule ?? []),
+      });
+    }
     case "olderLoading":
       return update({ older: "loading" });
     case "older": {
@@ -100,6 +141,7 @@ export function chatReducer(
           ),
           ...chat.compactions,
         ],
+        schedule: mergeMarks(action.page.schedule ?? [], chat.schedule),
         turns: [
           ...action.page.turns.filter((turn) => !shown.has(turn.turnId)),
           ...chat.turns,
@@ -140,6 +182,29 @@ export function chatReducer(
     }
     case "event": {
       const { event, at } = action;
+      // A scheduled wake-up starts: its marker, then its reply streams.
+      if (event.type === "scheduled") {
+        if (
+          chat.history !== "ready" ||
+          chat.turns.some((item) => item.turnId === event.turnId)
+        )
+          return state;
+        return update({
+          turns: [
+            ...chat.turns,
+            {
+              turnId: event.turnId,
+              prompt: event.prompt,
+              sentAt: at,
+              repliedAt: at,
+              text: "",
+              activities: [],
+              state: "streaming",
+            },
+          ],
+          schedule: mergeMarks(chat.schedule, [event.mark]),
+        });
+      }
       if (event.type === "compacting")
         return update({
           compacting: {

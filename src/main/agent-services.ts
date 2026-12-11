@@ -4,6 +4,7 @@ import type { Runtimes } from "../runtimes/module";
 import type { loadStorage } from "../storage/module";
 import { memoryGrants } from "../shared/memory";
 import { agentView, type TaskOp } from "../tasks/tools";
+import type { Scheduler } from "../scheduler/module";
 
 /**
  * The kernel services an agent host may call: its own agent's definition,
@@ -17,6 +18,8 @@ export function agentServices({
   memory,
   tasksChanged,
   turnChat,
+  schedule,
+  turnInfo,
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
@@ -37,6 +40,13 @@ export function agentServices({
   /** The chat of the agent's running turn. When given, a host may only use
    *  that chat, so a faulty host cannot reach another project's chats. */
   turnChat?: (agentId: string) => string | undefined;
+  /** The scheduler, for the agent's schedule tools. */
+  schedule?: Pick<Scheduler, "tool">;
+  /** The agent's running turn, as the kernel knows it: whether it is a
+   *  scheduled wake-up decides what its tools may schedule. */
+  turnInfo?: (
+    agentId: string,
+  ) => { chatId: string; turnId: string; runId?: string } | undefined;
 }) {
   return async (agentId: string, request: HostRequest): Promise<unknown> => {
     /** The agent's board, limited to one project; the agent is the actor. */
@@ -136,6 +146,8 @@ export function agentServices({
       const config = await definition();
       return {
         ...who,
+        // A scheduled wake-up is a system turn, whatever the host claims.
+        ...(turnInfo?.(agentId)?.runId && { origin: "system" as const }),
         grants: config ? memoryGrants(config.memoryGrants) : [],
       };
     };
@@ -199,6 +211,35 @@ export function agentServices({
         if (request.op.op !== "list" && request.op.op !== "get")
           tasksChanged?.(agentId);
         return result;
+      }
+      case "schedule.op": {
+        const { project } = await scope(request.chatId);
+        // The turn is the kernel's running turn in that chat, never a
+        // claim of the host: a scheduled turn can't act as the user.
+        const turn = turnInfo?.(agentId);
+        if (!turn || turn.chatId !== request.chatId)
+          throw new Error("Not the running turn's chat");
+        if (project.archivedAt !== null)
+          return { error: "This chat's project is archived." };
+        if (!schedule) return { error: "The scheduler is not available." };
+        try {
+          return await schedule.tool(
+            {
+              agentId,
+              projectId: project.id,
+              chatId: request.chatId,
+              turnId: turn.turnId,
+              origin: turn.runId ? "wake" : "user",
+              ...(turn.runId && { runId: turn.runId }),
+            },
+            request.op,
+          );
+        } catch {
+          return {
+            error:
+              "The scheduler is restarting or didn't answer. Check with schedule_list before trying again.",
+          };
+        }
       }
       // A turn is saved in its own chat, even if the project was archived
       // while it ran.

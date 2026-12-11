@@ -15,6 +15,7 @@ await build({
     "src/memory/inference.ts",
     "src/preload/index.ts",
     "src/agent/host.ts",
+    "src/scheduler/host.ts",
     "src/agent/workload.ts",
     "src/agent/burn.ts",
   ],

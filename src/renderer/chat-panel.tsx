@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -48,6 +49,11 @@ import {
 import { AgentAvatar, Notice } from "./ui/feedback";
 import { useAgentAvatar } from "./avatar-asset";
 import { useAgentProcess, type useChat } from "./use-chat";
+import type { ScheduleMark } from "../shared/schedule";
+import { MarksAfter, SetChip, WakeDivider } from "./schedule/chat-marks";
+
+type WakeMark = Extract<ScheduleMark, { kind: "wake" }>;
+type SetMark = Extract<ScheduleMark, { kind: "set" }>;
 
 const clock = new Intl.DateTimeFormat(undefined, {
   hour: "2-digit",
@@ -149,6 +155,9 @@ const ChatTurn = memo(function ChatTurn({
   toggleTrace,
   openRecall,
   reviews,
+  wake,
+  chips,
+  openSchedule,
 }: {
   turn: DisplayTurn;
   newDay: boolean;
@@ -163,7 +172,14 @@ const ChatTurn = memo(function ChatTurn({
   openRecall?: (turnId: string) => void;
   /** Memories this turn asked to share, with the user's decisions. */
   reviews?: ShareReview[];
+  /** A scheduled wake-up: its marker shows instead of a message. */
+  wake?: WakeMark;
+  /** Schedules this turn's reply set. */
+  chips?: SetMark[];
+  openSchedule?: (scheduleId: string) => void;
 }) {
+  // A wake-up the agent had nothing to report on.
+  const quiet = !!wake && turn.text.trim() === "NO_REPLY";
   return (
     <motion.div
       className="flex flex-col gap-[18px]"
@@ -175,17 +191,21 @@ const ChatTurn = memo(function ChatTurn({
           {date.format(turn.sentAt)}
         </div>
       )}
-      <article
-        aria-label="Message from you"
-        className="flex min-w-0 flex-col items-end pl-[60px]"
-      >
-        <Stamp name="You" at={turn.sentAt} />
-        <div
-          className={`${bubble} whitespace-pre-wrap bg-[color-mix(in_srgb,var(--secondary)_92%,var(--primary))]`}
+      {wake ? (
+        <WakeDivider mark={wake} />
+      ) : (
+        <article
+          aria-label="Message from you"
+          className="flex min-w-0 flex-col items-end pl-[60px]"
         >
-          {replaceShortcodes(turn.prompt)}
-        </div>
-      </article>
+          <Stamp name="You" at={turn.sentAt} />
+          <div
+            className={`${bubble} whitespace-pre-wrap bg-[color-mix(in_srgb,var(--secondary)_92%,var(--primary))]`}
+          >
+            {replaceShortcodes(turn.prompt)}
+          </div>
+        </article>
+      )}
       <article
         aria-label={`Reply from ${name}`}
         data-turn-id={turn.turnId}
@@ -210,13 +230,22 @@ const ChatTurn = memo(function ChatTurn({
             setOpen={(open) => toggleTrace(turn.turnId, open)}
             openRecall={openRecall}
           />
-          {turn.text && (
-            <Grow>
-              <div className={`${bubble} ${markdownStyles}`}>
-                <SafeMarkdown emoji>{turn.text}</SafeMarkdown>
-              </div>
-            </Grow>
+          {quiet ? (
+            <p className="text-xs text-muted-foreground italic">
+              Nothing to report.
+            </p>
+          ) : (
+            turn.text && (
+              <Grow>
+                <div className={`${bubble} ${markdownStyles}`}>
+                  <SafeMarkdown emoji>{turn.text}</SafeMarkdown>
+                </div>
+              </Grow>
+            )
           )}
+          {chips?.map((chip) => (
+            <SetChip key={chip.id} mark={chip} openSchedule={openSchedule} />
+          ))}
           {reviews?.map((review) => (
             <div key={review.id} className="mt-2 w-full">
               <ShareReviewCard review={review} />
@@ -241,15 +270,30 @@ const ChatTurn = memo(function ChatTurn({
               <Notice icon={<TriangleAlert />} tone="fail" alert>
                 <p className="font-semibold">Reply failed</p>
                 <p>{turn.error}</p>
-                <Button
-                  className="mt-2"
-                  size="sm"
-                  variant="outline"
-                  disabled={retryDisabled}
-                  onClick={() => retry(turn)}
-                >
-                  Retry
-                </Button>
+                {wake ? (
+                  // A wake-up is not the user's message: it runs again from
+                  // its schedule (Run now), never as a retried user turn.
+                  openSchedule && (
+                    <Button
+                      className="mt-2"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openSchedule(wake.scheduleId)}
+                    >
+                      Open schedule
+                    </Button>
+                  )
+                ) : (
+                  <Button
+                    className="mt-2"
+                    size="sm"
+                    variant="outline"
+                    disabled={retryDisabled}
+                    onClick={() => retry(turn)}
+                  >
+                    Retry
+                  </Button>
+                )}
               </Notice>
             </div>
           </Reveal>
@@ -268,9 +312,12 @@ export function ChatPanel({
   revealed,
   header,
   locked,
+  openSchedule,
 }: {
   agent: ChatAgent;
   chat: ReturnType<typeof useChat>;
+  /** Opens a schedule in the agent's Schedule tab. */
+  openSchedule?: (scheduleId: string) => void;
   /** Shown above the transcript: the chat's project and actions. */
   header?: ReactNode;
   /** Shown instead of the composer, e.g. for a chat of an archived project. */
@@ -293,7 +340,25 @@ export function ChatPanel({
     compactions,
     compacting,
     compactError,
+    schedule,
   } = chat;
+  // The scheduler's marks: wake-up markers and chips by turn, and cards
+  // and notices after the turn they followed (null: before the first).
+  const marks = useMemo(() => {
+    const wakes = new Map<string, WakeMark>();
+    const chips = new Map<string, SetMark[]>();
+    type Placed = Extract<ScheduleMark, { kind: "reminder" | "notice" }>;
+    const after = new Map<string | null, Placed[]>();
+    for (const mark of schedule) {
+      if (mark.kind === "wake") wakes.set(mark.turnId, mark);
+      else if (mark.kind === "set")
+        chips.set(mark.turnId, [...(chips.get(mark.turnId) ?? []), mark]);
+      else after.set(mark.after, [...(after.get(mark.after) ?? []), mark]);
+    }
+    for (const list of after.values()) list.sort((a, b) => a.at - b.at);
+    return { wakes, chips, after };
+  }, [schedule]);
+  const head = before === null ? (marks.after.get(null) ?? []) : [];
   const avatar = useAgentAvatar(agent);
   const agentProcess = useAgentProcess(agent.id);
   const stopped = agentProcess.stopped;
@@ -503,7 +568,7 @@ export function ChatPanel({
               >
                 Loading conversation…
               </motion.p>
-            ) : history === "error" ? null : !turns.length ? (
+            ) : history === "error" ? null : !turns.length && !head.length ? (
               <Presence
                 key="empty"
                 className={cn(
@@ -560,6 +625,11 @@ export function ChatPanel({
                     ) : null}
                   </div>
                 )}
+                <MarksAfter
+                  marks={head}
+                  agentName={agent.name}
+                  openSchedule={openSchedule}
+                />
                 {/* Turns already there when the list appears don't animate;
                   each new one fades up. */}
                 <AnimatePresence initial={false}>
@@ -587,6 +657,9 @@ export function ChatPanel({
                         toggleTrace={toggleTrace}
                         openRecall={openRecall}
                         reviews={reviewsByTurn.get(turn.turnId)}
+                        wake={marks.wakes.get(turn.turnId)}
+                        chips={marks.chips.get(turn.turnId)}
+                        openSchedule={openSchedule}
                       />,
                       ...compactions
                         .filter((item) => item.after === turn.turnId)
@@ -596,6 +669,12 @@ export function ChatPanel({
                             at={item.at}
                           />
                         )),
+                      <MarksAfter
+                        key={`marks:${turn.turnId}`}
+                        marks={marks.after.get(turn.turnId) ?? []}
+                        agentName={agent.name}
+                        openSchedule={openSchedule}
+                      />,
                     ];
                   })}
                   {compacting && (

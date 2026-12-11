@@ -3,6 +3,7 @@ import { chatPage, historyHits } from "../shared/chat";
 import { registryReplies, registryRequest } from "../agent-registry/protocol";
 
 import { taskReplies, taskRequest } from "../tasks/storage";
+import { scheduleReplies, scheduleRequest } from "../scheduler/storage";
 import { chatInfo } from "../shared/tasks";
 import {
   chatChanged,
@@ -22,6 +23,7 @@ export const storageRequest = z.union([
   registryRequest,
   runtimeRequest,
   taskRequest,
+  scheduleRequest,
   z.strictObject({ type: z.literal("storage.snapshot") }),
   z.strictObject({ type: z.literal("storage.close") }),
 ]);
@@ -44,6 +46,7 @@ export const storageReply = z.union([
   chatContinuation,
   unreadCount,
   ...Object.values(taskReplies),
+  ...Object.values(scheduleReplies),
   z.null(),
 ]);
 export const storageEvent = z.enum([

@@ -32,6 +32,8 @@ export function installWorkIpc(
     chatBusy?(agentId: string, chatId: string): boolean;
     /** The user renamed a chat. */
     renamed?(chatId: string): void;
+    /** A project was archived or restored. */
+    projectsChanged?(agentId: string): void;
   } = {},
 ) {
   /** Tells the window an agent's board or projects changed. */
@@ -171,6 +173,11 @@ export function installWorkIpc(
         if (value && typeof value === "object" && "error" in value)
           return { ok: false, error: String(value.error) };
         if (!reads.has(request.kind)) changed(request.agentId);
+        if (
+          request.kind === "projectArchive" ||
+          request.kind === "projectRestore"
+        )
+          hooks.projectsChanged?.(request.agentId);
         return { ok: true, value: value as WorkResponse["projects"] };
       } catch {
         return { ok: false, error: unavailable };

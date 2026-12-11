@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  powerMonitor,
   safeStorage,
   screen,
   session,
@@ -29,6 +30,10 @@ import { installWorkIpc } from "./work-ipc";
 import { taskRecallSync } from "./task-recall";
 import { chatTitler } from "./chat-titles";
 import { loadTasks, tasksManifest } from "../tasks/module";
+import { loadScheduler, schedulerManifest } from "../scheduler/module";
+import { NotificationEvents } from "./notification-events";
+import { scheduleDelivery } from "./schedule-delivery";
+import { installScheduleIpc } from "./schedule-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
   minHeight,
@@ -75,6 +80,33 @@ export function startApp(
   let tasksArchived: () => void = () => {};
   // Set once chat IPC exists; until then no turn runs, so no chat is valid.
   let turnChat: (agentId: string) => string | undefined = () => undefined;
+  let turnInfo: ReturnType<typeof installChatIpc>["turnInfo"] = () => undefined;
+  // Internal notification events (no consumer yet: the coming
+  // Notifications feature subscribes here).
+  const notifications = new NotificationEvents();
+  // Set once the window and chat IPC exist (see below).
+  let delivery: ReturnType<typeof scheduleDelivery> | undefined;
+  let wakeRuns: () => string[] = () => [];
+  let scheduleChanged: ReturnType<
+    typeof installScheduleIpc
+  >["changed"] = () => {};
+  // The scheduler runs in its own supervised process; it reaches storage
+  // through this kernel, which only forwards (see src/scheduler/module.ts).
+  const scheduler = loadScheduler({
+    entry: join(output, "scheduler/host.js"),
+    storage,
+    deliver: async (run) =>
+      delivery ? delivery.deliver(run) : ("unavailable" as const),
+    live: () => [...wakeRuns(), ...(delivery?.delivering() ?? [])],
+    changed: ({ agentIds, chatIds, events }) => {
+      delivery?.publish(events);
+      for (const agentId of agentIds) {
+        scheduleChanged(agentId, chatIds);
+        tasksChanged(agentId);
+      }
+    },
+    onStatus: ({ state }) => scheduleChanged(null, [], state),
+  });
   // New chats are titled after their first message (see chat-titles.ts).
   const titleChat = chatTitler({
     rename: (agentId, chatId, title, ifTitle) =>
@@ -117,6 +149,8 @@ export function startApp(
       memory,
       tasksChanged: (agentId) => tasksChanged(agentId),
       turnChat: (agentId) => turnChat(agentId),
+      schedule: scheduler,
+      turnInfo: (agentId) => turnInfo(agentId),
     }),
   });
   let storageStart: Promise<void> = Promise.resolve();
@@ -135,8 +169,11 @@ export function startApp(
           label: "Core modules",
           async run() {
             await storageStart;
+            // Storage reports itself; the scheduler may be restarting
+            // without blocking the app (its schedules wait meanwhile).
             const offline = modules.status.filter(
-              ({ id, health }) => id !== "storage" && health !== "healthy",
+              ({ id, health }) =>
+                id !== "storage" && id !== "scheduler" && health !== "healthy",
             );
             return offline.length
               ? {
@@ -184,6 +221,7 @@ export function startApp(
       checks: runtimes.checks,
       load: () => runtimes,
     },
+    { manifest: schedulerManifest, load: () => scheduler.module },
     {
       manifest: tasksManifest,
       load: () =>
@@ -216,6 +254,8 @@ export function startApp(
     starting = checks.run().finally(() => {
       starting = undefined;
       void chatControl?.sync();
+      // Storage may be back: due schedules catch up now.
+      scheduler.poke();
     });
   }
 
@@ -331,17 +371,63 @@ export function startApp(
         {
           firstMessage: (agentId, chatId, prompt) =>
             void titleChat.title(agentId, chatId, prompt),
-          settled: (agentId) => tasksChanged(agentId),
+          settled: (agentId) => {
+            tasksChanged(agentId);
+            // A wake-up that waited for this turn may start now.
+            scheduler.poke(agentId);
+          },
+          isWake: (agentId, turnId) =>
+            storage.schedule({ type: "schedule.isWake", agentId, turnId }),
+          notes: (agentId, chatId) =>
+            storage.schedule({ type: "schedule.notes", agentId, chatId }),
+          marks: (agentId, chatId, page) =>
+            storage.schedule({
+              type: "schedule.marks",
+              agentId,
+              chatId,
+              ...page,
+            }),
         },
       );
       chatControl = chat;
       turnChat = chat.turnChat;
+      turnInfo = chat.turnInfo;
+      wakeRuns = chat.wakeRuns;
+      delivery = scheduleDelivery({
+        storage,
+        chat,
+        notifications,
+        changed: (agentId, chatIds) => {
+          scheduleChanged(agentId, chatIds);
+          tasksChanged(agentId);
+        },
+      });
+      scheduleChanged = installScheduleIpc(
+        authorize,
+        {
+          registry: storage.registry,
+          storage,
+          scheduler,
+          stopTurn: chat.stopTurn,
+          ready,
+        },
+        window.webContents,
+      ).changed;
+      // Sleep and wake: the scheduler's timer may have slept too. Missed
+      // runs catch up under their late and skip rules.
+      powerMonitor.on("resume", () => scheduler.poke());
+      powerMonitor.on("unlock-screen", () => scheduler.poke());
       const work = installWorkIpc(
         authorize,
         boardStorage,
         ready,
         window.webContents,
-        { chatBusy: chat.chatBusy, renamed: titleChat.renamed },
+        {
+          chatBusy: chat.chatBusy,
+          renamed: titleChat.renamed,
+          // Archiving holds a project's schedules; restoring resumes them.
+          projectsChanged: () => scheduler.poke(),
+        },
       );
       tasksChanged = work.changed;
       tasksArchived = () => {

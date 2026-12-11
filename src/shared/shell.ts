@@ -7,6 +7,11 @@ import type {
 import type { ChatEvent, ChatPage, ChatRequest } from "./chat";
 import type { avatarExt, avatarState, Draft } from "./draft";
 import type { WorkRequest, WorkResult } from "./tasks";
+import type {
+  ScheduleChanged,
+  ScheduleRequest,
+  ScheduleResult,
+} from "./schedule";
 
 import type { RuntimeAction, RuntimeState } from "./runtimes";
 
@@ -36,6 +41,8 @@ export const channels = {
   agentProcessEvent: "shell:agent-process-event",
   work: "shell:work",
   tasksChanged: "shell:tasks-changed",
+  schedule: "shell:schedule",
+  scheduleChanged: "shell:schedule-changed",
 } as const;
 
 /** A main agent's process, as the chat panel shows it. */
@@ -119,6 +126,12 @@ export interface Shell {
   work<R extends WorkRequest>(request: R): Promise<WorkResult<R["kind"]>>;
   /** An agent's board or projects changed (by the user or the agent). */
   onTasksChanged(listener: (agentId: string | null) => void): () => void;
+  /** One agent's schedule (the Schedule tab), or the scheduler's state. */
+  schedule<R extends ScheduleRequest>(
+    request: R,
+  ): Promise<ScheduleResult<R["kind"]>>;
+  /** An agent's schedule or its chats' scheduler marks changed. */
+  onScheduleChanged(listener: (change: ScheduleChanged) => void): () => void;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
   /** Compacts the chat in place; its events arrive as chat events. */

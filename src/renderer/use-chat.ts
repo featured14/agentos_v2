@@ -15,10 +15,48 @@ export function useChat(agentId?: string, chatId?: string) {
   // Each agent's message being sent, until the kernel has finished its turn.
   const pending = useRef(new Map<string, Promise<unknown>>());
   const loadingOlder = useRef(new Set<string>());
+  // The scheduler changed a loaded chat (a reminder, a wake-up, a schedule
+  // its agent set): reload its newest page, once a turn running there has
+  // been saved.
+  const loaded = useRef<Record<string, "ready" | "busy" | undefined>>({});
+  loaded.current = Object.fromEntries(
+    Object.entries(state).map(([id, chat]) => [
+      id,
+      chat.history !== "ready"
+        ? undefined
+        : chat.turns.some((turn) => turn.state === "streaming")
+          ? "busy"
+          : "ready",
+    ]),
+  );
+  const stale = useRef(new Set<string>());
+  const refresh = useRef((agent: string, id: string) => {
+    void window.shell.chatHistory(agent, id).then(
+      (page) => dispatch({ type: "refresh", chatId: id, page }),
+      () => undefined,
+    );
+  });
   useEffect(
     () =>
       window.shell.onChatEvent((event) => {
         dispatch({ type: "event", event, at: Date.now() });
+        if (
+          ["final", "error", "interrupted"].includes(event.type) &&
+          stale.current.delete(event.chatId)
+        )
+          refresh.current(event.agentId, event.chatId);
+      }),
+    [],
+  );
+  // Every loaded chat, whichever agent is on screen: conversations stay
+  // loaded when the user switches agents.
+  useEffect(
+    () =>
+      window.shell.onScheduleChanged(({ agentId: owner, chatIds }) => {
+        if (!owner) return;
+        for (const id of chatIds)
+          if (loaded.current[id] === "busy") stale.current.add(id);
+          else if (loaded.current[id]) refresh.current(owner, id);
       }),
     [],
   );

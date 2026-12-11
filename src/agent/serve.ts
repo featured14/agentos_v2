@@ -218,6 +218,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
     launch: (choice) =>
       call({ type: "runtime.launch", ...choice }, launchTarget, 30_000),
     tasks: (op) => bus.call({ type: "task.op", chatId, op }, 20_000),
+    schedule: (op) => bus.call({ type: "schedule.op", chatId, op }, 25_000),
     memory: memoryFor(chatId),
   });
 
@@ -291,6 +292,8 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
             await runTurn({
               ...run,
               request: request.request,
+              ...(request.scheduled && { scheduled: request.scheduled }),
+              ...(request.notes && { notes: request.notes }),
               services: settings.memory
                 ? services
                 : { ...services, memory: undefined },

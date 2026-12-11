@@ -15,6 +15,10 @@ import {
 } from "./protocol";
 
 import { taskReplies, type TaskRequest } from "../tasks/storage";
+import {
+  scheduleReplies,
+  type ScheduleStorageRequest,
+} from "../scheduler/storage";
 import { chatInfo } from "../shared/tasks";
 import {
   chatChanged,
@@ -208,6 +212,15 @@ export function loadStorage(workerPath: string, databasePath: string) {
         request,
         taskReplies[request.type] as unknown as z.ZodType<
           z.infer<(typeof taskReplies)[T["type"]]>
+        >,
+        null,
+      ),
+    /** The agents' schedules (see src/scheduler). */
+    schedule: <T extends ScheduleStorageRequest>(request: T) =>
+      call(
+        request,
+        scheduleReplies[request.type] as unknown as z.ZodType<
+          z.infer<(typeof scheduleReplies)[T["type"]]>
         >,
         null,
       ),
