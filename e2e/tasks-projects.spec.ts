@@ -426,6 +426,10 @@ test.describe("tasks and projects", coverage, () => {
     }, agentId);
     await tab("Chat").click();
     await tab("Tasks").click();
+    // An earlier test leaves the board filtered to one project.
+    const clear = page.getByRole("button", { name: "Clear filters" });
+    if (await clear.isEnabled()) await clear.click();
+    await expect(clear).toBeDisabled();
     await page.getByRole("button", { name: "New idea" }).click();
     const create = page.getByRole("dialog", { name: "New idea" });
     await create.getByLabel("Title").fill("Renew the parking permit");
