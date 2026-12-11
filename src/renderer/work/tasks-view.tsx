@@ -713,6 +713,7 @@ export function TasksView({
           </p>
         </div>
         <Button
+          variant="outline"
           size="sm"
           onClick={() => setAdding(true)}
           disabled={!active.length}

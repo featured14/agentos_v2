@@ -198,6 +198,9 @@ test.describe("tasks and projects", coverage, () => {
     await tab("Tasks").click();
     await page.getByRole("button", { name: "New idea" }).click();
     const create = page.getByRole("dialog", { name: "New idea" });
+    // The dialog carries no explanatory hints.
+    await expect(create).not.toContainText("starts as an Idea");
+    await expect(create).not.toContainText("stays in its project");
     await create.getByLabel("Title").fill("Copy old messages into new chats");
     await create
       .getByLabel("Description")
