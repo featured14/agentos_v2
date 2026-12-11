@@ -197,34 +197,22 @@ export function resolveBlend(blend: Blend): Resolved {
   };
 }
 
-/** "Auto" follows the clock; a phase name locks that palette. */
-export type ThemeMode = "auto" | Phase;
-export type ThemeSetting = {
-  mode: ThemeMode;
-  /** Dev override of the clock in minutes after midnight (Auto only). */
-  clock: number | null;
-  wave: boolean;
-};
-export const defaultSetting: ThemeSetting = {
-  mode: "auto",
-  clock: null,
-  wave: true,
-};
+/** "circadian" follows the local time; a phase name locks that palette. */
+export type ThemeMode = "circadian" | Phase;
+export type ThemeSetting = { mode: ThemeMode; wave: boolean };
+export const defaultSetting: ThemeSetting = { mode: "circadian", wave: true };
 export const settingKey = "agentos.circadian";
 
-/** Parses the stored setting; anything malformed falls back to defaults. */
+/** Parses the stored setting; anything malformed falls back to defaults.
+ *  Values saved by the former dev control still load: "auto" is now
+ *  "circadian" and its time-of-day override (`clock`) is dropped. */
 export function parseSetting(raw: string | null): ThemeSetting {
   try {
     const value: unknown = raw ? JSON.parse(raw) : null;
     if (!value || typeof value !== "object") return defaultSetting;
-    const { mode, clock, wave } = value as Record<string, unknown>;
+    const { mode, wave } = value as Record<string, unknown>;
     return {
-      mode:
-        mode === "auto" || phases.includes(mode as Phase)
-          ? (mode as ThemeMode)
-          : "auto",
-      clock:
-        typeof clock === "number" && clock >= 0 && clock <= 1440 ? clock : null,
+      mode: phases.includes(mode as Phase) ? (mode as Phase) : "circadian",
       wave: wave !== false,
     };
   } catch {
@@ -233,9 +221,9 @@ export function parseSetting(raw: string | null): ThemeSetting {
 }
 
 export function resolveSetting(setting: ThemeSetting, now: Date): Resolved {
-  if (setting.mode !== "auto")
+  if (setting.mode !== "circadian")
     return resolveBlend({ from: setting.mode, to: setting.mode, progress: 0 });
-  return resolveBlend(blendAt(setting.clock ?? minuteOf(now)));
+  return resolveBlend(blendAt(minuteOf(now)));
 }
 
 /** The CSS custom properties for a resolved theme (`--cd-<token>`). */

@@ -9,6 +9,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { Shell } from "../src/shared/shell";
+import { blendAt, minuteOf } from "../src/renderer/theme/circadian";
 
 const coverage = { tag: ["@renderer"] };
 
@@ -81,14 +82,22 @@ async function capture(app: ElectronApplication, name: string) {
   await writeFile(join(output, `circadian-${name}.png`), Buffer.from(png));
 }
 
+/** The `data-circadian` value the clock gives now. */
+function clockPhase() {
+  const { from, to } = blendAt(minuteOf(new Date()));
+  return from === to ? from : `${from}-${to}`;
+}
+
 test.describe("circadian theme", coverage, () => {
   test.describe.configure({ mode: "serial" });
   let directory: string;
   let app: ElectronApplication;
   let page: Page;
 
-  const switcher = () => page.getByTestId("theme-dev-switcher");
-  const panel = () => page.getByRole("dialog");
+  const sidebar = () =>
+    page.getByRole("complementary", { name: "AgentOS sidebar" });
+  const themes = () => page.getByRole("group", { name: "Theme" });
+  const waveSwitch = () => page.getByRole("switch", { name: "Ambient wave" });
   const phase = () =>
     page.evaluate(() => document.documentElement.dataset.circadian);
   const token = (name: string) =>
@@ -111,14 +120,26 @@ test.describe("circadian theme", coverage, () => {
       .click();
     await expect(chat()).toBeVisible();
   }
-  async function choose(mode: string) {
-    await switcher().click();
-    await panel().getByRole("button", { name: mode, exact: true }).click();
+  async function openAppearance() {
+    await sidebar()
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await page
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
     await expect(
-      panel().getByRole("button", { name: mode, exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    await page.keyboard.press("Escape");
-    await expect(panel()).toBeHidden();
+      page.getByRole("heading", { name: "Appearance", level: 2 }),
+    ).toBeVisible();
+  }
+  async function choose(mode: string) {
+    const option = themes().getByRole("button", { name: mode, exact: true });
+    await option.click();
+    await expect(option).toHaveAttribute("aria-pressed", "true");
+  }
+  async function backToChat() {
+    await sidebar().getByRole("button", { name: "Open Mira" }).click();
+    await expect(chat()).toBeVisible();
   }
 
   test.beforeAll(async () => {
@@ -159,7 +180,34 @@ test.describe("circadian theme", coverage, () => {
     expect(await token("--cd-background")).toMatch(/^#[0-9a-f]{6}$/);
   });
 
-  test("the dev switcher locks each palette", async () => {
+  test("the sidebar has no theme dev control", async () => {
+    await expect(page.getByTestId("theme-dev-switcher")).toHaveCount(0);
+    await expect(sidebar().getByText(/Theme/)).toHaveCount(0);
+  });
+
+  test("Settings > Appearance offers Circadian by default and the four palettes", async () => {
+    await openAppearance();
+    await expect(themes().getByRole("button")).toHaveText([
+      /^Circadian/,
+      /^Aurora/,
+      /^Zenith/,
+      /^Horizon/,
+      /^Eclipse/,
+    ]);
+    const circadian = themes().getByRole("button", {
+      name: "Circadian",
+      exact: true,
+    });
+    await expect(circadian).toHaveAttribute("aria-pressed", "true");
+    await expect(circadian).toHaveAccessibleDescription(
+      "Follows the time of day.",
+    );
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByRole("slider")).toHaveCount(0);
+    await capture(app, "appearance-circadian");
+  });
+
+  test("each palette locks the theme", async () => {
     const backgrounds: Record<string, string> = {
       Aurora: "#1e3042",
       Zenith: "#1b2a2f",
@@ -168,6 +216,9 @@ test.describe("circadian theme", coverage, () => {
     };
     for (const [name, background] of Object.entries(backgrounds)) {
       await choose(name);
+      await expect(
+        themes().getByRole("button", { name: "Circadian", exact: true }),
+      ).toHaveAttribute("aria-pressed", "false");
       expect(await phase()).toBe(name.toLowerCase());
       expect(await token("--cd-background")).toBe(background);
       await expect(page.locator("main").first()).toHaveCSS(
@@ -176,36 +227,62 @@ test.describe("circadian theme", coverage, () => {
           `rgb\\(${[1, 3, 5].map((i) => parseInt(background.slice(i, i + 2), 16)).join(", ")}\\)`,
         ),
       );
-      await capture(app, name.toLowerCase());
+      await capture(app, `appearance-${name.toLowerCase()}`);
     }
   });
 
-  test("the time slider scrubs through a transition", async () => {
-    await choose("Auto");
-    await switcher().click();
-    const slider = panel().getByRole("slider", { name: /Time of day/ });
-    await slider.fill("900");
-    await expect(panel()).toContainText("Zenith → Horizon · 50%");
-    expect(await phase()).toBe("zenith-horizon");
-    await slider.fill("1020");
-    await expect(panel().getByText(/^Now:/)).toHaveText("Now: Horizon");
-    await slider.fill("900");
-    await page.keyboard.press("Escape");
-    await expect(switcher()).toHaveAccessibleName(
-      "Theme (dev control): Zenith → Horizon · 50%",
-    );
-    await capture(app, "zenith-horizon-15h00");
+  test("Circadian follows the local time", async () => {
+    await choose("Circadian");
+    const before = clockPhase();
+    const shown = await phase();
+    expect([before, clockPhase()]).toContain(shown);
   });
 
   test("the choice survives a restart", async () => {
+    await choose("Horizon");
+    await waveSwitch().click();
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "false");
     await app.close();
     await open();
-    expect(await phase()).toBe("zenith-horizon");
-    await switcher().click();
-    await expect(panel()).toContainText("15:00 (override)");
-    await panel().getByRole("button", { name: "Use clock" }).click();
-    await expect(panel()).not.toContainText("(override)");
-    await page.keyboard.press("Escape");
+    expect(await phase()).toBe("horizon");
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-circadian-boot",
+      "",
+    );
+    await expect(page.getByTestId("ambient-wave").first()).toBeHidden();
+    await openAppearance();
+    await expect(
+      themes().getByRole("button", { name: "Horizon", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "false");
+    await capture(app, "appearance-wave-off");
+    await waveSwitch().click();
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "true");
+  });
+
+  test("a setting saved by the former dev control is migrated", async () => {
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "agentos.circadian",
+        JSON.stringify({ mode: "auto", clock: 900, wave: false }),
+      ),
+    );
+    await app.close();
+    const before = clockPhase();
+    await open();
+    // The clock override (15:00) is dropped: the real time decides.
+    expect([before, clockPhase()]).toContain(await phase());
+    expect(
+      await page.evaluate(() => localStorage.getItem("agentos.circadian")),
+    ).toBe(JSON.stringify({ mode: "circadian", wave: false }));
+    await openAppearance();
+    await expect(
+      themes().getByRole("button", { name: "Circadian", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "false");
+    await waveSwitch().click();
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "true");
+    await backToChat();
   });
 
   test("the ambient wave is decorative and still under Reduce Motion", async () => {
@@ -232,19 +309,18 @@ test.describe("circadian theme", coverage, () => {
   });
 
   test("the wave off switch hides the wave and stops its animation", async () => {
-    await switcher().click();
-    const toggle = panel().getByRole("switch", { name: "Ambient wave" });
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-checked", "false");
+    await openAppearance();
+    await waveSwitch().click();
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "false");
     await expect(page.getByTestId("ambient-wave").first()).toBeHidden();
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-checked", "true");
-    await page.keyboard.press("Escape");
+    await waveSwitch().click();
+    await expect(waveSwitch()).toHaveAttribute("aria-checked", "true");
     await expect(page.getByTestId("ambient-wave").first()).toBeVisible();
   });
 
   test("the running wave costs no layout or paint per frame", async () => {
     await choose("Aurora");
+    await backToChat();
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Performance.enable");
     const metrics = async () =>
