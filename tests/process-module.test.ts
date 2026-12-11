@@ -103,3 +103,20 @@ describe("process-backed modules", () => {
     await until(() => !alive(pid));
   });
 });
+
+describe("the scheduler's state", () => {
+  it("is stopped only once no restart follows", async () => {
+    const { schedulerState } = await import("../src/scheduler/module");
+    const base = { pid: null, lastFailure: null, restarting: false };
+    expect(schedulerState({ ...base, state: "stopping", pid: 5 }).state).toBe(
+      "restarting",
+    );
+    expect(
+      schedulerState({ ...base, state: "offline", restarting: true }).state,
+    ).toBe("restarting");
+    expect(schedulerState({ ...base, state: "offline" }).state).toBe("stopped");
+    expect(schedulerState({ ...base, state: "running", pid: 5 }).state).toBe(
+      "running",
+    );
+  });
+});

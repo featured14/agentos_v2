@@ -33,7 +33,8 @@ export function schedulerState(
     state:
       status.state === "running"
         ? "running"
-        : status.restarting
+        : // Being reaped after a crash: a restart may follow.
+          status.restarting || status.state === "stopping"
           ? "restarting"
           : status.state === "starting"
             ? "starting"
