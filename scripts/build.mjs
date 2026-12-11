@@ -65,6 +65,14 @@ await build({
   // Radix's scroll lock injects <style> elements, which the CSP blocks.
   alias: { "react-remove-scroll": "./src/renderer/lib/remove-scroll.tsx" },
 });
+// The circadian theme for the current time, applied by a blocking <head>
+// script before the first paint (src/renderer/theme/boot.ts).
+await build({
+  entryPoints: ["src/renderer/theme/boot.ts"],
+  outfile: "out/renderer/theme-boot.js",
+  bundle: true,
+  minify: true,
+});
 // The memory graph (PixiJS) is its own bundle, loaded only when the Graph
 // view opens.
 await build({

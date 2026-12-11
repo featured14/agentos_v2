@@ -34,40 +34,67 @@
 @custom-variant hover (&:where([data-hover]));
 
 /* AgentOS is dark only: index.html sets class="dark" on <html>, so these
-   values are the dark theme and the components' dark: variants apply. */
+   values are the dark theme and the components' dark: variants apply.
+   Circadian Refined Dark: the --cd-* tokens are the spec's semantic tokens
+   (artifacts/circadian-theme/spec.md). The defaults below are the Eclipse
+   palette; theme/boot.ts and theme/controller.ts overwrite them on <html>
+   with the blend for the local time, before the first paint. */
 :root {
   color-scheme: dark;
   --radius: 0.625rem;
-  --background: #101317;
-  --foreground: #edf1f4;
-  --card: #15191e;
-  --card-foreground: #edf1f4;
-  --popover: #1b2026;
-  --popover-foreground: #edf1f4;
-  --primary: #55d9e2;
-  --primary-foreground: #061722;
-  --secondary: #242b33;
-  --secondary-foreground: #edf1f4;
-  --muted: #242b33;
-  --muted-foreground: #aeb9c4;
-  --accent: #293139;
-  --accent-foreground: #edf1f4;
+  --cd-background: #1b1d27;
+  --cd-sidebar: #16181f;
+  --cd-chat-background: #13151c;
+  --cd-surface: #22242e;
+  --cd-surface-hover: #2c2e39;
+  --cd-surface-selected: #433d56;
+  --cd-composer: #1b1d26;
+  --cd-border: #343642;
+  --cd-control-border: #82788f;
+  --cd-accent: #a799b8;
+  --cd-accent-strong: #bcaecc;
+  --cd-on-accent: #13151c;
+  --cd-text-primary: #d8d6df;
+  --cd-text-secondary: #a7a2b1;
+  --cd-text-muted: #9894a5;
+  --cd-wave-color: #75668f;
+  --cd-wave-opacity: 0.09;
+
+  --background: var(--cd-background);
+  --foreground: var(--cd-text-primary);
+  --card: var(--cd-surface);
+  --card-foreground: var(--cd-text-primary);
+  --popover: var(--cd-surface);
+  --popover-foreground: var(--cd-text-primary);
+  --primary: var(--cd-accent);
+  --primary-foreground: var(--cd-on-accent);
+  --secondary: var(--cd-surface-hover);
+  --secondary-foreground: var(--cd-text-primary);
+  --muted: var(--cd-surface-hover);
+  --muted-foreground: var(--cd-text-secondary);
+  --accent: var(--cd-surface-hover);
+  --accent-foreground: var(--cd-text-primary);
+  /* Success, warning and errors keep their hues in every phase; each is
+     above 4.5:1 on every surface (scripts/circadian-contrast.mjs). */
   --destructive: #ffa3a3;
   --destructive-fill: #b93a3a;
   --success: #9ad6a9;
   --warning: #ffc478;
-  --border: #343e48;
-  --input: #46525e;
-  --ring: #6ce5ed;
-  --sidebar: #15191e;
-  --sidebar-foreground: #edf1f4;
-  --sidebar-primary: #55d9e2;
-  --sidebar-primary-foreground: #061722;
-  --sidebar-accent: #293139;
-  --sidebar-accent-foreground: #edf1f4;
-  --sidebar-border: #343e48;
-  --sidebar-ring: #6ce5ed;
-  /* Task statuses: distinct hues, each above 7:1 on the card colour. */
+  --border: var(--cd-border);
+  --input: var(--cd-control-border);
+  --ring: var(--cd-accent);
+  --sidebar: var(--cd-sidebar);
+  --sidebar-foreground: var(--cd-text-primary);
+  --sidebar-primary: var(--cd-accent);
+  --sidebar-primary-foreground: var(--cd-on-accent);
+  --sidebar-accent: var(--cd-surface-hover);
+  --sidebar-accent-foreground: var(--cd-text-primary);
+  --sidebar-selected: var(--cd-surface-selected);
+  --sidebar-border: var(--cd-border);
+  --sidebar-ring: var(--cd-accent);
+  --chat-background: var(--cd-chat-background);
+  --composer: var(--cd-composer);
+  /* Task statuses: distinct hues, the same in every phase. */
   --status-idea: #cdb4ff;
   --status-todo: #c3ccd6;
   --status-in-progress: #8fbcff;
@@ -114,7 +141,10 @@
   --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
   --color-sidebar-accent: var(--sidebar-accent);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-selected: var(--sidebar-selected);
   --color-sidebar-border: var(--sidebar-border);
+  --color-chat-background: var(--chat-background);
+  --color-composer: var(--composer);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-status-idea: var(--status-idea);
   --color-status-todo: var(--status-todo);

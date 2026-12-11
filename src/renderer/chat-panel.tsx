@@ -642,7 +642,7 @@ export function ChatPanel({
               Could not stop the reply. Try again.
             </p>
           </Reveal>
-          <div className="rounded-xl border border-[color-mix(in_srgb,var(--input)_79%,var(--muted-foreground))] bg-card p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
+          <div className="rounded-xl border border-input bg-composer p-2 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-ring">
             <ChatEmojiInput
               key={agent.id}
               composer={composer}

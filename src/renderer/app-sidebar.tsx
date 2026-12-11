@@ -18,6 +18,8 @@ import {
   useSidebar,
 } from "./components/ui/sidebar";
 import { AgentAvatar } from "./ui/feedback";
+import { AmbientWave } from "./theme/ambient-wave";
+import { showThemeDevSwitcher, ThemeDevSwitcher } from "./theme/dev-switcher";
 
 // System items only: an agent's Tasks open from its page header.
 const items = [
@@ -181,6 +183,11 @@ export function AppSidebar({
         </SidebarGroup>
         {projects}
       </SidebarContent>
+      {showThemeDevSwitcher && (
+        <SidebarFooter className="px-2 py-1">
+          <ThemeDevSwitcher className="w-full justify-start" />
+        </SidebarFooter>
+      )}
       {limited && (
         <SidebarFooter
           aria-label="Limited mode"
@@ -193,6 +200,7 @@ export function AppSidebar({
         </SidebarFooter>
       )}
       <SidebarRail />
+      <AmbientWave />
     </Sidebar>
   );
 }

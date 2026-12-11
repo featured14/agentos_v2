@@ -13,10 +13,26 @@ async function withSidebar(
   directory: string,
   run: (page: Page) => Promise<void>,
 ) {
-  const app = await electron.launch({
-    args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
-    env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
-  });
+  const start = () =>
+    electron.launch({
+      args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
+      env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
+    });
+  // A fixed palette: with the clock, a transition minute could change the
+  // hover colour while it is being sampled. Saved, then applied on restart.
+  const first = await start();
+  try {
+    const page = await first.firstWindow();
+    await page.evaluate(() =>
+      localStorage.setItem(
+        "agentos.circadian",
+        JSON.stringify({ mode: "eclipse", clock: null, wave: true }),
+      ),
+    );
+  } finally {
+    await first.close();
+  }
+  const app = await start();
   try {
     const page = await app.firstWindow();
     await expect(
@@ -45,7 +61,8 @@ const test = base.extend<{ profile: string; sidebarPage: Page }>({
 
 const coverage = { tag: ["@renderer"] };
 const railWidth = 48;
-const hoverBackground = "rgb(41, 49, 57)";
+// Eclipse surface-hover (#2c2e39).
+const hoverBackground = "rgb(44, 46, 57)";
 
 function sidebarFor(page: Page) {
   return page.getByRole("complementary", { name: "AgentOS sidebar" });

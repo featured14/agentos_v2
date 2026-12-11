@@ -5,6 +5,7 @@ import { SidebarInset } from "./components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { AgentAvatar } from "./ui/feedback";
 import { clampChatWidth, defaultChatWidth, minChatWidth } from "./chat-state";
+import { AmbientWave } from "./theme/ambient-wave";
 import { glide, instant, useReduceMotion } from "./lib/motion";
 
 const key = "chat_panel_width";
@@ -130,7 +131,7 @@ export function ChatLayout({
       {/* Keyboard steps and the double-click reset glide; a drag follows the
           pointer directly. */}
       <motion.div
-        className="relative flex min-h-0 shrink-0 flex-col border-l"
+        className="relative isolate flex min-h-0 shrink-0 flex-col border-l bg-chat-background"
         initial={false}
         animate={{ width }}
         transition={dragWidth === undefined && !reduce ? glide : instant}
@@ -210,6 +211,7 @@ export function ChatLayout({
           the limits. Double-click resets the width.
         </span>
         {children}
+        <AmbientWave intensity={0.5} />
       </motion.div>
     </div>
   );
