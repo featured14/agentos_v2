@@ -508,16 +508,44 @@ test.describe("tasks and projects", coverage, () => {
       const box = (await locator.boundingBox())!;
       return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
     };
-    async function dragTo(to: { x: number; y: number }) {
+    const scroller = page.locator("[data-board-scroll]");
+    /** Drags the card to a point, or onto a lane: a lane out of view is
+     *  reached by holding the card at the board's edge until it scrolls. */
+    async function dragTo(to: { x: number; y: number } | Locator) {
       const card = page.getByRole("button", { name: title });
+      await card.scrollIntoViewIfNeeded();
       const from = await center(card);
       await page.mouse.move(from.x, from.y);
       await page.mouse.down();
-      await page.mouse.move(to.x, to.y, { steps: 12 });
+      if ("x" in to) {
+        await page.mouse.move(to.x, to.y, { steps: 12 });
+      } else {
+        const view = (await scroller.boundingBox())!;
+        const box = (await to.boundingBox())!;
+        if (box.x < view.x || box.x + box.width > view.x + view.width) {
+          const right = box.x > view.x;
+          await page.mouse.move(
+            right ? view.x + view.width - 8 : view.x + 8,
+            from.y,
+            { steps: 12 },
+          );
+          await expect
+            .poll(async () => {
+              const shown = (await to.boundingBox())!;
+              return (
+                shown.x >= view.x - 1 &&
+                shown.x + shown.width <= view.x + view.width + 1
+              );
+            })
+            .toBe(true);
+        }
+        const target = await center(to);
+        await page.mouse.move(target.x, target.y, { steps: 6 });
+      }
       await expect(page.locator("[data-drag-card]")).toBeVisible();
     }
     const doneLane = lane(/^Done/);
-    await dragTo(await center(doneLane));
+    await dragTo(doneLane);
     // The column under the card is highlighted with a placeholder.
     await expect(doneLane).toHaveAttribute("data-drop-target", "");
     await expect(doneLane.locator("[data-drop-placeholder]")).toBeVisible();
@@ -551,17 +579,44 @@ test.describe("tasks and projects", coverage, () => {
     // Escape cancels a drag; releasing over the card afterwards does not
     // open it.
     const card = doneLane.getByRole("button", { name: title });
-    await dragTo(await center(lane(/^To Do/)));
+    await dragTo(lane(/^To Do/));
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    await card.scrollIntoViewIfNeeded();
     const back = await center(card);
     await page.mouse.move(back.x, back.y, { steps: 4 });
     await page.mouse.up();
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(card).toBeVisible();
 
+    // Auto-scroll runs only inside the board's edge strips: over the
+    // sidebar it stops, back in the strip it resumes.
+    const frames = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            let left = 10;
+            const tick = () => (--left ? requestAnimationFrame(tick) : done());
+            requestAnimationFrame(tick);
+          }),
+      );
+    const scrollLeft = () => scroller.evaluate((element) => element.scrollLeft);
+    const view = (await scroller.boundingBox())!;
+    const height = view.y + 80;
+    await dragTo({ x: 100, y: height });
+    const outside = await scrollLeft();
+    expect(outside).toBeGreaterThan(0);
+    await frames();
+    expect(await scrollLeft()).toBe(outside);
+    await page.mouse.move(view.x + 8, height, { steps: 4 });
+    await expect.poll(scrollLeft).toBeLessThan(outside);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
     // Won't Do asks for the reason; cancelling puts the card back.
-    await dragTo(await center(lane(/^Won/)));
+    await dragTo(lane(/^Won/));
     await page.mouse.up();
     const reject = page.getByRole("dialog", { name: "Move to Won’t Do?" });
     await expect(reject).toBeVisible();
@@ -576,6 +631,91 @@ test.describe("tasks and projects", coverage, () => {
     const detail = page.getByRole("dialog", { name: title });
     await expect(detail.locator('[data-activity="status"]')).toHaveCount(2);
     await detail.getByRole("button", { name: "Close dialog" }).click();
+  });
+
+  test("beside the open chat, lanes keep one-line headers and the board scrolls sideways", async () => {
+    await tab("Tasks").click();
+    // A title with one token longer than a lane stays inside its card.
+    const long =
+      "Check boardlaneminimumwidthandoverflowwrappingwithoutanybreakopportunity";
+    await page.getByRole("button", { name: "New idea" }).click();
+    const create = page.getByRole("dialog", { name: "New idea" });
+    await create.getByLabel("Title").fill(long);
+    await create.getByRole("button", { name: "Add idea" }).click();
+    await expect(create).toHaveCount(0);
+    await expect(
+      lane(/^Idea/).getByRole("button", { name: new RegExp(long) }),
+    ).toBeVisible();
+    const scroller = page.locator("[data-board-scroll]");
+    for (const width of [1100, 1400, 1800]) {
+      await resize(app, width);
+      await expect(chat()).toBeVisible();
+      await expect(page.locator("[data-lane]")).toHaveCount(5);
+      const layout = await page.evaluate(() => {
+        const headers = Array.from(
+          document.querySelectorAll("[data-lane] h3"),
+        ).map((header) => {
+          const style = getComputedStyle(header);
+          return {
+            text: header.textContent,
+            lines: Math.round(
+              header.getBoundingClientRect().height /
+                parseFloat(style.lineHeight),
+            ),
+          };
+        });
+        const lanes = Array.from(document.querySelectorAll("[data-lane]")).map(
+          (lane) => lane.getBoundingClientRect().width,
+        );
+        const titles = Array.from(
+          document.querySelectorAll<HTMLElement>("[data-lane] strong"),
+        );
+        const widths = titles.map(
+          (title) => title.getBoundingClientRect().width,
+        );
+        // Titles wrap between words; only a token too long for the card
+        // breaks, and no title spills out of its card.
+        const wrapping = titles.map((title) => {
+          const style = getComputedStyle(title);
+          return {
+            text: title.textContent,
+            overflowWrap: style.overflowWrap,
+            wordBreak: style.wordBreak,
+            spills:
+              title.scrollWidth > title.clientWidth ||
+              title.closest("button")!.scrollWidth >
+                title.closest("button")!.clientWidth,
+          };
+        });
+        const scroll = document.querySelector("[data-board-scroll]")!;
+        const tabs = scroll.closest('[role="tabpanel"]')!;
+        return {
+          headers,
+          narrowestLane: Math.min(...lanes),
+          narrowestTitle: Math.min(...widths),
+          wrapping,
+          boardScrolls: scroll.scrollWidth > scroll.clientWidth,
+          pageScrolls: tabs.scrollWidth > tabs.clientWidth,
+        };
+      });
+      for (const header of layout.headers)
+        expect(header.lines, `${header.text} at ${width}px`).toBe(1);
+      expect(layout.narrowestLane).toBeGreaterThanOrEqual(184);
+      expect(layout.narrowestTitle).toBeGreaterThanOrEqual(140);
+      for (const title of layout.wrapping)
+        expect(title, `${title.text} at ${width}px`).toMatchObject({
+          overflowWrap: "break-word",
+          wordBreak: "normal",
+          spills: false,
+        });
+      // Only the board scrolls sideways, never the whole tab.
+      expect(layout.pageScrolls).toBe(false);
+      if (width === 1100) expect(layout.boardScrolls).toBe(true);
+      if (width === 1800) expect(layout.boardScrolls).toBe(false);
+      await scroller.evaluate((element) => (element.scrollLeft = 0));
+      await capture(app, `25-board-beside-chat-${width}`);
+    }
+    await resize(app, 1400);
   });
 
   test("the board reflows at a narrow width", async () => {
