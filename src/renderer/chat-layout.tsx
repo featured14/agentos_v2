@@ -13,12 +13,12 @@ const key = "chat_panel_width";
 /** "archived" is the Archived projects view, reached from the sidebar and
  *  the Projects tab. */
 export type AgentTab =
-  "projects" | "tasks" | "memory" | "overview" | "archived";
+  "projects" | "tasks" | "schedule" | "memory" | "overview" | "archived";
 
 const tabTrigger =
   "h-9 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:border-primary dark:data-[state=active]:bg-transparent";
 
-/** The agent page: its name with Projects, Tasks, Memory and Overview
+/** The agent page: its name with Projects, Tasks, Schedule, Memory and Overview
  *  right below it, and the chat in a full-height, resizable column on the
  *  right beside every tab. */
 export function ChatLayout({
@@ -29,6 +29,7 @@ export function ChatLayout({
   memory,
   overview,
   tasks,
+  schedule,
   archived,
   children,
 }: {
@@ -39,6 +40,7 @@ export function ChatLayout({
   memory: ReactNode;
   overview: ReactNode;
   tasks: ReactNode;
+  schedule: ReactNode;
   archived: ReactNode;
   children: ReactNode;
 }) {
@@ -103,6 +105,9 @@ export function ChatLayout({
               <TabsTrigger value="tasks" className={tabTrigger}>
                 Tasks
               </TabsTrigger>
+              <TabsTrigger value="schedule" className={tabTrigger}>
+                Schedule
+              </TabsTrigger>
               <TabsTrigger value="memory" className={tabTrigger}>
                 Memory
               </TabsTrigger>
@@ -116,6 +121,9 @@ export function ChatLayout({
           </TabsContent>
           <TabsContent value="tasks" className="min-h-0 overflow-auto">
             {tab === "tasks" && tasks}
+          </TabsContent>
+          <TabsContent value="schedule" className="min-h-0 overflow-auto">
+            {tab === "schedule" && schedule}
           </TabsContent>
           <TabsContent value="archived" className="min-h-0 overflow-auto">
             {tab === "archived" && archived}

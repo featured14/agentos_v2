@@ -387,3 +387,89 @@ it("keeps a divider on its turn while that turn is retried", () => {
   expect(restored.chat?.turns).toEqual([failed]);
   expect(restored.chat?.compactions).toEqual([{ at: 3, after: failed.turnId }]);
 });
+
+it("streams a scheduled wake-up into a loaded chat and reloads the newest page after the scheduler", () => {
+  const chatId = "chat";
+  const saved = (turnId: string, sentAt: number) => ({
+    turnId,
+    prompt: "Hi",
+    text: "Hello",
+    sentAt,
+    repliedAt: sentAt,
+    activities: [],
+  });
+  const mark = {
+    kind: "wake" as const,
+    id: "run",
+    scheduleId: "00000000-0000-4000-8000-000000000001",
+    title: "Morning briefing",
+    at: 5,
+    plannedAt: 5,
+    late: false,
+    turnId: "wake",
+    chain: null,
+    newChat: false,
+    fallback: null,
+  };
+  const event = {
+    type: "event" as const,
+    at: 5,
+    event: {
+      agentId: "agent",
+      chatId,
+      turnId: "wake",
+      type: "scheduled" as const,
+      prompt: "Check my calendar",
+      mark,
+    },
+  };
+  // Not loaded yet: nothing to stream into.
+  expect(chatReducer({}, event)).toEqual({});
+  const loaded = chatReducer(
+    {},
+    {
+      type: "history",
+      chatId,
+      page: { turns: [saved("a", 1)], before: null },
+    },
+  );
+  const waking = chatReducer(loaded, event);
+  expect(waking[chatId]!.turns.map((turn) => turn.state)).toEqual([
+    undefined,
+    "streaming",
+  ]);
+  expect(waking[chatId]!.schedule).toEqual([mark]);
+  const reminder = {
+    kind: "reminder" as const,
+    id: "rem",
+    scheduleId: mark.scheduleId,
+    title: "Stretch",
+    text: "Stretch",
+    at: 6,
+    plannedAt: 6,
+    late: false,
+    after: "a",
+    seen: false,
+  };
+  const refreshed = chatReducer(waking, {
+    type: "refresh",
+    chatId,
+    page: {
+      turns: [
+        saved("a", 1),
+        { ...saved("wake", 5), prompt: "Check my calendar" },
+      ],
+      before: null,
+      schedule: [mark, reminder],
+    },
+  });
+  expect(refreshed[chatId]!.turns.map((turn) => turn.turnId)).toEqual([
+    "a",
+    "wake",
+  ]);
+  expect(refreshed[chatId]!.turns[1]!.state).toBeUndefined();
+  expect(refreshed[chatId]!.schedule.map((item) => item.id)).toEqual([
+    "run",
+    "rem",
+  ]);
+});

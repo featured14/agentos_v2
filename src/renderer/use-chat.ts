@@ -22,6 +22,24 @@ export function useChat(agentId?: string, chatId?: string) {
       }),
     [],
   );
+  // The scheduler showed a reminder or ran a wake-up in a loaded chat:
+  // reload its newest page.
+  const loaded = useRef<Record<string, boolean>>({});
+  loaded.current = Object.fromEntries(
+    Object.entries(state).map(([id, chat]) => [id, chat.history === "ready"]),
+  );
+  useEffect(() => {
+    if (!agentId) return;
+    return window.shell.onScheduleChanged((change) => {
+      if (change.agentId !== agentId) return;
+      for (const id of change.chatIds)
+        if (loaded.current[id])
+          void window.shell.chatHistory(agentId, id).then(
+            (page) => dispatch({ type: "refresh", chatId: id, page }),
+            () => undefined,
+          );
+    });
+  }, [agentId]);
   useEffect(() => {
     if (!agentId || !chatId || requested.current.has(chatId)) return;
     requested.current.add(chatId);
