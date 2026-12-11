@@ -926,3 +926,48 @@ it("makes a chat title in the agent's host, through its launcher", async () => {
     await k.close();
   }
 });
+
+it("keeps a title's helpers through a turn's sweep, and sweeps what a title leaves", async () => {
+  const agentId = randomUUID();
+  const k = kernel({ enabled: new Set([agentId]) });
+  const pidFile = join(root, `title-helper-${agentId}`);
+  const title = (mode: string) =>
+    k.supervisor.get(agentId)!.request(
+      {
+        type: "title",
+        message: "Plan the spring garden layout",
+        accountId: randomUUID(),
+        bin: cli,
+        env: {
+          PATH: process.env.PATH ?? "",
+          AGENTOS_TITLE_HELPER: mode,
+          AGENTOS_HELPER_PID_FILE: pidFile,
+        },
+      },
+      20_000,
+    );
+  try {
+    await k.send({ agentId, turnId: randomUUID(), prompt: "hello" });
+    // A turn ends (and sweeps the group) while the title CLI waits on its
+    // helper: the helper survives and the title still arrives.
+    const waiting = title("wait");
+    await vi.waitFor(() => readFile(pidFile, "utf8"), { timeout: 5000 });
+    const helper = Number(await readFile(pidFile, "utf8"));
+    await k.send({ agentId, turnId: randomUUID(), prompt: "hello" });
+    expect(alive(helper)).toBe(true);
+    await expect(waiting).resolves.toEqual({
+      type: "title",
+      title: "Plan the spring notes",
+    });
+    // A helper the title CLI leaves behind is gone once the title replies.
+    await rm(pidFile, { force: true });
+    await expect(title("leave")).resolves.toEqual({
+      type: "title",
+      title: "Plan the spring notes",
+    });
+    const left = Number(await readFile(pidFile, "utf8"));
+    expect(alive(left)).toBe(false);
+  } finally {
+    await k.close();
+  }
+});

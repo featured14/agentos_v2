@@ -26,6 +26,22 @@ if (args.includes("--no-session-persistence")) {
   assert.equal(args[args.indexOf("--model") + 1], "claude-haiku-5-5");
   const message = /<message>\n([\s\S]*)\n<\/message>/.exec(fullPrompt)[1];
   const words = message.split(/\s+/).slice(0, 3).join(" ");
+  // A helper the title CLI waits on ("wait") or leaves behind ("leave").
+  const helperMode = process.env.AGENTOS_TITLE_HELPER;
+  if (helperMode) {
+    const helper = spawn(
+      process.execPath,
+      ["-e", `setTimeout(() => {}, ${helperMode === "wait" ? 1500 : 60000})`],
+      { stdio: "ignore" },
+    );
+    fs.writeFileSync(process.env.AGENTOS_HELPER_PID_FILE, String(helper.pid));
+    if (helperMode === "wait") {
+      const [code] = await new Promise((done) =>
+        helper.once("exit", (...end) => done(end)),
+      );
+      if (code !== 0) process.exit(3);
+    } else helper.unref();
+  }
   process.stdout.write(
     JSON.stringify({
       type: "result",

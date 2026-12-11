@@ -36,19 +36,28 @@ export const seatbelt = (chat: ChatSettings): SandboxPrepare =>
  */
 /**
  * Stops every other member of this host's process group: what a finished
- * turn's runtime left behind, including helpers it detached from its own
- * process tree. A chat host runs one turn at a time and no other children,
- * so between turns the host must be alone in its group.
+ * turn's or title's runtime left behind, including helpers it detached from
+ * its own process tree. Between turns and titles the host must be alone in
+ * its group.
  */
 async function sweepGroup(graceMs: number) {
-  // Direct children are skipped: the listing helper itself is one, and the
-  // turn's runtime (the only other) has exited and been reaped by now.
-  const others = async () =>
-    (await groupMembers(process.pid))
-      .filter(
-        ({ pid, parent }) => pid !== process.pid && parent !== process.pid,
-      )
-      .map(({ pid }) => pid);
+  // Live direct children and their process trees are skipped: the listing
+  // helper itself, and a chat-title CLI still running beside a turn (with
+  // the helpers it waits on). A finished turn's or title's runtime has been
+  // reaped by now, so what it detached is no longer in a live child's tree.
+  const others = async () => {
+    const members = await groupMembers(process.pid);
+    const kept = new Set([process.pid]);
+    for (let grown = true; grown;) {
+      grown = false;
+      for (const { pid, parent } of members)
+        if (!kept.has(pid) && kept.has(parent)) {
+          kept.add(pid);
+          grown = true;
+        }
+    }
+    return members.filter(({ pid }) => !kept.has(pid)).map(({ pid }) => pid);
+  };
   for (const [signal, waitMs] of [
     ["SIGTERM", graceMs],
     ["SIGKILL", 1500],
@@ -79,6 +88,14 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
   // At most one title job at a time; a second request gets no title.
   let titling = false;
   let graceMs = 3000;
+  // The sweep after a title; a turn or title starts only once it is done.
+  let sweeping: Promise<void> = Promise.resolve();
+  const sweep = () =>
+    sweepGroup(graceMs).catch(() => {
+      // Cleanup cannot be confirmed: end the whole group, so the
+      // supervisor reaps it and restarts this host.
+      signalGroup(process.pid, "SIGKILL");
+    });
   const bus = hostBus((frame) => {
     if (process.connected) process.send?.(frame, () => {});
   });
@@ -205,6 +222,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         const events = relay(current.turnId);
         const services = servicesFor(request.request.chatId);
         try {
+          await sweeping;
           await runTurn({
             agentId: settings.agentId,
             request: request.request,
@@ -219,13 +237,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           });
         } finally {
           events.flush();
-          try {
-            await sweepGroup(graceMs);
-          } catch {
-            // Cleanup cannot be confirmed: end the whole group, so the
-            // supervisor reaps it and restarts this host.
-            signalGroup(process.pid, "SIGKILL");
-          }
+          await sweep();
           turn = undefined;
         }
         return { type: "turn.done" };
@@ -234,6 +246,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         if (!chat || titling) return { type: "title", title: null };
         titling = true;
         try {
+          await sweeping;
           const title = await hostTitle({
             agentId: chat.settings.agentId,
             workspaceRoot: chat.settings.workspaceRoot,
@@ -242,10 +255,14 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
             message: request.message,
             signal: AbortSignal.timeout(35_000),
           }).catch(() => undefined);
+          // What the title CLI left behind goes now, unless a turn runs:
+          // then the sweep after that turn takes it.
+          if (!turn) {
+            sweeping = sweep();
+            await sweeping;
+          }
           return { type: "title", title: title ?? null };
         } finally {
-          // The CLI ran as a direct child, so a turn's group sweep left it
-          // alone; anything it detached is swept after the next turn.
           titling = false;
         }
       }

@@ -71,7 +71,10 @@ Seatbelt launcher in the agent's default workspace, as a direct child in its
 own process group, so the host's group cleanup covers it. The host parses the
 CLI's output and returns at most the cleaned title; the kernel checks it again
 before renaming the chat. A host runs one title at a time; a failure keeps the
-first-line title.
+first-line title. The group sweep after a turn spares the process trees of the
+host's live children, so a title running beside a turn keeps its helpers.
+When a title ends with no turn running, the host sweeps its group at once, and
+a turn waits for that sweep before it starts.
 
 ## Chat in the agent host
 
