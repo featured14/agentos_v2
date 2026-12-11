@@ -1323,8 +1323,15 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
         seedChat(database, atlasId),
       );
       database
-        .prepare("INSERT INTO runtime_chat_sessions VALUES (?, ?, ?)")
-        .run(atlasId, "binding", crypto.randomUUID());
+        .prepare(
+          "INSERT INTO runtime_chat_sessions (chat_id, agent_id, binding, session_id) VALUES (?, ?, ?, ?)",
+        )
+        .run(
+          seedChat(database, atlasId),
+          atlasId,
+          "binding",
+          crypto.randomUUID(),
+        );
     } finally {
       database.close();
     }

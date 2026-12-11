@@ -538,6 +538,7 @@ test(
         const tabs = page.getByRole("tablist", { name: "Mira page" });
         await expect(tabs.getByRole("tab")).toHaveText([
           "Chat",
+          "Tasks",
           "Memory",
           "Overview",
         ]);

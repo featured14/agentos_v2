@@ -59,7 +59,10 @@ async function activate(page: Page) {
 }
 
 async function capture(app: ElectronApplication, name: string) {
-  const output = process.env.AGENTOS_SCREENSHOT_DIR;
+  const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
+  const output =
+    process.env.AGENTOS_SCREENSHOT_DIR ??
+    (artifacts && join(artifacts, "screenshots"));
   if (!output) return;
   const png = await app.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]!;

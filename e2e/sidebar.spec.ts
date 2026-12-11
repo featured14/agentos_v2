@@ -93,7 +93,8 @@ test(
     await expectWideHeader(sidebar, collapse);
     const wideWidth = (await sidebar.boundingBox())!.width;
     const expandedIconPositions = await navIconPositions(sidebar);
-    expect(expandedIconPositions).toHaveLength(4);
+    // Memory, Settings and System (Tasks lives in the agent header).
+    expect(expandedIconPositions).toHaveLength(3);
     await expect(
       sidebar
         .getByRole("navigation", { name: "Primary navigation" })
