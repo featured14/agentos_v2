@@ -732,28 +732,3 @@ it("frames a continuation note as reference data it cannot close", () => {
     "</agentos_compacted",
   ]);
 });
-
-it("queues an exhausted account before launch and lets the user stop the queued turn", async () => {
-  const services = servicesFor({
-    folders: [{ path: await realpath(process.cwd()) }],
-  });
-  const queuedUntil = Date.now() + 60_000;
-  services.launch.mockResolvedValue({
-    bin: cli,
-    env: {},
-    waitUntil: queuedUntil,
-  });
-  const abort = new AbortController();
-  const result = await turn(services, "queued prompt", {
-    signal: abort.signal,
-    onEvent(event) {
-      if (event.type === "queued") abort.abort();
-    },
-  });
-  expect(result.events).toEqual([
-    { type: "queued", until: queuedUntil },
-    { type: "interrupted", beforeStart: true },
-  ]);
-  expect(services.save).not.toHaveBeenCalled();
-  expect(services.record).not.toHaveBeenCalled();
-});

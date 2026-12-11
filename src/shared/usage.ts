@@ -72,15 +72,3 @@ export function localDay(at: number) {
     .map((value) => String(value).padStart(2, "0"))
     .join("-");
 }
-
-export function quotaReset(readings: Quota[], now = Date.now()) {
-  const resets = readings.flatMap((reading) =>
-    quotaView(reading, false, now).left === 0 &&
-    now - reading.at < 60 * 60_000 &&
-    reading.resets !== null &&
-    reading.resets > now
-      ? [reading.resets]
-      : [],
-  );
-  return resets.length ? Math.max(...resets) : undefined;
-}

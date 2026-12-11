@@ -142,6 +142,5 @@ export const launchTarget = z
     bin: z.string().min(1).max(4096),
     env: z.record(z.string(), z.string()),
     usageReadings: z.array(quota).max(2).optional(),
-    waitUntil: z.number().int().positive().optional(),
   })
   .nullable();

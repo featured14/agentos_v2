@@ -514,7 +514,6 @@ export function ChatPanel({
     notificationUnavailable,
   ]);
   const active = turns.find((turn) => turn.state === "streaming");
-  const queuedUntil = active?.queuedUntil;
   const viewport = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const attach = useRef<HTMLInputElement>(null);
@@ -775,14 +774,6 @@ export function ChatPanel({
           }}
         >
           <AnimatePresence initial={false}>
-            {queuedUntil && (
-              <Fold key="usage-queue" className="pb-2.5">
-                <Notice icon={<TriangleAlert />} tone="warning" alert>
-                  Queued until the account limit resets at{" "}
-                  {new Date(queuedUntil).toLocaleString()}.
-                </Notice>
-              </Fold>
-            )}
             {stopped && (
               <Fold key="process" className="pb-2.5">
                 <Notice icon={<TriangleAlert />} tone="warning" alert>

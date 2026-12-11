@@ -310,11 +310,17 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const agents = sidebar.getByRole("region", { name: "Agents" });
     // No Add agent anywhere until a runtime account is verified.
     await expect(addAgent).toHaveCount(0);
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Connect a runtime first" }),
+    ).toBeVisible();
     await test.step("fades and lifts the next view in", async () => {
       let samples: Awaited<ReturnType<typeof sampleFrames>> = [];
       await captureSequence("seq-view-settings", app!, async () => {
         samples = await sampleFrames(page, () =>
-          page.getByRole("button", { name: "Settings", exact: true }).click(),
+          page
+            .getByRole("button", { name: "Connect a runtime", exact: true })
+            .click(),
         );
       });
       const settings = samples.filter(({ view }) => view === "settings");

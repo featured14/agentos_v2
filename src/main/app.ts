@@ -155,6 +155,15 @@ export function startApp(
       turnChat: (agentId) => turnChat(agentId),
       schedule: scheduler,
       turnInfo: (agentId) => turnInfo(agentId),
+      beforeCodexTurn: async (agentId, account) => {
+        const turnId = chatControl?.activeTurnId(agentId);
+        if (turnId)
+          await usage.beforeCodexTurn(
+            agentId,
+            account,
+            () => chatControl?.activeTurnId(agentId) === turnId,
+          );
+      },
     }),
   });
   let storageStart: Promise<void> = Promise.resolve();

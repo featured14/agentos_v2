@@ -604,6 +604,7 @@ export function installChatIpc(
     sync,
     /** The chat of the agent's running turn, if one runs. */
     turnChat: (agentId: string) => active.get(agentId)?.chatId,
+    activeTurnId: (agentId: string) => active.get(agentId)?.turnId,
     /** The agent's running turn: its chat, ID and, for a scheduled
      *  wake-up, its run. */
     turnInfo(agentId: string) {

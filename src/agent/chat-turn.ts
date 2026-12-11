@@ -1,6 +1,5 @@
 import { quotaView, type Quota, type TurnTelemetry } from "../shared/usage";
 import { mkdir, realpath, stat } from "node:fs/promises";
-import { setTimeout as delay } from "node:timers/promises";
 import { join } from "node:path";
 import type { z } from "zod";
 import type { registryReplies } from "../agent-registry/protocol";
@@ -73,7 +72,6 @@ export interface TurnServices {
         bin: string;
         env: NodeJS.ProcessEnv;
         usageReadings?: Quota[];
-        waitUntil?: number;
       }
     | null
     | undefined
@@ -311,10 +309,6 @@ export async function runTurn({
       prepared,
       target,
     } = ready;
-    if (!scheduled && target.waitUntil && target.waitUntil > Date.now()) {
-      emit({ type: "queued", until: target.waitUntil });
-      await delay(target.waitUntil - Date.now(), undefined, { signal });
-    }
     // The chat's project: the agent learns it on the chat's first turn.
     const scope = services.chat ? await services.chat() : undefined;
     signal.throwIfAborted();

@@ -1,4 +1,3 @@
-import { codexSuLabel, quotaReset } from "../shared/usage";
 import type { HostRequest } from "../agent/protocol";
 import type { MemoryService } from "../memory/service";
 import type { Runtimes } from "../runtimes/module";
@@ -21,6 +20,7 @@ export function agentServices({
   turnChat,
   schedule,
   turnInfo,
+  beforeCodexTurn,
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
@@ -44,6 +44,7 @@ export function agentServices({
   turnChat?: (agentId: string) => string | undefined;
   /** The scheduler, for the agent's schedule tools. */
   schedule?: Pick<Scheduler, "tool">;
+  beforeCodexTurn?: (agentId: string, accountId: string) => Promise<void>;
   /** The agent's running turn, as the kernel knows it: whether it is a
    *  scheduled wake-up decides what its tools may schedule. */
   turnInfo?: (
@@ -295,6 +296,7 @@ export function agentServices({
         )
           throw new Error("Account not bound to this agent");
         const { runtime, accountId, model, effort } = request;
+        if (runtime === "codex") await beforeCodexTurn?.(agentId, accountId);
         const target = await runtimes.chatLaunch({
           runtime,
           accountId,
@@ -306,14 +308,6 @@ export function agentServices({
         for (const [key, value] of Object.entries(target.env))
           if (typeof value === "string") env[key] = value;
         const readings = await storage.latestUsage(accountId).catch(() => []);
-        const accounts =
-          runtime === "codex"
-            ? await storage.runtimes.list().catch(() => undefined)
-            : undefined;
-        const account = accounts?.accounts.find(({ id }) => id === accountId);
-        const unlimited = !!account && codexSuLabel(account.label);
-        const waitUntil =
-          !unlimited && readings ? quotaReset(readings) : undefined;
         const active = turnInfo?.(agentId);
         if (active)
           launched.set(agentId, { turnId: active.turnId, account: accountId });
@@ -321,7 +315,6 @@ export function agentServices({
           bin: target.bin,
           env,
           ...(readings.length && { usageReadings: readings }),
-          ...(waitUntil && { waitUntil }),
         };
       }
       // Memory in a chat sees global memories and its own project's only;

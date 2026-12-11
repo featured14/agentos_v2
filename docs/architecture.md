@@ -319,7 +319,8 @@ Quota reads carry numeric metadata only. Claude reports subscription windows
 during turns. Codex uses the connected profile’s app-server quota call.
 The local Antigravity CLI supplies Gemini quota when installed and signed in.
 Codex and Gemini are polled at five-minute intervals while the window is visible.
-Codex turns also trigger a quota refresh, subject to a one-minute minimum interval.
+Codex quota reads skip accounts with active turns. A completed Codex turn
+triggers a refresh, subject to a one-minute minimum interval.
 Codex-SU’s allowance displays as unlimited.
 
 The storage worker retains one quota reading per account and window per five
@@ -330,5 +331,4 @@ unknown. v2 can capture a local profile named Claude-RL, but has no Remote Lock
 runner connection to supply that account’s remote readings.
 
 Chat prompts receive the latest quota snapshot for their attached account.
-User turns queued against a fresh, exhausted window wait for its reset and can
-be stopped while waiting. Native sessions are bound to their account.
+Native sessions are bound to their account.

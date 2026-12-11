@@ -14,9 +14,10 @@ test(
       env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
     });
     async function capture(name: string) {
-      const output = process.env.AGENTOS_E2E_ARTIFACT_DIR
-        ? join(process.env.AGENTOS_E2E_ARTIFACT_DIR, "screenshots")
-        : info.outputDir;
+      const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
+      const output =
+        process.env.AGENTOS_SCREENSHOT_DIR ??
+        (artifacts ? join(artifacts, "screenshots") : info.outputDir);
       await mkdir(output, { recursive: true });
       const png = await app.evaluate(async ({ BrowserWindow }) => [
         ...(

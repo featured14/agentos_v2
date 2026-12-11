@@ -1,9 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Account, RuntimeState } from "../src/shared/runtimes";
 import {
   localDay,
-  quotaReset,
   quotaView,
   usageInterval,
   type Quota,
@@ -14,6 +14,7 @@ import {
   geminiReadings,
 } from "../src/usage/readings";
 import { usageRepository, usageSchema } from "../src/usage/storage";
+import { usageService } from "../src/usage/service";
 
 const now = Date.parse("2026-12-11T12:00:00Z");
 const base: Quota = {
@@ -110,7 +111,7 @@ describe("usage sources", () => {
   });
 });
 
-it("uses remaining allowances and only queues on fresh, exhausted windows", () => {
+it("displays remaining allowances and unlimited accounts", () => {
   expect(quotaView(base, false, now)).toMatchObject({
     text: "20%",
     severity: "warning",
@@ -119,13 +120,78 @@ it("uses remaining allowances and only queues on fresh, exhausted windows", () =
     text: "5%",
     severity: "danger",
   });
-  const exhausted = { ...base, used: 1 };
-  expect(quotaReset([exhausted], now)).toBe(base.resets);
-  expect(quotaReset([exhausted], now + 60_000)).toBeUndefined();
-  expect(
-    quotaReset([{ ...exhausted, at: now - 3_600_001 }], now),
-  ).toBeUndefined();
   expect(quotaView(undefined, true)).toMatchObject({ text: "∞", left: 100 });
+});
+
+it("keeps Codex quota reads and turns on the same account apart", async () => {
+  const account: Account = {
+    id: randomUUID(),
+    runtime: "codex",
+    label: "Personal",
+    identity: null,
+    plan: null,
+    status: "connected",
+    checkedAt: new Date(now).toISOString(),
+    models: [],
+    modelError: false,
+    isDefault: true,
+  };
+  const other = { ...account, id: randomUUID(), label: "Work" };
+  const state: RuntimeState = {
+    accounts: [account],
+    detection: { codex: { path: "/fixture/codex" }, claude: null },
+    checking: [],
+    defaults: {},
+    login: null,
+  };
+  let finishRead!: (readings: Quota[]) => void;
+  const first = new Promise<Quota[]>((resolve) => (finishRead = resolve));
+  const readCodexUsage = vi.fn(async () => [base]).mockReturnValueOnce(first);
+  const usage = usageService(
+    {
+      readCodexUsage,
+      detect: vi.fn(),
+      signIn: vi.fn(),
+      check: vi.fn(),
+      clear: vi.fn(),
+    },
+    {
+      observeUsage: vi.fn(),
+      usageHistory: vi.fn(async () => ({ readings: [], days: [], totals: [] })),
+    },
+    async () => state,
+  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    const poll = usage.read();
+    await vi.waitFor(() => expect(readCodexUsage).toHaveBeenCalledOnce());
+    let active = true;
+    const ready = vi.fn();
+    const turn = usage
+      .beforeCodexTurn("agent", account.id, () => active)
+      .then(ready);
+    state.accounts.push(other);
+    clock.mockReturnValue(now + usageInterval);
+    await usage.read();
+    expect(ready).not.toHaveBeenCalled();
+    expect(readCodexUsage.mock.calls).toEqual([
+      [account, "/fixture/codex"],
+      [other, "/fixture/codex"],
+    ]);
+
+    finishRead([base]);
+    await Promise.all([poll, turn]);
+    expect(ready).toHaveBeenCalledOnce();
+    await usage.read();
+    expect(readCodexUsage).toHaveBeenCalledTimes(2);
+
+    active = false;
+    await usage.settled(account.id);
+    expect(readCodexUsage).toHaveBeenCalledTimes(3);
+    expect(readCodexUsage).toHaveBeenLastCalledWith(account, "/fixture/codex");
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("retains the newest five-minute sample per account/window, aggregates turns once and prunes old readings", () => {

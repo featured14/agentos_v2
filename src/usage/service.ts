@@ -13,6 +13,10 @@ export function usageService(
 ) {
   const started = new Map<string, number>();
   const pending = new Map<string, Promise<void>>();
+  const codexTurns = new Map<
+    string,
+    { account: string; active: () => boolean }
+  >();
   function observe(
     account: string,
     read: () => Promise<Quota[]>,
@@ -41,6 +45,10 @@ export function usageService(
       !provider.readCodexUsage
     )
       return;
+    for (const [agentId, turn] of codexTurns) {
+      if (!turn.active()) codexTurns.delete(agentId);
+      else if (turn.account === account.id) return;
+    }
     return observe(
       account.id,
       () => provider.readCodexUsage!(account, bin),
@@ -48,6 +56,15 @@ export function usageService(
     );
   }
   return {
+    async beforeCodexTurn(
+      agentId: string,
+      account: string,
+      active: () => boolean,
+    ) {
+      // Reserve before waiting so another poll cannot start during launch.
+      codexTurns.set(agentId, { account, active });
+      await pending.get(account);
+    },
     async read() {
       const current = await state();
       await Promise.all([
