@@ -310,6 +310,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const agents = sidebar.getByRole("region", { name: "Agents" });
     // No Add agent anywhere until a runtime account is verified.
     await expect(addAgent).toHaveCount(0);
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Connect a runtime first" }),
@@ -499,7 +500,6 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByText("Gemini and Grok", { exact: false }),
     ).toHaveCount(0);
-    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(addAgent).toBeVisible();
     await expect(addAgent).toHaveCount(1);
