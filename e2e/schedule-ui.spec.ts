@@ -561,6 +561,9 @@ test.describe("schedule UI", coverage, () => {
     await expect(vis("No runs match these filters.")).toBeVisible();
     await page.getByRole("button", { name: "Clear filters" }).click();
     // Outcome popover: Escape closes it; unchecking Delivered empties the list.
+    await expect(
+      page.getByRole("button", { name: "Filter by outcome, 7 of 7 shown" }),
+    ).toBeVisible();
     await page.getByRole("button", { name: "Filter by outcome" }).click();
     const menu = page.getByRole("menu");
     await expect(menu).toBeVisible();
@@ -664,6 +667,16 @@ test.describe("schedule UI", coverage, () => {
     await expect(
       page.getByRole("button", { name: "Stop this run" }),
     ).toHaveCount(0, { timeout: 30_000 });
+    // A stop by the user is a plain line, not a failure; the confirmation
+    // clears by itself.
+    await expect(
+      chat().getByText(/\d\d:\d\d wake-up stopped by you: slow 20/),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(chat().getByText("Wake-up failed")).toHaveCount(0);
+    await capture(app, "16b-stopped-line");
+    await expect(
+      page.getByRole("status").filter({ hasText: "Stopping the run." }),
+    ).toHaveCount(0, { timeout: 8_000 });
     await nav("History")
       .or(page.getByRole("button", { name: "Schedule", exact: true }))
       .first()
