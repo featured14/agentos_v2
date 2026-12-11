@@ -1,5 +1,5 @@
-import { privateSpans, safeText } from "../memory/protocol";
-import { chatTitle } from "../runtimes/storage";
+import { privateSpans } from "../memory/protocol";
+import { firstTitle, titleSource } from "../runtimes/storage";
 import { cleanTitle } from "../runtimes/titles";
 
 /**
@@ -28,18 +28,16 @@ export function chatTitler({
   const pending = new Map<string, { renamed: boolean }>();
   return {
     async title(agentId: string, chatId: string, prompt: string) {
-      const spans = privateSpans(prompt);
-      const message = safeText(
-        prompt,
-        spans.map((span) => span.value),
-      );
-      const fallback = chatTitle(message);
-      if (!fallback || pending.has(chatId)) return;
+      // Only the safe part of the message: nothing private, no secret and
+      // nothing from where a credential may start.
+      const message = titleSource(prompt);
+      const fallback = firstTitle(prompt);
+      if (pending.has(chatId)) return;
       const job = { renamed: false };
       pending.set(chatId, job);
       try {
         if (await rename(agentId, chatId, fallback, "")) changed(agentId);
-        if (spans.length) return;
+        if (privateSpans(prompt).length || !message) return;
         // Whatever the model answered is cleaned to two to four words.
         const generated = cleanTitle((await generate(message.trim())) ?? "");
         if (

@@ -236,6 +236,29 @@ export function chatTitle(prompt: string) {
   return line.length > 60 ? line.slice(0, 59).trimEnd() + "…" : line;
 }
 
+// Where a credential may start: a redaction, a secret-like key followed by
+// ":" or "=" (whatever quotes or backticks surround it), an auth scheme or a
+// key block.
+const credentialStart =
+  /\[redacted\]|\b(?:password|passwd|secret|token|api[_ -]?key|(?:access|refresh|session|id)[_ -]?token|client[_ -]?secret|authorization)\b[^\n:=]{0,3}[:=]|\b(?:Bearer|Basic)\s|-----BEGIN/i;
+/**
+ * The part of a first message a chat title may use (as the shortened
+ * title or as the title model's input): private spans and secrets
+ * redacted, and nothing from where a credential may start, so one the
+ * redaction does not recognize (e.g. unusual quoting) never reaches a title.
+ */
+export function titleSource(prompt: string) {
+  const safe = safeText(
+    prompt,
+    privateSpans(prompt).map((span) => span.value),
+  );
+  const cut = safe.search(credentialStart);
+  return (cut < 0 ? safe : safe.slice(0, cut)).trim();
+}
+/** A chat's title before a better one: its first message's safe part. */
+export const firstTitle = (prompt: string) =>
+  chatTitle(titleSource(prompt)) || "Untitled chat";
+
 export function runtimeRepository(db: DatabaseSync) {
   // Replies saved after the chat was last seen.
   const unreadOf = (
@@ -290,13 +313,8 @@ export function runtimeRepository(db: DatabaseSync) {
     db.prepare(
       "UPDATE runtime_chats SET title = ? WHERE id = ? AND agent_id = ? AND title = ''",
     ).run(
-      // Never from text the user marked private.
-      chatTitle(
-        safeText(
-          turn.prompt,
-          privateSpans(turn.prompt).map((span) => span.value),
-        ),
-      ),
+      // Never from text the user marked private or a credential.
+      firstTitle(turn.prompt),
       chatId,
       agentId,
     );

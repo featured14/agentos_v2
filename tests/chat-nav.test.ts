@@ -359,11 +359,11 @@ describe("chatTitler", () => {
     await titler.title(
       "agent",
       "chat",
-      "Authorization: Bearer abcd1234efgh5678ijkl call the API",
+      "Call the API with Authorization: Bearer abcd1234efgh5678ijkl",
     );
-    expect(generate).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(generate.mock.calls)).not.toContain("abcd1234");
-    expect(titles.get("chat")).not.toContain("abcd1234");
+    expect(titles.get("chat")).toBe("Call the API with");
+    expect(generate).toHaveBeenCalledWith("Call the API with");
   });
 
   it.each([
@@ -377,11 +377,13 @@ describe("chatTitler", () => {
     "`token`=``abcd1234efgh5678ijkl`` for the API",
     '"password": "abcd1234efgh5678ijkl" for the API',
     "Authorization:\tBearer abcd1234efgh5678ijkl",
+    "password: ``ab`cd1234efgh5678ijkl`` for the API",
+    "Authorization: ```Bearer ab``cd1234efgh5678ijkl``` call it",
   ])("redacts the whole credential in %j", async (prompt) => {
     const { titles, generate, titler } = setup(undefined);
     await titler.title("agent", "chat", prompt);
-    expect(JSON.stringify(generate.mock.calls)).not.toContain("abcd1234");
-    expect(titles.get("chat")).not.toContain("abcd1234");
+    expect(JSON.stringify(generate.mock.calls)).not.toContain("efgh5678");
+    expect(titles.get("chat")).not.toContain("efgh5678");
   });
 });
 

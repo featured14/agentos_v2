@@ -20,8 +20,11 @@ typed shell IPC and never opens a memory database.
   chat is titled after its first message: the first line at once, then 2 to 4
   words from the small Claude model of a Claude account on a verified
   personal plan (Free, Pro or Max; never Team, Enterprise or unknown), unless
-  the user renamed it meanwhile. A message
-  with private text keeps the redacted first line and is never sent. A new
+  the user renamed it meanwhile. Titles use only
+  the message's safe part: private text and secrets redacted, and nothing
+  from where a credential may start (a secret-like key with `:` or `=`, an
+  auth scheme). A message with private text keeps that shortened title and
+  is never sent. A new
   chat left without a message is removed when the user moves to another chat
   or leaves the agent (never a chat with a message, a running turn, or the
   agent's only chat).
