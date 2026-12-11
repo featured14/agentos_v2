@@ -48,6 +48,11 @@ const pairs = [
     surfaces.map((surface) => [text, surface, 4.5, "text"]),
   ),
   ["text-primary", "surface-selected", 4.5, "selected row text"],
+  // Emphasis on tinted or hovered surfaces (Memory activity, a selected
+  // memory's match note) uses accent-strong: accent is under 4.5:1 there.
+  ["accent-strong", "accent tint", 4.5, "emphasis on an accent tint"],
+  ["accent-strong", "surface-hover", 4.5, "emphasis on a selected row"],
+  ["accent", "composer", 3, "hovered select border (non-text)"],
   ["on-accent", "accent", 4.5, "accent button text"],
   ["on-accent", "accent-strong", 4.5, "accent button text"],
   ...["background", "surface", "chat-background", "sidebar"].map((surface) => [
@@ -107,6 +112,8 @@ const over = (bg, fg, alpha) =>
     .join("");
 function withWave(resolved) {
   const p = { ...resolved.palette };
+  // bg-[color-mix(in_srgb,var(--primary)_8%,var(--card))]
+  p["accent tint"] = over(p.surface, p.accent, 0.08);
   const glow = mixOklab(p["wave-color"], p["accent-strong"], 0.4);
   for (const [region, intensity] of waveRegions)
     p[`${region} under the wave`] = over(

@@ -72,6 +72,19 @@ separate main entry and temporary app data. The test captures
 screens using Electron; set `AGENTOS_SCREENSHOT_DIR` to also keep copies in a
 specific directory.
 
+### Circadian theme
+
+The colours follow the local time (Aurora, Zenith, Horizon, Eclipse; see
+`src/renderer/theme/`). `npm run check:contrast` checks WCAG AA for the four
+palettes, sampled transition points and text over the wave band.
+
+The "DEV · Theme" button in the sidebar footer is a temporary dev control:
+lock a palette, scrub the time of day or turn the wave off. The choice is
+saved in localStorage (`agentos.circadian`) and survives restarts; choose
+Auto and "Use clock" to go back to the real time. To remove the control,
+delete `src/renderer/theme/dev-switcher.tsx` and its use in
+`app-sidebar.tsx`.
+
 ### Emoji in chat
 
 Type a Slack-style shortcode such as `:tada:` or start with two characters

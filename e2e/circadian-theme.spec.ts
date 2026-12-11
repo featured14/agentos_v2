@@ -150,6 +150,11 @@ test.describe("circadian theme", coverage, () => {
     await expect(
       page.locator('head script[src="./theme-boot.js"]'),
     ).toHaveCount(1);
+    // Set only by the boot script, which runs before <body> is parsed.
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-circadian-boot",
+      "",
+    );
     expect(await phase()).toBeTruthy();
     expect(await token("--cd-background")).toMatch(/^#[0-9a-f]{6}$/);
   });

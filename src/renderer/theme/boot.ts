@@ -4,3 +4,5 @@
 import { applyTheme, readSetting } from "./apply";
 
 applyTheme(readSetting(), new Date());
+// Only this script sets it: e2e checks the head script really ran.
+document.documentElement.dataset.circadianBoot = "";

@@ -385,20 +385,8 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const connected = codex.getByText("Connected", { exact: true });
     await expect(connected).toBeVisible();
     await expect(connected).toHaveAttribute("data-variant", "success");
-    // The accent follows the circadian theme: compare with --primary as
-    // resolved at the same moment.
-    await expect
-      .poll(() =>
-        connected.evaluate((element) => {
-          const probe = document.createElement("span");
-          probe.style.color = "var(--primary)";
-          document.body.append(probe);
-          const primary = getComputedStyle(probe).color;
-          probe.remove();
-          return getComputedStyle(element).color === primary;
-        }),
-      )
-      .toBe(true);
+    // Status colours stay the same in every circadian phase.
+    await expect(connected).toHaveCSS("color", "rgb(154, 214, 169)");
     await expect(defaultModel).toHaveText("Fixture live model");
     for (const name of ["Default Model", "Default Effort"]) {
       const label = codex.locator("label").filter({ hasText: name });
