@@ -660,11 +660,7 @@ export function NewIdeaDialog({
     }
   }
   return (
-    <Modal
-      title="New idea"
-      description={`New work starts as an Idea on ${agent.name}’s board. ${agent.name} moves it to To Do once the scope is confirmed, or you can move it yourself.`}
-      close={close}
-    >
+    <Modal title="New idea" close={close}>
       <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)}>
         <Field label="Title">
           {(id) => (
@@ -703,10 +699,7 @@ export function NewIdeaDialog({
               />
             )}
           </Field>
-          <Field
-            label="Project"
-            help="A task stays in its project; it can’t move later."
-          >
+          <Field label="Project">
             {(id) => (
               <Choice
                 id={id}
