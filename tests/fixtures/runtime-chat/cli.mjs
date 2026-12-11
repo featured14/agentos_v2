@@ -88,7 +88,9 @@ if (claude) {
 // configured, lists its tools, calls `now` (and memory_search when served)
 // through the stdio helper, and reports the call as that CLI's trace event.
 // AGENTOS_EXPECT_TOOLS (comma-separated) pins the exact tool list.
-if (/\btools-contract$/.test(prompt)) {
+// "task-tool <name> <json>" runs the contract, then calls that tool (e2e).
+const taskTool = /^task-tool (\w+) (.*)$/s.exec(prompt);
+if (/\btools-contract$/.test(prompt) || taskTool) {
   let command, helperArgs;
   let envVars;
   if (claude) {
@@ -161,6 +163,7 @@ if (/\btools-contract$/.test(prompt)) {
   assert.equal(new Date(now.localIso).getTime(), now.epochMs);
   if (names.includes("memory_search"))
     call("memory_search", { query: "canary" });
+  if (taskTool) call(taskTool[1], JSON.parse(taskTool[2]));
   // The call as the CLI itself reports it.
   if (claude)
     for (const event of [
