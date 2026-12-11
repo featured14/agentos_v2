@@ -415,7 +415,13 @@ describe("memory", () => {
     expect(
       await store.tool(mira, "memory_get", { ids: [other.id] }),
     ).toMatchObject({ memories: [{ status: "active", rev: 1 }] });
-    // The same content again is refused as a duplicate.
+    // Copying it again returns the earlier copy instead of a second one.
+    const copied = (await store.tool(mira, "memory_move", {
+      id: other.id,
+      to: "everyone",
+      copy: true,
+      reason: "share it",
+    })) as { moved: { id: string } };
     expect(
       await store.tool(mira, "memory_move", {
         id: other.id,
@@ -423,7 +429,71 @@ describe("memory", () => {
         copy: true,
         reason: "share it twice",
       }),
-    ).toMatchObject({ moved: null, refused: "duplicate" });
+    ).toMatchObject({ moved: { id: copied.moved.id }, unchanged: true });
+    // A move interrupted after the copy (the original still active) finishes
+    // from that copy on a retry.
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: other.id,
+        to: "everyone",
+        reason: "finish the move",
+      }),
+    ).toMatchObject({ moved: { id: copied.moved.id }, retired: other.id });
+    expect(
+      await store.tool(mira, "memory_get", { ids: [other.id] }),
+    ).toMatchObject({
+      memories: [{ status: "obsolete", superseded_by: copied.moved.id }],
+    });
+    // Another memory with the same content is refused as a duplicate.
+    const again = await save(store, mira, {
+      ...entry,
+      title: "Board columns again",
+      content: "The board has todo, in progress and done columns.",
+      allow_duplicate: true,
+    });
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: again.id,
+        to: "everyone",
+        reason: "share it",
+      }),
+    ).toMatchObject({
+      moved: null,
+      refused: "duplicate",
+      similar: [{ id: copied.moved.id }],
+    });
+  });
+
+  it("counts moves to a shared store against the save quota, once each", async () => {
+    const who: Identity = { ...identity(), grants: memoryGrants() };
+    const ids: string[] = [];
+    for (let i = 0; i < 4; i++)
+      ids.push(
+        (
+          await save(store, who, {
+            ...entry,
+            title: `Quota entry ${i}`,
+            content: `Quota entry number ${i} for this turn.`,
+          })
+        ).id,
+      );
+    const move = (id: string, copy = false) =>
+      store.tool(who, "memory_move", {
+        id,
+        to: "everyone",
+        copy,
+        reason: "share",
+      });
+    // The fifth write of the turn; repeating the copy does not count again.
+    expect(await move(ids[0]!, true)).toMatchObject({
+      moved: { scope: "everyone" },
+    });
+    expect(await move(ids[0]!, true)).toMatchObject({ unchanged: true });
+    expect(await move(ids[0]!)).toMatchObject({ retired: ids[0] });
+    expect(await move(ids[1]!)).toEqual({
+      moved: null,
+      refused: "rate_limited",
+    });
   });
 
   it("lets only the owner move a private memory, and only from a user turn", async () => {
@@ -492,6 +562,40 @@ describe("memory", () => {
     expect(await store.tool(owner, "memory_get", { ids: [id] })).toEqual({
       memories: [],
     });
+    // The shared original is retired, not revoked: agents with access to the
+    // scope can still read it as obsolete, though recall and search skip it.
+    expect(
+      await store.tool(owner, "memory_get", { ids: [shared.id] }),
+    ).toMatchObject({
+      memories: [{ id: shared.id, status: "obsolete", superseded_by: id }],
+    });
+    expect(
+      await store.tool(owner, "memory_search", { query: entry.content }),
+    ).toMatchObject({ hits: [] });
+  });
+
+  it("checks duplicates against the visibility the move asks for", async () => {
+    const owner: Identity = {
+      ...identity(),
+      grants: memoryGrants(),
+      project: randomUUID(),
+    };
+    const operator: Identity = { ...owner, operator: true, project: undefined };
+    const shared = await save(store, owner, {
+      ...entry,
+      scope: "everyone",
+    });
+    // An identical private memory limited to one project.
+    await save(store, owner, { ...entry, allow_duplicate: true });
+    // It does not cover every project, so a global move goes ahead.
+    expect(
+      await store.tool(operator, "memory_move", {
+        id: shared.id,
+        to: "private",
+        global: true,
+        reason: "keep it private",
+      }),
+    ).toMatchObject({ moved: { scope: "private" } });
   });
 
   it("moves a private memory between one project and every project in place", async () => {

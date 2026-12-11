@@ -15,7 +15,11 @@ the original is retired as obsolete with a pointer to it, or kept with `copy`),
 or between the chat's project and every project (`to: "private"` with
 `global`; the same entry gets a new revision). Moves to a shared store count
 against the save quota and refuse an identical active entry there. The
-operator may also move a shared entry into a private store. A moved entry
+operator may also move a shared entry into a private store; the retired
+shared original stays readable, as obsolete, to agents with access to its
+scope. A retry after an interrupted move finishes from the copy already
+written (its provenance names the original), and an identical entry blocks a
+move only where it is visible. A moved entry
 starts unshareable and without links, and its provenance names the original.
 
 Only the operator can mark a shared entry

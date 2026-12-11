@@ -894,52 +894,69 @@ export class Store {
     const destination = this.open(target.key);
     const day = updated.slice(0, 10);
     const quota = who.operator ? undefined : this.open(who.agentId);
-    if (quota && this.overQuota(who, quota, day))
-      return { moved: null, refused: "rate_limited" };
-    const twin = destination
+    // Active entries in the target with the visibility the move asks for: a
+    // global one counts everywhere, a project one only in its project.
+    const present = destination
       .prepare("SELECT data FROM memories WHERE status='active' AND kind=?")
       .all(memory.kind)
       .map((row) => JSON.parse(String(row.data)) as Memory)
-      .find((m) => m.content.toLowerCase() === memory.content.toLowerCase());
-    if (twin)
-      return {
-        moved: null,
-        refused: "duplicate",
-        similar: [{ id: twin.id, title: twin.title }],
+      .filter((m) => !m.project || m.project === project);
+    // An earlier copy of this very memory: a copy, or a move interrupted
+    // before the original was retired. Finish from it instead of refusing.
+    const earlier = present.find((m) =>
+      m.provenance.sources.some(
+        (ref) => ref.type === "memory" && ref.ref === memory.id,
+      ),
+    );
+    let next: Memory;
+    if (earlier) next = earlier;
+    else {
+      const twin = present.find(
+        (m) => m.content.toLowerCase() === memory.content.toLowerCase(),
+      );
+      if (twin)
+        return {
+          moved: null,
+          refused: "duplicate",
+          similar: [{ id: twin.id, title: twin.title }],
+        };
+      if (quota && this.overQuota(who, quota, day))
+        return { moved: null, refused: "rate_limited" };
+      const source = provenance(who, updated);
+      next = {
+        ...memory,
+        id: "mem-" + randomBytes(4).toString("hex"),
+        scope: target.scope,
+        rev: 1,
+        // Sharing needs the operator's fresh review before untrusted turns
+        // see it; links into the old store would not resolve there.
+        shareable: false,
+        links: [],
+        valid_from: updated,
+        updated,
+        provenance: {
+          ...source,
+          sources: [...source.sources, { type: "memory", ref: memory.id }],
+        },
+        project,
+        valid_to: undefined,
+        superseded_by: undefined,
       };
-    const source = provenance(who, updated);
-
-    const next: Memory = {
-      ...memory,
-      id: "mem-" + randomBytes(4).toString("hex"),
-      scope: target.scope,
-      rev: 1,
-      // Sharing needs the operator's fresh review before untrusted turns
-      // see it; links into the old store would not resolve there.
-      shareable: false,
-      links: [],
-      valid_from: updated,
-      updated,
-      provenance: {
-        ...source,
-        sources: [...source.sources, { type: "memory", ref: memory.id }],
-      },
-      project,
-      valid_to: undefined,
-      superseded_by: undefined,
-    };
-    const note =
-      (input.copy ? "Copied from " : "Moved from ") +
-      (memory.scope === "private" ? "a private store" : memory.scope) +
-      ": " +
-      input.reason;
-    // Two stores cannot share a transaction. The copy is written first, so a
-    // failure in between leaves both active, never neither. An agent only
-    // moves out of its private store, so its quota is never the destination.
-    transaction(destination, () => this.write(destination, next, note, who));
+      const note =
+        (input.copy ? "Copied from " : "Moved from ") +
+        (memory.scope === "private" ? "a private store" : memory.scope) +
+        ": " +
+        input.reason;
+      // Two stores cannot share a transaction. The copy is written first, so
+      // a failure in between leaves both active, never neither; a retry
+      // finds the copy above and finishes the move.
+      transaction(destination, () => this.write(destination, next, note, who));
+    }
+    // An agent only moves out of its private store, so its quota is never
+    // the destination. The save counts once, however often it is retried.
     if (quota)
       quota
-        .prepare("INSERT INTO memory_saves VALUES(?,?,?,?)")
+        .prepare("INSERT OR IGNORE INTO memory_saves VALUES(?,?,?,?)")
         .run(next.id, who.turnId, who.agentId, day);
     if (!input.copy)
       transaction(db, () =>
@@ -952,7 +969,11 @@ export class Store {
           next.id,
         ),
       );
-    return { moved: next, ...(!input.copy && { retired: memory.id }) };
+    return {
+      moved: next,
+      ...(earlier && input.copy && { unchanged: true }),
+      ...(!input.copy && { retired: memory.id }),
+    };
   }
 
   revisions(who: Identity, id: string) {

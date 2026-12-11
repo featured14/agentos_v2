@@ -236,7 +236,7 @@ function MoveForm({
         {chosen?.to === "private"
           ? memory.owner.type === "agent"
             ? "It will hold in every project, not only the one it was saved in."
-            : "Only this agent will see it. The shared entry stays in history as obsolete."
+            : "This agent gets a private copy. The shared entry is marked obsolete and leaves recall, but agents with access to this scope can still open it in history."
           : `Every agent with access to “${scopeLabel(chosen?.to ?? "")}” will see it. The original stays in history as obsolete, with a pointer to the moved entry.`}
       </p>
       <Label htmlFor="move-reason">Why move it?</Label>
