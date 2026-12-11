@@ -12,6 +12,7 @@ function setup(archivedCount = 0) {
     tasks: vi.fn(async () => archivedCount),
   };
   const archived = vi.fn();
+  const boardsChanged = vi.fn();
   const registry = new ModuleRegistry([
     {
       manifest: {
@@ -29,14 +30,17 @@ function setup(archivedCount = 0) {
         loadTasks(
           storage as unknown as Parameters<typeof loadTasks>[0],
           archived,
+          boardsChanged,
         ),
     },
   ]);
   return {
     storage,
     archived,
+    boardsChanged,
     registry,
     degrade: () => (health = "degraded"),
+    heal: () => (health = "healthy"),
   };
 }
 
@@ -68,4 +72,27 @@ it("reports nothing when no task moved, and skips while storage is down", async 
   await vi.advanceTimersByTimeAsync(60_000);
   expect(storage.tasks).toHaveBeenCalledTimes(1);
   await registry.stop();
+});
+
+it("tells boards changed once storage is first healthy, and after archiving", async () => {
+  const { archived, boardsChanged, registry, degrade, heal } = setup(0);
+  degrade();
+  await registry.start();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(boardsChanged).not.toHaveBeenCalled();
+  heal();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(boardsChanged).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(boardsChanged).toHaveBeenCalledTimes(1);
+  expect(archived).not.toHaveBeenCalled();
+  await registry.stop();
+
+  const moved = setup(3);
+  await moved.registry.start();
+  await vi.advanceTimersByTimeAsync(0);
+  // The catch-up, then the archive.
+  expect(moved.boardsChanged).toHaveBeenCalledTimes(2);
+  expect(moved.archived).toHaveBeenCalledTimes(1);
+  await moved.registry.stop();
 });

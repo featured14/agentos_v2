@@ -67,16 +67,6 @@ export function startApp(
   // Board writes reach the agent's recall index through the memory writer.
   const taskIndex = taskRecallSync(storage.tasks, memory);
   const boardStorage = { ...storage, tasks: taskIndex.tasks };
-  // Every agent's board to the recall index.
-  const syncAllBoards = () =>
-    void (async () => {
-      for (let after: string | undefined; ;) {
-        const agents = await storage.registry.list(after, 100);
-        for (const { id } of agents) taskIndex.changed(id);
-        if (agents.length < 100) return;
-        after = agents.at(-1)!.id;
-      }
-    })().catch(() => undefined);
   // Set once the window exists: refreshes open task views after an agent's
   // tools changed its board.
   let tasksChanged: (agentId: string) => void = () => {};
@@ -196,13 +186,16 @@ export function startApp(
     },
     {
       manifest: tasksManifest,
-      // Archiving moves tasks on boards across agents: catch up their recall
-      // indexes, then refresh open boards.
       load: () =>
-        loadTasks(storage, () => {
-          syncAllBoards();
-          tasksArchived();
-        }),
+        loadTasks(
+          storage,
+          () => tasksArchived(),
+          // Catches every agent's recall index up with its board.
+          () =>
+            void taskIndex
+              .all((after, limit) => storage.registry.list(after, limit))
+              .catch(() => undefined),
+        ),
     },
   ]);
   const sandboxPassed = () =>
@@ -355,9 +348,6 @@ export function startApp(
         if (!window.isDestroyed())
           window.webContents.send(channels.tasksChanged, null);
       };
-      // Catches the recall index up with boards changed before this start
-      // (or before tasks were indexed at all).
-      syncAllBoards();
       installMemoryIpc(
         authorize,
         storage.registry,

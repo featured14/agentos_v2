@@ -63,6 +63,22 @@ export function taskRecallSync(
 
   return {
     changed,
+    /** `changed` for every agent, paging the registry (`list` as
+     *  `registry.list`). For the startup catch-up and after archiving,
+     *  which moves tasks on many boards at once. */
+    async all(
+      list: (
+        after: string | undefined,
+        limit: number,
+      ) => Promise<{ id: string }[]>,
+    ) {
+      for (let after: string | undefined; ;) {
+        const agents = await list(after, 100);
+        for (const { id } of agents) changed(id);
+        if (agents.length < 100) return;
+        after = agents.at(-1)!.id;
+      }
+    },
     /** `tasks`, telling the index about every successful board write. */
     tasks: (async (request) => {
       const reply = await tasks(request);
