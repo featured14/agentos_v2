@@ -589,6 +589,32 @@ test.describe("tasks and projects", coverage, () => {
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(card).toBeVisible();
 
+    // Auto-scroll runs only inside the board's edge strips: over the
+    // sidebar it stops, back in the strip it resumes.
+    const frames = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((done) => {
+            let left = 10;
+            const tick = () => (--left ? requestAnimationFrame(tick) : done());
+            requestAnimationFrame(tick);
+          }),
+      );
+    const scrollLeft = () => scroller.evaluate((element) => element.scrollLeft);
+    const view = (await scroller.boundingBox())!;
+    const height = view.y + 80;
+    await dragTo({ x: 100, y: height });
+    const outside = await scrollLeft();
+    expect(outside).toBeGreaterThan(0);
+    await frames();
+    expect(await scrollLeft()).toBe(outside);
+    await page.mouse.move(view.x + 8, height, { steps: 4 });
+    await expect.poll(scrollLeft).toBeLessThan(outside);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+
     // Won't Do asks for the reason; cancelling puts the card back.
     await dragTo(lane(/^Won/));
     await page.mouse.up();
@@ -609,6 +635,17 @@ test.describe("tasks and projects", coverage, () => {
 
   test("beside the open chat, lanes keep one-line headers and the board scrolls sideways", async () => {
     await tab("Tasks").click();
+    // A title with one token longer than a lane stays inside its card.
+    const long =
+      "Check tasks-view-board-lane-minimum-width-and-overflow-wrapping";
+    await page.getByRole("button", { name: "New idea" }).click();
+    const create = page.getByRole("dialog", { name: "New idea" });
+    await create.getByLabel("Title").fill(long);
+    await create.getByRole("button", { name: "Add idea" }).click();
+    await expect(create).toHaveCount(0);
+    await expect(
+      lane(/^Idea/).getByRole("button", { name: new RegExp(long) }),
+    ).toBeVisible();
     const scroller = page.locator("[data-board-scroll]");
     for (const width of [1100, 1400, 1800]) {
       await resize(app, width);
@@ -631,14 +668,32 @@ test.describe("tasks and projects", coverage, () => {
           (lane) => lane.getBoundingClientRect().width,
         );
         const titles = Array.from(
-          document.querySelectorAll("[data-lane] strong"),
-        ).map((title) => title.getBoundingClientRect().width);
+          document.querySelectorAll<HTMLElement>("[data-lane] strong"),
+        );
+        const widths = titles.map(
+          (title) => title.getBoundingClientRect().width,
+        );
+        // Titles wrap between words; only a token too long for the card
+        // breaks, and no title spills out of its card.
+        const wrapping = titles.map((title) => {
+          const style = getComputedStyle(title);
+          return {
+            text: title.textContent,
+            overflowWrap: style.overflowWrap,
+            wordBreak: style.wordBreak,
+            spills:
+              title.scrollWidth > title.clientWidth ||
+              title.closest("button")!.scrollWidth >
+                title.closest("button")!.clientWidth,
+          };
+        });
         const scroll = document.querySelector("[data-board-scroll]")!;
         const tabs = scroll.closest('[role="tabpanel"]')!;
         return {
           headers,
           narrowestLane: Math.min(...lanes),
-          narrowestTitle: Math.min(...titles),
+          narrowestTitle: Math.min(...widths),
+          wrapping,
           boardScrolls: scroll.scrollWidth > scroll.clientWidth,
           pageScrolls: tabs.scrollWidth > tabs.clientWidth,
         };
@@ -647,6 +702,12 @@ test.describe("tasks and projects", coverage, () => {
         expect(header.lines, `${header.text} at ${width}px`).toBe(1);
       expect(layout.narrowestLane).toBeGreaterThanOrEqual(184);
       expect(layout.narrowestTitle).toBeGreaterThanOrEqual(140);
+      for (const title of layout.wrapping)
+        expect(title, `${title.text} at ${width}px`).toMatchObject({
+          overflowWrap: "break-word",
+          wordBreak: "normal",
+          spills: false,
+        });
       // Only the board scrolls sideways, never the whole tab.
       expect(layout.pageScrolls).toBe(false);
       if (width === 1100) expect(layout.boardScrolls).toBe(true);

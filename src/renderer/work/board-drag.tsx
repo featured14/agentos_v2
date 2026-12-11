@@ -133,7 +133,15 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
       frame = 0;
       if (!scroller) return;
       const box = scroller.getBoundingClientRect();
-      if (pointer.y < box.top || pointer.y > box.bottom) return;
+      // Only inside the board: a pointer over the chat or the sidebar
+      // does not scroll it.
+      if (
+        pointer.y < box.top ||
+        pointer.y > box.bottom ||
+        pointer.x < box.left ||
+        pointer.x > box.right
+      )
+        return;
       const step =
         pointer.x < box.left + edge
           ? -Math.ceil(((box.left + edge - pointer.x) / edge) * maxStep)
