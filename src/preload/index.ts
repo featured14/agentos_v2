@@ -23,8 +23,17 @@ const shell: Shell = {
       ipcRenderer.removeListener(channels.memoryActivity, receive);
     };
   },
-  chatHistory: (agentId, before) =>
-    ipcRenderer.invoke(channels.chatHistory, agentId, before ?? null),
+  chatHistory: (agentId, chatId, before) =>
+    ipcRenderer.invoke(channels.chatHistory, agentId, chatId, before ?? null),
+  work: (request) => ipcRenderer.invoke(channels.work, request),
+  onTasksChanged(listener) {
+    const receive = (_event: unknown, agentId: string | null) =>
+      listener(agentId);
+    ipcRenderer.on(channels.tasksChanged, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.tasksChanged, receive);
+    };
+  },
   chatSend: (request) => ipcRenderer.invoke(channels.chatSend, request),
   chatInterrupt: (agentId, turnId) =>
     ipcRenderer.invoke(channels.chatInterrupt, agentId, turnId),

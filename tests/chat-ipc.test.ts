@@ -63,6 +63,17 @@ function alive(pid: number) {
   }
 }
 
+/** Each test agent's chat (in its General project). */
+const chats = new Map<string, string>();
+const generals = new Map<string, string>();
+function chatFor(agentId: string) {
+  if (!chats.has(agentId)) {
+    chats.set(agentId, randomUUID());
+    generals.set(agentId, randomUUID());
+  }
+  return chats.get(agentId)!;
+}
+
 /** The kernel side of chat: storage and runtime fakes, a real supervisor
  *  running real agent hosts, and the chat IPC handlers. */
 function kernel({
@@ -125,7 +136,24 @@ function kernel({
     chatPage: vi.fn().mockResolvedValue({ turns: [], before: null }),
     chatTurn: vi.fn().mockResolvedValue(null),
     chatSearch: vi.fn().mockResolvedValue([]),
-  } as unknown as Parameters<typeof agentServices>[0]["storage"];
+    chats: {
+      info: vi.fn(async (agentId: string, chatId: string) => {
+        if (chatId !== chatFor(agentId)) return null;
+        const projectId = generals.get(agentId)!;
+        return {
+          chat: { id: chatId, projectId, title: "", createdAt: 1, lastAt: 1 },
+          project: {
+            id: projectId,
+            name: "General",
+            general: true,
+            createdAt: 1,
+            archivedAt: null,
+          },
+        };
+      }),
+    },
+  } as unknown as Parameters<typeof agentServices>[0]["storage"] &
+    Parameters<typeof installChatIpc>[2];
   const chatLaunch = vi.fn().mockResolvedValue({
     bin: cli,
     // The fixture CLI asserts the launcher's env and command were used.
@@ -174,7 +202,12 @@ function kernel({
   const events = (agentId: string, turnId: string) =>
     frame.send.mock.calls
       .map(([, payload]) => payload as ChatEvent)
-      .filter((value) => value.agentId === agentId && value.turnId === turnId);
+      .filter((value) => value.agentId === agentId && value.turnId === turnId)
+      .map(({ chatId, ...value }) => {
+        // Every event names the turn's chat.
+        expect(chatId).toBe(chatFor(agentId));
+        return value;
+      });
   return {
     supervisor,
     storage,
@@ -184,7 +217,15 @@ function kernel({
     states,
     control,
     events,
-    send: handler(channels.chatSend),
+    send: (request: {
+      agentId: string;
+      chatId?: string;
+      [key: string]: unknown;
+    }) =>
+      handler(channels.chatSend)({
+        chatId: chatFor(request.agentId),
+        ...request,
+      }),
     interrupt: handler(channels.chatInterrupt),
     history: handler(channels.chatHistory),
     restart: handler(channels.agentRestart),
@@ -204,23 +245,34 @@ it("runs an authorized turn in the agent's own process and relays its events", a
       handlers.get(channels.chatHistory)!(
         { ...k.event, senderFrame: null } as unknown as IpcMainInvokeEvent,
         agentId,
+        chatFor(agentId),
         null,
       ),
     ).toThrow("Unauthorized");
-    await expect(k.history(agentId, null)).resolves.toEqual({
+    const chatId = chatFor(agentId);
+    await expect(k.history(agentId, chatId, null)).resolves.toEqual({
       turns: [],
       before: null,
     });
-    expect(k.storage.chatPage).toHaveBeenLastCalledWith(agentId, {
+    expect(k.storage.chatPage).toHaveBeenLastCalledWith(agentId, chatId, {
       limit: 50,
     });
-    await k.history(agentId, 7);
-    expect(k.storage.chatPage).toHaveBeenLastCalledWith(agentId, {
+    await k.history(agentId, chatId, 7);
+    expect(k.storage.chatPage).toHaveBeenLastCalledWith(agentId, chatId, {
       limit: 50,
       before: 7,
     });
-    expect(() => k.history(agentId, "7")).toThrow();
-    expect(() => k.history(agentId)).toThrow("Unauthorized");
+    expect(() => k.history(agentId, chatId, "7")).toThrow();
+    expect(() => k.history(agentId, chatId)).toThrow("Unauthorized");
+    // Another agent's chat, or none, is refused before any host starts.
+    await expect(
+      k.send({
+        agentId,
+        chatId: randomUUID(),
+        turnId: randomUUID(),
+        prompt: "x",
+      }),
+    ).rejects.toThrow("cannot accept another turn");
 
     const turnId = randomUUID();
     await k.send({ agentId, turnId, prompt: "hello" });
@@ -237,6 +289,7 @@ it("runs an authorized turn in the agent's own process and relays its events", a
     expect(k.write).toHaveBeenCalledWith({
       type: "runtime.chat.save",
       agentId,
+      chatId: chatFor(agentId),
       binding: expect.any(String),
       sessionId: "39d97b84-2c22-4df5-b6d1-1b4e655fbf51",
       turn: expect.objectContaining({ turnId, prompt: "hello" }),
@@ -264,6 +317,7 @@ it("runs an authorized turn in the agent's own process and relays its events", a
     expect(k.write).toHaveBeenLastCalledWith({
       type: "runtime.chat.record",
       agentId,
+      chatId: chatFor(agentId),
       turn: expect.objectContaining({
         turnId: live.turnId,
         state: "interrupted",
@@ -367,6 +421,7 @@ it("marks the turn interrupted, reaps its CLI and restarts when an agent process
     expect(k.write).toHaveBeenCalledWith({
       type: "runtime.chat.record",
       agentId: crashing,
+      chatId: chatFor(crashing),
       turn: expect.objectContaining({
         turnId: live.turnId,
         prompt: "interrupt",
@@ -722,10 +777,12 @@ it("binds kernel services to the calling agent", async () => {
       value: { query: "q", injected: "everything" },
     }).success,
   ).toBe(false);
-  await serve(agentId, { type: "chat.record", turn });
+  const chatId = randomUUID();
+  await serve(agentId, { type: "chat.record", chatId, turn });
   expect(write).toHaveBeenCalledWith({
     type: "runtime.chat.record",
     agentId,
+    chatId,
     turn,
   });
 });

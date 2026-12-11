@@ -6,6 +6,7 @@ import type {
 } from "./memory";
 import type { ChatEvent, ChatPage, ChatRequest } from "./chat";
 import type { avatarExt, avatarState, Draft } from "./draft";
+import type { WorkRequest, WorkResult } from "./tasks";
 
 import type { RuntimeAction, RuntimeState } from "./runtimes";
 
@@ -32,6 +33,8 @@ export const channels = {
   agentProcess: "shell:agent-process",
   agentRestart: "shell:agent-restart",
   agentProcessEvent: "shell:agent-process-event",
+  work: "shell:work",
+  tasksChanged: "shell:tasks-changed",
 } as const;
 
 /** A main agent's process, as the chat panel shows it. */
@@ -104,8 +107,17 @@ export interface Shell {
     request: R,
   ): Promise<MemoryViewResponse[R["kind"]]>;
   onMemoryActivity(listener: (activity: MemoryActivity) => void): () => void;
-  /** The newest page of the agent's chat, or the page before `before`. */
-  chatHistory(agentId: string, before?: number): Promise<ChatPage>;
+  /** The newest page of one of the agent's chats, or the page before
+   *  `before`. */
+  chatHistory(
+    agentId: string,
+    chatId: string,
+    before?: number,
+  ): Promise<ChatPage>;
+  /** Projects, chats and the task board of one agent. */
+  work<R extends WorkRequest>(request: R): Promise<WorkResult<R["kind"]>>;
+  /** An agent's board or projects changed (by the user or the agent). */
+  onTasksChanged(listener: (agentId: string | null) => void): () => void;
   chatSend(request: ChatRequest): Promise<void>;
   chatInterrupt(agentId: string, turnId: string): Promise<void>;
   onChatEvent(listener: (event: ChatEvent) => void): () => void;

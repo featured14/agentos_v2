@@ -100,7 +100,12 @@ for (const { runtime, model, shell } of runtimes)
           const agentId = randomUUID();
           await runTurn({
             agentId,
-            request: { agentId, turnId: randomUUID(), prompt: question },
+            request: {
+              agentId,
+              chatId: randomUUID(),
+              turnId: randomUUID(),
+              prompt: question,
+            },
             services: {
               agent: async () =>
                 ({

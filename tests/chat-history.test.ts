@@ -16,6 +16,9 @@ beforeEach(() => {
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
 const open = () => loadStorage(resolve("out/storage/worker.js"), path);
+/** Each test agent's one chat, in its General project. */
+const chats = new Map<string, string>();
+const chatOf = (agentId: string) => chats.get(agentId) ?? randomUUID();
 const day = 86_400_000;
 const at = Date.parse("2026-12-01T12:00:00.000Z");
 function turn(index: number, extra: Partial<SavedChatTurn> = {}) {
@@ -46,6 +49,12 @@ async function withAgents<T>(
         revisionId: randomUUID(),
         definition: { name: "Agent", kind: "main", keychainRef: randomUUID() },
       });
+    for (const agentId of ids) {
+      const [general] = await storage.tasks({ type: "project.list", agentId });
+      const chatId = randomUUID();
+      await storage.chats.create(agentId, chatId, general!.id);
+      chats.set(agentId, chatId);
+    }
     return await run(storage, ids);
   } finally {
     await storage.stop();
@@ -61,6 +70,7 @@ const record = (
   storage.runtimes.write({
     type: "runtime.chat.record",
     agentId,
+    chatId: chatOf(agentId),
     turn: value,
     ...(retryId && { retryId }),
   });
@@ -74,7 +84,9 @@ describe("chat history pages", () => {
       for (const value of turns) await record(storage, agentId!, value);
       await record(storage, otherId!, turn(99));
 
-      const newest = await storage.chatPage(agentId!, { limit: 3 });
+      const newest = await storage.chatPage(agentId!, chatOf(agentId!), {
+        limit: 3,
+      });
       expect(newest.turns).toEqual(turns.slice(4));
       expect(newest.before).not.toBeNull();
 
@@ -84,7 +96,7 @@ describe("chat history pages", () => {
       const retried = turn(3, { prompt: "Question 3", text: "Retried" });
       await record(storage, agentId!, retried, turns[2]!.turnId);
 
-      const middle = await storage.chatPage(agentId!, {
+      const middle = await storage.chatPage(agentId!, chatOf(agentId!), {
         limit: 3,
         before: newest.before!,
       });
@@ -93,16 +105,20 @@ describe("chat history pages", () => {
         "Retried",
         "Answer 4",
       ]);
-      const first = await storage.chatPage(agentId!, {
+      const first = await storage.chatPage(agentId!, chatOf(agentId!), {
         limit: 3,
         before: middle.before!,
       });
       expect(first).toEqual({ turns: [turns[0]], before: null });
       // Exactly one page: no cursor to an empty older page.
-      expect(await storage.chatPage(otherId!, { limit: 1 })).toMatchObject({
+      expect(
+        await storage.chatPage(otherId!, chatOf(otherId!), { limit: 1 }),
+      ).toMatchObject({
         before: null,
       });
-      expect(await storage.chatPage(randomUUID(), { limit: 3 })).toEqual({
+      expect(
+        await storage.chatPage(randomUUID(), randomUUID(), { limit: 3 }),
+      ).toEqual({
         turns: [],
         before: null,
       });
@@ -116,11 +132,16 @@ describe("chat history pages", () => {
       await record(storage, agentId!, kept);
       await record(storage, agentId!, optedOut);
       expect(
-        await storage.chatPage(agentId!, { limit: 1, remembered: true }),
+        await storage.chatPage(agentId!, chatOf(agentId!), {
+          limit: 1,
+          remembered: true,
+        }),
       ).toEqual({ turns: [kept], before: null });
-      expect(await storage.chatTurn(agentId!, kept.turnId, true)).toEqual(kept);
       expect(
-        await storage.chatTurn(agentId!, optedOut.turnId, true),
+        await storage.chatTurn(agentId!, kept.turnId, { remembered: true }),
+      ).toEqual(kept);
+      expect(
+        await storage.chatTurn(agentId!, optedOut.turnId, { remembered: true }),
       ).toBeNull();
       // The kernel's own fallback reads any turn.
       expect(await storage.chatTurn(agentId!, optedOut.turnId)).toEqual(
@@ -255,7 +276,7 @@ describe("a long chat", () => {
     const db = new DatabaseSync(path);
     try {
       const insert = db.prepare(
-        "INSERT INTO runtime_chat_turns VALUES (?, ?, ?)",
+        "INSERT INTO runtime_chat_turns (turn_id, agent_id, data, chat_id) VALUES (?, ?, ?, ?)",
       );
       const filler = "lorem ipsum dolor sit amet ".repeat(60);
       db.exec("BEGIN");
@@ -266,7 +287,12 @@ describe("a long chat", () => {
           sentAt: at + i * 1000,
           repliedAt: at + i * 1000 + 500,
         });
-        insert.run(value.turnId, agentId, JSON.stringify(value));
+        insert.run(
+          value.turnId,
+          agentId,
+          JSON.stringify(value),
+          chatOf(agentId),
+        );
       }
       db.exec("COMMIT");
     } finally {
@@ -276,7 +302,9 @@ describe("a long chat", () => {
     await storage.start();
     try {
       let stop = stall();
-      const page = await storage.chatPage(agentId, { limit: 50 });
+      const page = await storage.chatPage(agentId, chatOf(agentId), {
+        limit: 50,
+      });
       expect(stop()).toBeLessThan(50);
       expect(page.turns).toHaveLength(50);
       expect(page.turns.at(-1)?.prompt).toMatch(/^Question 19999 /);

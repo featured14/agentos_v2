@@ -2,7 +2,11 @@ import { z } from "zod";
 import { chatPage, historyHits } from "../shared/chat";
 import { registryReplies, registryRequest } from "../agent-registry/protocol";
 
+import { taskReplies, taskRequest } from "../tasks/storage";
+import { chatInfo } from "../shared/tasks";
 import {
+  chatCreated,
+  chatList,
   chatSession,
   chatTimes,
   chatTurn,
@@ -14,6 +18,7 @@ import {
 export const storageRequest = z.union([
   registryRequest,
   runtimeRequest,
+  taskRequest,
   z.strictObject({ type: z.literal("storage.snapshot") }),
   z.strictObject({ type: z.literal("storage.close") }),
 ]);
@@ -29,6 +34,10 @@ export const storageReply = z.union([
   chatTurn,
   historyHits,
   chatTimes,
+  chatList,
+  chatCreated,
+  chatInfo,
+  ...Object.values(taskReplies),
   z.null(),
 ]);
 export const storageEvent = z.enum([

@@ -14,6 +14,7 @@ import {
 } from "../src/storage/migrations";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { runtimeSchema } from "../src/runtimes/migrations";
+import { projectsSchema } from "../src/tasks/migrations";
 import { loadStorage } from "../src/storage/module";
 
 const base: Schema = {
@@ -262,11 +263,21 @@ it("prunes orphan chat sessions during migration and cascades agent deletion", (
       INSERT INTO runtime_chat_sessions VALUES ('present', 'binding', 'session');
       INSERT INTO runtime_chat_sessions VALUES ('orphan', 'binding', 'old');
     `);
-    migrate(db, [runtimeSchema, agentRegistrySchema], backups);
+    migrate(db, [runtimeSchema, projectsSchema, agentRegistrySchema], backups);
     const sessions = db.prepare("SELECT * FROM runtime_chat_sessions");
     expect(sessions.all()).toEqual([
-      { agent_id: "present", binding: "binding", session_id: "session" },
+      {
+        chat_id: expect.any(String),
+        agent_id: "present",
+        binding: "binding",
+        session_id: "session",
+      },
     ]);
+    // Projects (and so chats) go only with a whole-agent deletion.
+    expect(() => db.exec("DELETE FROM agents WHERE id = 'present'")).toThrow(
+      "Projects cannot be deleted",
+    );
+    db.exec("INSERT INTO agent_deletions VALUES ('present')");
     db.exec("DELETE FROM agents WHERE id = 'present'");
     expect(sessions.all()).toEqual([]);
   } finally {
@@ -282,6 +293,13 @@ describe("storage worker bus", () => {
   };
   const draft = { author: "owner", reason: "initial", definition };
   const open = () => loadStorage(resolve("out/storage/worker.js"), path);
+  /** A new chat in the agent's General project. */
+  async function newChat(storage: ReturnType<typeof open>, agentId: string) {
+    const [general] = await storage.tasks({ type: "project.list", agentId });
+    const chatId = randomUUID();
+    await storage.chats.create(agentId, chatId, general!.id);
+    return chatId;
+  }
 
   it("persists chat turns per agent and native sessions per binding across worker restarts", async () => {
     const agentId = randomUUID();
@@ -294,6 +312,7 @@ describe("storage worker bus", () => {
       repliedAt: 456,
       activities: [{ id: "tool", kind: "Read", phase: "completed" as const }],
     };
+    let chatId = "";
     const storage = open();
     try {
       await storage.start();
@@ -302,10 +321,12 @@ describe("storage worker bus", () => {
         agentId,
         revisionId: randomUUID(),
       });
-      expect(await storage.chatSession(agentId, "binding")).toBeNull();
+      chatId = await newChat(storage, agentId);
+      expect(await storage.chatSession(agentId, chatId, "binding")).toBeNull();
       await storage.runtimes.write({
         type: "runtime.chat.save",
         agentId,
+        chatId,
         binding: "binding",
         sessionId,
         turn,
@@ -316,11 +337,11 @@ describe("storage worker bus", () => {
     const reopened = open();
     try {
       await reopened.start();
-      expect((await reopened.chatPage(agentId, { limit: 200 })).turns).toEqual([
-        turn,
-      ]);
       expect(
-        (await reopened.chatPage(randomUUID(), { limit: 200 })).turns,
+        (await reopened.chatPage(agentId, chatId, { limit: 200 })).turns,
+      ).toEqual([turn]);
+      expect(
+        (await reopened.chatPage(randomUUID(), chatId, { limit: 200 })).turns,
       ).toEqual([]);
       // Turn times for the Memory page: all, or exactly the requested turns.
       expect(await reopened.chatTimes(agentId)).toEqual([[turn.turnId, 123]]);
@@ -328,8 +349,12 @@ describe("storage worker bus", () => {
       expect(await reopened.chatTimes(agentId, [turn.turnId])).toEqual([
         [turn.turnId, 123],
       ]);
-      expect(await reopened.chatSession(agentId, "binding")).toBe(sessionId);
-      expect(await reopened.chatSession(agentId, "another binding")).toBeNull();
+      expect(await reopened.chatSession(agentId, chatId, "binding")).toBe(
+        sessionId,
+      );
+      expect(
+        await reopened.chatSession(agentId, chatId, "another binding"),
+      ).toBeNull();
       const failed = {
         ...turn,
         turnId: randomUUID(),
@@ -339,32 +364,36 @@ describe("storage worker bus", () => {
       await reopened.runtimes.write({
         type: "runtime.chat.record",
         agentId,
+        chatId,
         turn: failed,
       });
       const retry = { ...turn, turnId: randomUUID(), sentAt: 789 };
       await reopened.runtimes.write({
         type: "runtime.chat.save",
         agentId,
+        chatId,
         binding: "binding",
         sessionId,
         turn: retry,
         retryId: failed.turnId,
       });
-      expect((await reopened.chatPage(agentId, { limit: 200 })).turns).toEqual([
-        turn,
-        { ...retry, sentAt: failed.sentAt },
-      ]);
+      expect(
+        (await reopened.chatPage(agentId, chatId, { limit: 200 })).turns,
+      ).toEqual([turn, { ...retry, sentAt: failed.sentAt }]);
       await expect(
         reopened.runtimes.write({
           type: "runtime.chat.save",
           agentId,
+          chatId,
           binding: "binding",
           sessionId: randomUUID(),
           turn: retry,
           retryId: turn.turnId,
         }),
       ).rejects.toThrow("Request rejected");
-      expect(await reopened.chatSession(agentId, "binding")).toBe(sessionId);
+      expect(await reopened.chatSession(agentId, chatId, "binding")).toBe(
+        sessionId,
+      );
     } finally {
       await reopened.stop();
     }
@@ -418,14 +447,18 @@ describe("storage worker bus", () => {
         revisionId: randomUUID(),
       });
       await storage.registry.activate(otherId, kept.id, true);
-      for (const id of [agentId, otherId])
+      const chatIds: Record<string, string> = {};
+      for (const id of [agentId, otherId]) {
+        chatIds[id] = await newChat(storage, id);
         await storage.runtimes.write({
           type: "runtime.chat.save",
           agentId: id,
+          chatId: chatIds[id],
           binding: "binding",
           sessionId: randomUUID(),
           turn: { ...turn, turnId: randomUUID() },
         });
+      }
 
       const deleted = await storage.registry.delete(agentId);
       expect(new Set(deleted.revisions)).toEqual(
@@ -436,12 +469,17 @@ describe("storage worker bus", () => {
       expect(await storage.registry.list()).toEqual([
         { id: otherId, enabled: true, activeRevisionId: kept.id },
       ]);
-      expect((await storage.chatPage(agentId, { limit: 200 })).turns).toEqual(
-        [],
-      );
-      expect(await storage.chatSession(agentId, "binding")).toBeNull();
       expect(
-        (await storage.chatPage(otherId, { limit: 200 })).turns,
+        (await storage.chatPage(agentId, chatIds[agentId]!, { limit: 200 }))
+          .turns,
+      ).toEqual([]);
+      expect(
+        await storage.chatSession(agentId, chatIds[agentId]!, "binding"),
+      ).toBeNull();
+      expect(await storage.chats.list(agentId)).toEqual([]);
+      expect(
+        (await storage.chatPage(otherId, chatIds[otherId]!, { limit: 200 }))
+          .turns,
       ).toHaveLength(1);
       expect(await storage.registry.delete(agentId)).toEqual({
         revisions: [],

@@ -26,11 +26,17 @@ import type { RuntimeId, Selection } from "../shared/runtimes";
 import { bridge } from "../tools/bridge";
 import { ToolCatalogue } from "../tools/catalogue";
 import { clockTools } from "../tools/clock";
+import type { ChatInfo } from "../shared/tasks";
+import { taskTools, type TaskOp } from "../tasks/tools";
 
 /** What a turn needs from the kernel: its own agent's storage, credentials
  *  and memory. In the agent host these are bus calls. */
 export interface TurnServices {
   agent(): Promise<z.infer<(typeof registryReplies)["registry.get"]>>;
+  /** The turn's chat and its project. */
+  chat?(): Promise<NonNullable<ChatInfo>>;
+  /** The agent's board in the chat's project (the `tasks` tools). */
+  tasks?(op: TaskOp): Promise<unknown>;
   session(binding: string): Promise<string | null>;
   /** The agent's own remembered history, read a piece at a time. */
   history: HistoryReader;
@@ -48,6 +54,11 @@ export interface TurnServices {
 }
 
 export type SandboxPrepare = ReturnType<typeof seatbeltLauncher>;
+
+/** Tells a new chat where it is. Nothing else is carried over: no earlier
+ *  conversation, brief or preloaded facts. */
+export const projectNote = (name: string) =>
+  `This chat belongs to your project "${name.replace(/["\n\r]/g, " ")}". Your task tools and chat history search cover this project only. Tasks you create here belong to it.\n\n`;
 
 /**
  * Runs one chat turn for `agentId`: resolves the agent's definition, session
@@ -146,6 +157,8 @@ export async function runTurn({
       ...(noMemory ? ["memory-off"] : []),
     ]);
     const sessionId = await services.session(binding);
+    // The chat's project: the agent learns it on the chat's first turn.
+    const scope = services.chat ? await services.chat() : undefined;
     stage = "sandbox launcher";
     const toolBridge =
       sandbox && toolHelper
@@ -193,6 +206,7 @@ export async function runTurn({
       stage = "tools";
       // Core tools serve every turn; memory only when it is on for this one.
       const catalogue = new ToolCatalogue().register(clockTools());
+      if (services.tasks) catalogue.register(taskTools(services.tasks));
       if (memory) catalogue.register(memoryTools(memory, services.history));
       const context = {
         who,
@@ -222,7 +236,8 @@ export async function runTurn({
           (sessionId
             ? ""
             : (config.persona ? config.persona + "\n\n" : "") +
-              "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n") +
+              "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
+              (scope ? projectNote(scope.project.name) : "")) +
           toolPreamble +
           (recalled?.prompt ?? "") +
           prompt,

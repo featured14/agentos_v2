@@ -78,6 +78,7 @@ async function turn(
     agentId: options.agentId ?? randomUUID(),
     request: {
       agentId: options.agentId ?? randomUUID(),
+      chatId: randomUUID(),
       turnId,
       prompt,
       ...(options.noMemory && { noMemory: true }),

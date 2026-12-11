@@ -1,8 +1,9 @@
 import type { Schema } from "../storage/migrations";
+import { sqlUuid } from "../tasks/migrations";
 
 export const runtimeSchema: Schema = {
   id: "runtimes",
-  dependencies: ["agent_registry"],
+  dependencies: ["agent_registry", "projects"],
   tablePrefix: "runtime_",
   migrations: [
     `
@@ -45,6 +46,58 @@ export const runtimeSchema: Schema = {
       data TEXT NOT NULL CHECK (json_valid(data))
     ) STRICT;
     CREATE INDEX runtime_chat_turns_agent ON runtime_chat_turns(agent_id);
+  `,
+    // Several chats per agent, each in one project of the same agent. The
+    // existing chat (turns and native session) moves into one chat in the
+    // agent's General project; turns keep their rowids (the page cursor).
+    `
+    CREATE TABLE runtime_chats (
+      id TEXT PRIMARY KEY NOT NULL,
+      agent_id TEXT NOT NULL,
+      project_id TEXT NOT NULL,
+      title TEXT NOT NULL CHECK (length(title) <= 120),
+      created_at INTEGER NOT NULL,
+      UNIQUE (id, agent_id),
+      FOREIGN KEY (project_id, agent_id) REFERENCES projects(id, agent_id) ON DELETE CASCADE
+    ) STRICT;
+    CREATE INDEX runtime_chats_project ON runtime_chats(project_id);
+    CREATE TRIGGER runtime_chats_fixed BEFORE UPDATE OF id, agent_id, project_id ON runtime_chats
+    BEGIN SELECT RAISE(ABORT, 'A chat keeps its agent and project'); END;
+    INSERT INTO runtime_chats (id, agent_id, project_id, title, created_at)
+      SELECT ${sqlUuid}, projects.agent_id, projects.id, 'Earlier chat',
+        CAST(unixepoch('subsec') * 1000 AS INTEGER)
+      FROM projects
+      WHERE projects.general = 1 AND (
+        projects.agent_id IN (SELECT agent_id FROM runtime_chat_turns)
+        OR projects.agent_id IN (SELECT agent_id FROM runtime_chat_sessions));
+    CREATE TABLE runtime_chat_turns_v5 (
+      turn_id TEXT PRIMARY KEY NOT NULL,
+      agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+      data TEXT NOT NULL CHECK (json_valid(data)),
+      chat_id TEXT NOT NULL,
+      FOREIGN KEY (chat_id, agent_id) REFERENCES runtime_chats(id, agent_id) ON DELETE CASCADE
+    ) STRICT;
+    INSERT INTO runtime_chat_turns_v5 (rowid, turn_id, agent_id, data, chat_id)
+      SELECT turns.rowid, turns.turn_id, turns.agent_id, turns.data, chats.id
+      FROM runtime_chat_turns AS turns
+      JOIN runtime_chats AS chats ON chats.agent_id = turns.agent_id;
+    DROP TABLE runtime_chat_turns;
+    ALTER TABLE runtime_chat_turns_v5 RENAME TO runtime_chat_turns;
+    CREATE INDEX runtime_chat_turns_agent ON runtime_chat_turns(agent_id);
+    CREATE INDEX runtime_chat_turns_chat ON runtime_chat_turns(chat_id);
+    CREATE TABLE runtime_chat_sessions_v5 (
+      chat_id TEXT PRIMARY KEY NOT NULL,
+      agent_id TEXT NOT NULL,
+      binding TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      FOREIGN KEY (chat_id, agent_id) REFERENCES runtime_chats(id, agent_id) ON DELETE CASCADE
+    ) STRICT;
+    INSERT INTO runtime_chat_sessions_v5
+      SELECT chats.id, sessions.agent_id, sessions.binding, sessions.session_id
+      FROM runtime_chat_sessions AS sessions
+      JOIN runtime_chats AS chats ON chats.agent_id = sessions.agent_id;
+    DROP TABLE runtime_chat_sessions;
+    ALTER TABLE runtime_chat_sessions_v5 RENAME TO runtime_chat_sessions;
   `,
   ],
 };

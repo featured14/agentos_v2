@@ -20,6 +20,8 @@ const fullPrompt = fs.readFileSync(0, "utf8");
 // commands are the rest. AGENTOS_EXPECT_PROMPT still sees the whole prompt.
 const prompt = fullPrompt
   .replace("You may use emojis (Unicode or :shortcodes:) sparingly.\n\n", "")
+  // A new chat's project note.
+  .replace(/^This chat belongs to your project "[^"\n]*"\. [^\n]*\n\n/, "")
   .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "");
 // Runs without ever producing output, e.g. to crash its host meanwhile.
 if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));

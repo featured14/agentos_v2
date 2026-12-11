@@ -1,0 +1,157 @@
+import { randomUUID } from "node:crypto";
+import { ipcMain, type WebContents } from "electron";
+import { channels } from "../shared/shell";
+import {
+  workRequest,
+  type WorkRequest,
+  type WorkResponse,
+  type WorkResult,
+} from "../shared/tasks";
+import type { loadStorage } from "../storage/module";
+import type { shellAuthorization } from "./agent-ipc";
+
+type Storage = Pick<
+  ReturnType<typeof loadStorage>,
+  "registry" | "chats" | "tasks"
+>;
+
+const unavailable = "This change could not be saved. Try again.";
+
+/**
+ * The Tasks and Projects views: the user's board and project actions for
+ * one agent at a time. The user is the actor; agents use their own tools
+ * (src/tasks/tools.ts). Rule failures come back as messages to show.
+ */
+export function installWorkIpc(
+  authorize: ReturnType<typeof shellAuthorization>,
+  storage: Storage,
+  ready: () => boolean,
+  sender?: WebContents,
+) {
+  /** Tells the window an agent's board or projects changed. */
+  function changed(agentId: string) {
+    if (sender && !sender.isDestroyed())
+      sender.send(channels.tasksChanged, agentId);
+  }
+
+  async function run(request: WorkRequest): Promise<unknown> {
+    const { agentId } = request;
+    const now = Date.now();
+    switch (request.kind) {
+      case "projects":
+        return storage.tasks({ type: "project.list", agentId });
+      case "projectCreate":
+        return storage.tasks({
+          type: "project.create",
+          agentId,
+          projectId: randomUUID(),
+          name: request.name,
+        });
+      case "projectArchive":
+        return storage.tasks({
+          type: "project.archive",
+          agentId,
+          projectId: request.projectId,
+          actor: "user",
+          changes: request.changes,
+          now,
+        });
+      case "projectRestore":
+        return storage.tasks({
+          type: "project.restore",
+          agentId,
+          projectId: request.projectId,
+          now,
+        });
+      case "chats":
+        return storage.chats.list(agentId);
+      case "chatCreate":
+        return storage.chats.create(
+          agentId,
+          randomUUID(),
+          request.projectId,
+          request.title ?? "",
+        );
+      case "board":
+        return storage.tasks({
+          type: "task.board",
+          agentId,
+          filters: request.filters,
+        });
+      case "archive":
+        return storage.tasks({
+          type: "task.archive",
+          agentId,
+          query: request.query,
+        });
+      case "task":
+        return storage.tasks({
+          type: "task.get",
+          agentId,
+          taskId: request.taskId,
+        });
+      case "taskCreate":
+        // The user's new work is always an Idea.
+        return storage.tasks({
+          type: "task.create",
+          agentId,
+          taskId: randomUUID(),
+          actor: "user",
+          reporter: "user",
+          status: "idea",
+          draft: request.draft,
+          now,
+        });
+      case "taskUpdate":
+        return storage.tasks({
+          type: "task.update",
+          agentId,
+          taskId: request.taskId,
+          actor: "user",
+          patch: request.patch,
+          now,
+        });
+      case "taskComment":
+        return storage.tasks({
+          type: "task.comment",
+          agentId,
+          taskId: request.taskId,
+          actor: "user",
+          body: request.body,
+          now,
+        });
+    }
+  }
+
+  const reads = new Set<WorkRequest["kind"]>([
+    "projects",
+    "chats",
+    "board",
+    "archive",
+    "task",
+  ]);
+  ipcMain.handle(
+    channels.work,
+    async (event, ...args: unknown[]): Promise<WorkResult<"projects">> => {
+      authorize(event, args, 1);
+      const parsed = workRequest.safeParse(args[0]);
+      if (!parsed.success) return { ok: false, error: "Invalid request." };
+      const request = parsed.data;
+      if (!ready()) return { ok: false, error: unavailable };
+      try {
+        // Main agents only: each has its own sealed board.
+        const entry = await storage.registry.get(request.agentId);
+        if (entry?.revision?.definition.kind !== "main")
+          return { ok: false, error: "Agent not found." };
+        const value = await run(request);
+        if (value && typeof value === "object" && "error" in value)
+          return { ok: false, error: String(value.error) };
+        if (!reads.has(request.kind)) changed(request.agentId);
+        return { ok: true, value: value as WorkResponse["projects"] };
+      } catch {
+        return { ok: false, error: unavailable };
+      }
+    },
+  );
+  return { changed };
+}

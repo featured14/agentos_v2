@@ -27,7 +27,7 @@ const busy = "The agent cannot accept another turn right now.";
 
 type Storage = Pick<
   ReturnType<typeof loadStorage>,
-  "registry" | "runtimes" | "chatPage" | "chatTurn"
+  "registry" | "runtimes" | "chatPage" | "chatTurn" | "chats"
 >;
 
 const processState = ({
@@ -150,21 +150,26 @@ export function installChatIpc(
   }
 
   ipcMain.handle(channels.chatHistory, (event, ...args: unknown[]) => {
-    authorize(event, args, 2);
-    const before = historyCursor.nullable().parse(args[1]);
-    return storage.chatPage(chatRequest.shape.agentId.parse(args[0]), {
-      limit: chatPageSize,
-      ...(before !== null && { before }),
-    });
+    authorize(event, args, 3);
+    const before = historyCursor.nullable().parse(args[2]);
+    return storage.chatPage(
+      chatRequest.shape.agentId.parse(args[0]),
+      chatRequest.shape.chatId.parse(args[1]),
+      { limit: chatPageSize, ...(before !== null && { before }) },
+    );
   });
   ipcMain.handle(channels.chatSend, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
     const request = chatRequest.parse(args[0]);
-    const { agentId, turnId } = request;
+    const { agentId, chatId, turnId } = request;
     const frame = event.senderFrame;
     const frameUrl = frame?.url;
     if (!ready() || active.has(agentId) || held.has(agentId))
       throw new Error(busy);
+    // Only the agent's own chats, and only while their project is active.
+    const scope = await storage.chats.info(agentId, chatId);
+    if (!scope || scope.project.archivedAt !== null) throw new Error(busy);
+    if (active.has(agentId) || held.has(agentId)) throw new Error(busy);
     const turn: Active = {
       ...request,
       sentAt: Date.now(),
@@ -180,7 +185,7 @@ export function installChatIpc(
           frame === event.sender.mainFrame &&
           frame.url === frameUrl
         ) {
-          const payload: ChatEvent = { agentId, turnId, ...value };
+          const payload: ChatEvent = { agentId, chatId, turnId, ...value };
           frame.send(channels.chatEvent, payload);
         }
       },
@@ -228,6 +233,7 @@ export function installChatIpc(
           .write({
             type: "runtime.chat.record",
             agentId,
+            chatId,
             ...(turn.retryId && { retryId: turn.retryId }),
             turn: {
               turnId,

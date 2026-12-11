@@ -12,6 +12,7 @@ import type { ChatSettings } from "../shared/agent-protocol";
 import { historyHits, savedChatTurn, type TurnEvent } from "../shared/chat";
 import { runTurn, type SandboxPrepare, type TurnServices } from "./chat-turn";
 import { launchTarget, type HostRequest } from "./protocol";
+import { chatInfo } from "../shared/tasks";
 import { RunQueue } from "./run-queue";
 
 /** Deltas are coalesced for this long, or up to `deltaBytes`, before they
@@ -121,23 +122,28 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
       return Promise.reject(new Error("Memory operation unavailable"));
     },
   };
-  const services: TurnServices = {
+  // Bound to the turn's chat: the kernel derives the project from it.
+  const servicesFor = (chatId: string): TurnServices => ({
     agent: () => call({ type: "agent.get" }, registryReplies["registry.get"]),
+    chat: () => call({ type: "chat.info", chatId }, chatInfo.unwrap()),
     session: (binding) =>
-      call({ type: "chat.session", binding }, z.uuid().nullable()),
+      call({ type: "chat.session", chatId, binding }, z.uuid().nullable()),
     history: {
-      last: () => call({ type: "chat.last" }, savedChatTurn.nullable()),
+      last: () => call({ type: "chat.last", chatId }, savedChatTurn.nullable()),
       turn: (turnId) =>
-        call({ type: "chat.turn", turnId }, savedChatTurn.nullable()),
+        call({ type: "chat.turn", chatId, turnId }, savedChatTurn.nullable()),
       search: (query) =>
-        call({ type: "chat.search", ...query }, historyHits, 20_000),
+        call({ type: "chat.search", chatId, ...query }, historyHits, 20_000),
     },
-    save: (write) => call({ type: "chat.save", ...write }, written, null),
-    record: (write) => call({ type: "chat.record", ...write }, written, null),
+    save: (write) =>
+      call({ type: "chat.save", chatId, ...write }, written, null),
+    record: (write) =>
+      call({ type: "chat.record", chatId, ...write }, written, null),
     launch: (choice) =>
       call({ type: "runtime.launch", ...choice }, launchTarget, 30_000),
+    tasks: (op) => bus.call({ type: "task.op", chatId, op }, 20_000),
     memory,
-  };
+  });
 
   function relay(turnId: string) {
     let text = "";
@@ -190,6 +196,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         };
         turn = current;
         const events = relay(current.turnId);
+        const services = servicesFor(request.request.chatId);
         try {
           await runTurn({
             agentId: settings.agentId,

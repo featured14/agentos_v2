@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { agentBus, hostBus } from "../src/core/agent-bus";
 import { ModuleRegistry, type Definition } from "../src/core/modules";
@@ -49,7 +50,9 @@ describe("agent bus", () => {
     });
     const served = vi.fn(async () => "history");
     kernel.onRequest = served;
-    await expect(host.call({ type: "chat.last" })).resolves.toBe("history");
+    await expect(
+      host.call({ type: "chat.last", chatId: randomUUID() }),
+    ).resolves.toBe("history");
     // A kernel-side request type is not a valid host request.
     await expect(
       host.call({ type: "echo", text: "x" } as never),

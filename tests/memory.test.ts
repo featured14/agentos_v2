@@ -18,6 +18,7 @@ import { memoryService } from "../src/memory/service";
 import { safeText, type Identity } from "../src/memory/protocol";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { runtimeSchema } from "../src/runtimes/migrations";
+import { projectsSchema } from "../src/tasks/migrations";
 import { runtimeRepository } from "../src/runtimes/storage";
 import { migrate } from "../src/storage/migrations";
 import type {
@@ -49,11 +50,16 @@ function storedHistory(root: string, turns: SavedChatTurn[]): HistoryReader {
   const db = new DatabaseSync(":memory:", {
     enableForeignKeyConstraints: false,
   });
-  migrate(db, [agentRegistrySchema, runtimeSchema], join(root, "backups"));
+  migrate(
+    db,
+    [agentRegistrySchema, projectsSchema, runtimeSchema],
+    join(root, "backups"),
+  );
   const agentId = randomUUID();
+  const chatId = randomUUID();
   const serve = runtimeRepository(db);
   for (const turn of turns)
-    serve({ type: "runtime.chat.record", agentId, turn });
+    serve({ type: "runtime.chat.record", agentId, chatId, turn });
   return {
     last: async () => null,
     turn: async (turnId) =>

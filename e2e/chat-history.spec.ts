@@ -9,6 +9,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { insertTurnSql, seedChat } from "./seed-chat";
 import type { Shell } from "../src/shared/shell";
 
 const coverage = { tag: ["@renderer", "@main", "@runtimes"] };
@@ -95,12 +96,11 @@ test(
       }));
       const registry = new DatabaseSync(join(directory, "agentos.db"));
       try {
-        const insert = registry.prepare(
-          "INSERT INTO runtime_chat_turns VALUES (?, ?, ?)",
-        );
+        const chatId = seedChat(registry, agentId);
+        const insert = registry.prepare(insertTurnSql);
         registry.exec("BEGIN");
         for (const turn of turns)
-          insert.run(turn.turnId, agentId, JSON.stringify(turn));
+          insert.run(turn.turnId, agentId, JSON.stringify(turn), chatId);
         registry.exec("COMMIT");
       } finally {
         registry.close();
@@ -234,9 +234,8 @@ test(
       await app.close();
       const registry = new DatabaseSync(join(directory, "agentos.db"));
       try {
-        const insert = registry.prepare(
-          "INSERT INTO runtime_chat_turns VALUES (?, ?, ?)",
-        );
+        const chatId = seedChat(registry, agentId);
+        const insert = registry.prepare(insertTurnSql);
         for (let i = 0; i < 12; i++) {
           const sentAt = Date.UTC(2026, 10, 1, 9) + i * 3_600_000;
           insert.run(
@@ -250,6 +249,7 @@ test(
               repliedAt: sentAt + 2000,
               activities: [],
             }),
+            chatId,
           );
         }
       } finally {

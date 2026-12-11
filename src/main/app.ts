@@ -25,6 +25,7 @@ import { memoryService } from "../memory/service";
 import { installMemoryIpc } from "./memory-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { agentServices } from "./agent-services";
+import { installWorkIpc } from "./work-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
   minHeight,
@@ -60,6 +61,9 @@ export function startApp(
   );
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
+  // Set once the window exists: refreshes open task views after an agent's
+  // tools changed its board.
+  let tasksChanged: (agentId: string) => void = () => {};
   // One agent host process per enabled main agent. Chat turns, the runtime
   // CLI and the `agentos` tool bridge run there; storage, credentials and the
   // memory engine stay here and are reached through agentServices.
@@ -76,7 +80,12 @@ export function startApp(
       toolHelper: join(output, "tools/agentos-mcp"),
       memory: true,
     }),
-    host: agentServices({ storage, runtimes, memory }),
+    host: agentServices({
+      storage,
+      runtimes,
+      memory,
+      tasksChanged: (agentId) => tasksChanged(agentId),
+    }),
   });
   let storageStart: Promise<void> = Promise.resolve();
   const modules: ModuleRegistry = new ModuleRegistry([
@@ -277,6 +286,27 @@ export function startApp(
         window.webContents,
       );
       chatControl = chat;
+      const work = installWorkIpc(
+        authorize,
+        storage,
+        ready,
+        window.webContents,
+      );
+      tasksChanged = work.changed;
+      // Done and Won't Do tasks archive after 24 hours. Checked every minute
+      // and right after startup, so time asleep is caught up at once.
+      const archiveDue = () => {
+        if (storage.health() !== "healthy") return;
+        void storage
+          .tasks({ type: "task.archiveDue", now: Date.now() })
+          .then((count) => {
+            if (count) window.webContents.send(channels.tasksChanged, null);
+          })
+          .catch(() => undefined);
+      };
+      archiveDue();
+      const archiver = setInterval(archiveDue, 60_000);
+      app.once("will-quit", () => clearInterval(archiver));
       installMemoryIpc(
         authorize,
         storage.registry,
