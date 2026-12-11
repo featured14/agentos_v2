@@ -379,11 +379,42 @@ describe("chatTitler", () => {
     "Authorization:\tBearer abcd1234efgh5678ijkl",
     "password: ``ab`cd1234efgh5678ijkl`` for the API",
     "Authorization: ```Bearer ab``cd1234efgh5678ijkl``` call it",
+    "DB_PASSWORD=abcd1234efgh5678ijkl for the API",
+    "GITHUB_TOKEN=abcd1234efgh5678ijkl for the API",
+    "export AWS_SECRET_ACCESS_KEY=abcd1234efgh5678ijkl",
+    "STRIPE_SECRET_KEY=sk_live_abcd1234efgh5678ijkl",
+    'client_secret: "abcd1234efgh5678ijkl"',
+    "db_pwd = abcd1234efgh5678ijkl",
+    "Fix the login\nDB_HOST=localhost\nDB_PASSWORD=abcd1234efgh5678ijkl\nDB_USER=app",
+    "Why does this fail?\n\n```\nGITHUB_TOKEN=abcd1234efgh5678ijkl\nNODE_ENV=production\n```",
+    "The .env:\nAWS_ACCESS_KEY_ID=AKIA0000\nAWS_SECRET_ACCESS_KEY=abcd1234efgh5678ijkl",
   ])("redacts the whole credential in %j", async (prompt) => {
     const { titles, generate, titler } = setup(undefined);
     await titler.title("agent", "chat", prompt);
     expect(JSON.stringify(generate.mock.calls)).not.toContain("efgh5678");
     expect(titles.get("chat")).not.toContain("efgh5678");
+  });
+
+  it("cuts a multi-line .env paste before its first secret", async () => {
+    const { titles, generate, titler } = setup(undefined);
+    await titler.title(
+      "agent",
+      "chat",
+      "Fix the login\nDB_HOST=localhost\nSTRIPE_SECRET_KEY=sk_live_abcd1234efgh5678ijkl\nDB_USER=app",
+    );
+    expect(generate).toHaveBeenCalledWith("Fix the login\nDB_HOST=localhost");
+    expect(titles.get("chat")).toBe("Fix the login");
+  });
+
+  it.each([
+    "Rotate sk-abcd1234efgh5678ijkl now",
+    "Bearer abcd1234efgh5678ijkl",
+    "GITHUB_TOKEN=abcd1234efgh5678ijkl",
+    "Fix ghp_abcd1234efgh5678ijkl login",
+  ])("keeps the shortened title when the model answers %j", async (answer) => {
+    const { titles, titler } = setup(answer);
+    await titler.title("agent", "chat", "Let's plan the launch for next week");
+    expect(titles.get("chat")).toBe("Let's plan the launch for next week");
   });
 });
 

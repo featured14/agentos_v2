@@ -143,9 +143,22 @@ test.describe("chat and project navigation", coverage, () => {
       chat().getByRole("article", { name: "Reply from Mira" }).last(),
     ).toContainText("Hello world", { timeout: 30_000 });
   }
+  /** The e2e window is hidden and cannot take focus, so the spec decides
+   *  whether the app counts as focused and visible (the user's view). */
+  async function setWindowActive(active: boolean) {
+    await page.evaluate((active) => {
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => (active ? "visible" : "hidden"),
+      });
+      document.hasFocus = () => active;
+      window.dispatchEvent(new Event(active ? "focus" : "blur"));
+    }, active);
+  }
   async function open() {
     app = await launch(directory);
     page = await app.firstWindow();
+    await setWindowActive(true);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await resize(app, 1400);
     await agentButton().click();
@@ -363,5 +376,21 @@ test.describe("chat and project navigation", coverage, () => {
     ).toHaveCount(0);
     await expect(agentButton()).not.toHaveAttribute("data-unread", "true");
     await capture(app, "12-unread-cleared");
+  });
+
+  test("a reply in the open chat stays unread while the app is in the background", async () => {
+    await expect(chatSwitch()).toHaveAccessibleName(/^Chat: Garden ideas/);
+    await type("slow 2");
+    // The user switches to another app while the reply runs.
+    await setWindowActive(false);
+    const unread = sidebarChat(/^Garden ideas/).locator("[data-unread]");
+    await expect(unread).toHaveText(/^1/, { timeout: 30_000 });
+    await expect(agentButton()).toHaveAttribute("data-unread", "true");
+    await capture(app, "13-unread-in-background");
+    // Coming back to the app marks the open chat's reply read.
+    await setWindowActive(true);
+    await expect(unread).toHaveCount(0);
+    await expect(agentButton()).not.toHaveAttribute("data-unread", "true");
+    await capture(app, "14-read-on-return");
   });
 });

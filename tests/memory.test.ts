@@ -218,6 +218,24 @@ describe("memory", () => {
         "keep <private>outer<private>inner</private>end</private> retain",
       ),
     ).toBe("keep [private] retain");
+    for (const key of [
+      "DB_PASSWORD",
+      "GITHUB_TOKEN",
+      "AWS_SECRET_ACCESS_KEY",
+      "STRIPE_SECRET_KEY",
+      "client_secret",
+      "api-key",
+    ])
+      expect(safeText(`set ${key}=fixture-only-value now`)).toBe(
+        "set [redacted] now",
+      );
+    expect(
+      safeText(
+        "DB_HOST=localhost\nDB_PASSWORD=fixture-only-value\nDB_USER=app",
+      ),
+    ).toBe("DB_HOST=localhost\n[redacted]\nDB_USER=app");
+    // Words that only contain a secret word are not keys.
+    expect(safeText("max_tokens: 4096")).toBe("max_tokens: 4096");
     const who = identity();
     expect(
       await store.tool(who, "memory_save", {

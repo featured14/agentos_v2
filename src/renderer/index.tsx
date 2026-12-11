@@ -26,6 +26,7 @@ import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
 import { DeleteAgent } from "./delete-agent";
 import { trackHover } from "./lib/track-hover";
+import { useWindowActive } from "./lib/window-active";
 import {
   fade,
   layer,
@@ -152,16 +153,19 @@ function App() {
       });
   }, [agent?.id, workspace.projects, workspace.chats, chatId]);
   const chat = useChat(agent?.id, chatId);
-  // The chat on screen marks its replies seen.
+  // The chat on screen marks its replies seen, only while the window is
+  // focused and visible: replies that arrive while the user is in another
+  // app stay unread until they come back.
   const unseen = currentChat?.unread ?? 0;
+  const windowActive = useWindowActive();
   useEffect(() => {
-    if (!agent || !currentChat || !unseen) return;
+    if (!agent || !currentChat || !unseen || !windowActive) return;
     void work({
       kind: "chatRead",
       agentId: agent.id,
       chatId: currentChat.id,
     }).catch(() => undefined);
-  }, [agent?.id, currentChat?.id, unseen]);
+  }, [agent?.id, currentChat?.id, unseen, windowActive]);
   // A chat left without a message is removed (the kernel keeps any chat
   // with a message, a running turn, or the agent's only chat).
   const shownChat = useRef<{ agentId: string; chatId: string }>(undefined);

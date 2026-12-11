@@ -236,11 +236,17 @@ export function chatTitle(prompt: string) {
   return line.length > 60 ? line.slice(0, 59).trimEnd() + "…" : line;
 }
 
-// Where a credential may start: a redaction, a secret-like key followed by
-// ":" or "=" (whatever quotes or backticks surround it), an auth scheme or a
-// key block.
+// Where a credential may start: a redaction, a key containing a secret word
+// (alone or inside an identifier such as DB_PASSWORD or STRIPE_SECRET_KEY)
+// followed by ":" or "=" (whatever quotes or backticks surround it), an
+// auth scheme or a key block. Broad on purpose: a false cue only shortens
+// a title. The key starts where an identifier starts, so the search stays
+// linear on long words.
 const credentialStart =
-  /\[redacted\]|\b(?:password|passwd|secret|token|api[_ -]?key|(?:access|refresh|session|id)[_ -]?token|client[_ -]?secret|authorization)\b[^\n:=]{0,3}[:=]|\b(?:Bearer|Basic)\s|-----BEGIN/i;
+  /\[redacted\]|(?<![\w-])[\w-]*?(?:password|passwd|pwd|secret|token|api[_ -]?key|access[_ -]?key|private[_ -]?key|client[_ -]?secret|authorization)[\w-]*["'`]*\s*[:=]|\b(?:Bearer|Basic)\s|-----BEGIN/i;
+/** Whether text holds a secret or a place where a credential may start. */
+export const hasCredential = (text: string) =>
+  safeText(text) !== text || credentialStart.test(text);
 /**
  * The part of a first message a chat title may use (as the shortened
  * title or as the title model's input): private spans and secrets

@@ -1,5 +1,5 @@
 import { privateSpans } from "../memory/protocol";
-import { firstTitle, titleSource } from "../runtimes/storage";
+import { firstTitle, hasCredential, titleSource } from "../runtimes/storage";
 import { cleanTitle } from "../runtimes/titles";
 
 /**
@@ -38,8 +38,14 @@ export function chatTitler({
       try {
         if (await rename(agentId, chatId, fallback, "")) changed(agentId);
         if (privateSpans(prompt).length || !message) return;
-        // Whatever the model answered is cleaned to two to four words.
-        const generated = cleanTitle((await generate(message.trim())) ?? "");
+        // Whatever the model answered is cleaned to two to four words; an
+        // answer that looks like it holds a credential is not used.
+        const answer = (await generate(message.trim())) ?? "";
+        const cleaned = cleanTitle(answer);
+        const generated =
+          cleaned && !hasCredential(answer) && !hasCredential(cleaned)
+            ? cleaned
+            : undefined;
         if (
           generated &&
           generated !== fallback &&
