@@ -9,6 +9,8 @@ import { chatTitler } from "../src/main/chat-titles";
 import { runtimeSchema } from "../src/runtimes/migrations";
 import { loadRuntimes } from "../src/runtimes/module";
 import type { Account } from "../src/shared/runtimes";
+import { credentialCue } from "../src/runtimes/credential-cue";
+import { firstTitle, titleSource } from "../src/runtimes/storage";
 import { claudeTitle, cleanTitle, titleModel } from "../src/runtimes/titles";
 import type { SavedChatTurn } from "../src/shared/chat";
 import { migrate } from "../src/storage/migrations";
@@ -270,6 +272,22 @@ describe("claudeTitle", () => {
     );
   });
 
+  it.each([
+    "STRIPE_SECRET_KEY=sk_live_abcd1234efgh5678ijkl",
+    "DB_PASSWORD: abcd1234efgh5678ijkl",
+    "Bearer abcd1234efgh5678ijkl",
+  ])(
+    "gives up on an answer that looks like a credential: %j",
+    async (answer) => {
+      const bin = fakeCli(
+        `console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: ${JSON.stringify(answer)} }));`,
+      );
+      expect(
+        await claudeTitle(bin, opts(), "Plan the release"),
+      ).toBeUndefined();
+    },
+  );
+
   it("gives up on an error result or a failing CLI", async () => {
     const error = fakeCli(
       `console.log(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "Invalid API key" }));`,
@@ -388,11 +406,36 @@ describe("chatTitler", () => {
     "Fix the login\nDB_HOST=localhost\nDB_PASSWORD=abcd1234efgh5678ijkl\nDB_USER=app",
     "Why does this fail?\n\n```\nGITHUB_TOKEN=abcd1234efgh5678ijkl\nNODE_ENV=production\n```",
     "The .env:\nAWS_ACCESS_KEY_ID=AKIA0000\nAWS_SECRET_ACCESS_KEY=abcd1234efgh5678ijkl",
+    "Debug [password]: abcd1234efgh5678ijkl please",
+    "Debug (token) = abcd1234efgh5678ijkl please",
+    "Set the api key  :  abcd1234efgh5678ijkl please",
   ])("redacts the whole credential in %j", async (prompt) => {
     const { titles, generate, titler } = setup(undefined);
     await titler.title("agent", "chat", prompt);
     expect(JSON.stringify(generate.mock.calls)).not.toContain("efgh5678");
     expect(titles.get("chat")).not.toContain("efgh5678");
+  });
+
+  it("never shows a bracketed key's value in the shortened title", () => {
+    expect(titleSource("Debug [password]: abcd1234efgh5678ijkl")).toBe(
+      "Debug [",
+    );
+    expect(firstTitle("Debug [password]: abcd1234efgh5678ijkl")).toBe(
+      "Debug [",
+    );
+  });
+
+  it("finds a credential cue in linear time on long input", () => {
+    for (const text of [
+      "password".repeat(8192),
+      "a_token_".repeat(8192),
+      "x".repeat(65536),
+    ]) {
+      const started = performance.now();
+      credentialCue(text);
+      titleSource(text);
+      expect(performance.now() - started).toBeLessThan(250);
+    }
   });
 
   it("cuts a multi-line .env paste before its first secret", async () => {

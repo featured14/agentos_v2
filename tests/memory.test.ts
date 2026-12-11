@@ -234,6 +234,9 @@ describe("memory", () => {
         "DB_HOST=localhost\nDB_PASSWORD=fixture-only-value\nDB_USER=app",
       ),
     ).toBe("DB_HOST=localhost\n[redacted]\nDB_USER=app");
+    expect(safeText("Debug [password]: fixture-only-value")).toBe(
+      "Debug [[redacted]",
+    );
     // Words that only contain a secret word are not keys.
     expect(safeText("max_tokens: 4096")).toBe("max_tokens: 4096");
     const who = identity();

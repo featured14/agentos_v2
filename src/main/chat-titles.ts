@@ -1,5 +1,6 @@
 import { privateSpans } from "../memory/protocol";
-import { firstTitle, hasCredential, titleSource } from "../runtimes/storage";
+import { hasCredential } from "../runtimes/credential-cue";
+import { firstTitle, titleSource } from "../runtimes/storage";
 import { cleanTitle } from "../runtimes/titles";
 
 /**

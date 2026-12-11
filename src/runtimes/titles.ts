@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasCredential } from "./credential-cue";
 import { command, type ProcessOptions } from "./process";
 
 /** A small, fast model: titles need a few words, not reasoning. */
@@ -59,7 +60,8 @@ const result = z.looseObject({
 /**
  * Asks the Claude CLI for a title with the small model, no tools, one turn
  * and no saved session. The message goes through stdin, not the process
- * arguments. Undefined when the CLI fails or answers with an error.
+ * arguments. Undefined when the CLI fails, answers with an error or with
+ * what looks like a credential.
  */
 export async function claudeTitle(
   bin: string,
@@ -89,7 +91,12 @@ export async function claudeTitle(
   for (const line of output.trim().split("\n").reverse()) {
     try {
       const parsed = result.safeParse(JSON.parse(line));
-      if (parsed.success) return cleanTitle(parsed.data.result);
+      // An answer that looks like it holds a credential is not used (checked
+      // before cleaning, which drops the ":" or "=" after a key).
+      if (parsed.success)
+        return hasCredential(parsed.data.result)
+          ? undefined
+          : cleanTitle(parsed.data.result);
     } catch {
       // Not JSON: keep looking for the result line.
     }

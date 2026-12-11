@@ -193,7 +193,7 @@ export function safeText(text: string, privateValues: string[] = []) {
   for (const value of privateValues)
     if (value) text = text.replaceAll(value, "[private]");
   return text.replace(
-    /-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+PRIVATE KEY-----|$)|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[baprs]-[\w-]+|xapp-[\w-]+|glpat-[\w-]+|npm_[\w]{20,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]+|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})\b|(?<![\w-])[\w-]*?(?:password|passwd|pwd|secret|token|api[_ -]?key|access[_ -]?key|(?:secret|private)[_ -]?key|client[_ -]?secret|authorization)\d*["'`]*\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|`+[^`\r\n]*`*|(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;`]+)|\b(?:Bearer|Basic)\s+[\w./+=-]{8,}|\b\w+:\/\/[^\s/@]+:[^\s/@]+@/gi,
+    /-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+PRIVATE KEY-----|$)|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[baprs]-[\w-]+|xapp-[\w-]+|glpat-[\w-]+|npm_[\w]{20,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]+|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})\b|(?<![\w-])[\w-]*?(?:password|passwd|pwd|secret|token|api[_ -]?key|access[_ -]?key|(?:secret|private)[_ -]?key|client[_ -]?secret|authorization)\d*["'`\]]*\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|`+[^`\r\n]*`*|(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;`]+)|\b(?:Bearer|Basic)\s+[\w./+=-]{8,}|\b\w+:\/\/[^\s/@]+:[^\s/@]+@/gi,
     "[redacted]",
   );
 }
