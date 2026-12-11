@@ -14,6 +14,7 @@ import { runTurn, type SandboxPrepare, type TurnServices } from "./chat-turn";
 import { launchTarget, type HostRequest } from "./protocol";
 import { chatInfo } from "../shared/tasks";
 import { RunQueue } from "./run-queue";
+import { hostTitle } from "./title";
 
 /** Deltas are coalesced for this long, or up to `deltaBytes`, before they
  *  cross to the kernel, so a fast stream costs the kernel few messages. */
@@ -35,19 +36,28 @@ export const seatbelt = (chat: ChatSettings): SandboxPrepare =>
  */
 /**
  * Stops every other member of this host's process group: what a finished
- * turn's runtime left behind, including helpers it detached from its own
- * process tree. A chat host runs one turn at a time and no other children,
- * so between turns the host must be alone in its group.
+ * turn's or title's runtime left behind, including helpers it detached from
+ * its own process tree. Between turns and titles the host must be alone in
+ * its group.
  */
 async function sweepGroup(graceMs: number) {
-  // Direct children are skipped: the listing helper itself is one, and the
-  // turn's runtime (the only other) has exited and been reaped by now.
-  const others = async () =>
-    (await groupMembers(process.pid))
-      .filter(
-        ({ pid, parent }) => pid !== process.pid && parent !== process.pid,
-      )
-      .map(({ pid }) => pid);
+  // Live direct children and their process trees are skipped: the listing
+  // helper itself, and a chat-title CLI still running beside a turn (with
+  // the helpers it waits on). A finished turn's or title's runtime has been
+  // reaped by now, so what it detached is no longer in a live child's tree.
+  const others = async () => {
+    const members = await groupMembers(process.pid);
+    const kept = new Set([process.pid]);
+    for (let grown = true; grown;) {
+      grown = false;
+      for (const { pid, parent } of members)
+        if (!kept.has(pid) && kept.has(parent)) {
+          kept.add(pid);
+          grown = true;
+        }
+    }
+    return members.filter(({ pid }) => !kept.has(pid)).map(({ pid }) => pid);
+  };
   for (const [signal, waitMs] of [
     ["SIGTERM", graceMs],
     ["SIGKILL", 1500],
@@ -71,11 +81,62 @@ async function sweepGroup(graceMs: number) {
   throw new Error("Runtime processes outlived the turn");
 }
 
+/**
+ * Orders a host's group sweeps: one at a time, each with a fresh scan, and a
+ * turn or title starts only once the last one is done. A title that ends
+ * while a turn runs makes that turn's cleanup sweep again, so a scan taken
+ * before the title's CLI exited never hides what it left behind.
+ */
+export function groupCleanup(sweepOnce: () => Promise<void>) {
+  let sweeping: Promise<void> = Promise.resolve();
+  // A turn's whole cleanup cycle, including any repeat sweep.
+  let cycle: Promise<void> = Promise.resolve();
+  let turnRunning = false;
+  let resweep = false;
+  const sweep = () => (sweeping = sweeping.then(sweepOnce));
+  return {
+    /** Resolves once no sweep or turn cleanup is running or queued. */
+    async ready() {
+      for (;;) {
+        const [current, pending] = [sweeping, cycle];
+        await Promise.all([current, pending]);
+        if (current === sweeping && pending === cycle) return;
+      }
+    },
+    turnStarted() {
+      turnRunning = true;
+    },
+    turnEnded() {
+      cycle = (async () => {
+        do {
+          resweep = false;
+          await sweep();
+        } while (resweep);
+        turnRunning = false;
+      })();
+      return cycle;
+    },
+    async titleEnded() {
+      if (turnRunning) resweep = true;
+      else await sweep();
+    },
+  };
+}
+
 export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
   let queue: RunQueue | undefined;
   let chat: { settings: ChatSettings; sandbox: SandboxPrepare } | undefined;
   let turn: { turnId: string; abort: AbortController } | undefined;
+  // At most one title job at a time; a second request gets no title.
+  let titling = false;
   let graceMs = 3000;
+  const cleanup = groupCleanup(() =>
+    sweepGroup(graceMs).catch(() => {
+      // Cleanup cannot be confirmed: end the whole group, so the
+      // supervisor reaps it and restarts this host.
+      signalGroup(process.pid, "SIGKILL");
+    }),
+  );
   const bus = hostBus((frame) => {
     if (process.connected) process.send?.(frame, () => {});
   });
@@ -199,9 +260,11 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           abort: new AbortController(),
         };
         turn = current;
+        cleanup.turnStarted();
         const events = relay(current.turnId);
         const services = servicesFor(request.request.chatId);
         try {
+          await cleanup.ready();
           await runTurn({
             agentId: settings.agentId,
             request: request.request,
@@ -216,16 +279,31 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           });
         } finally {
           events.flush();
-          try {
-            await sweepGroup(graceMs);
-          } catch {
-            // Cleanup cannot be confirmed: end the whole group, so the
-            // supervisor reaps it and restarts this host.
-            signalGroup(process.pid, "SIGKILL");
-          }
+          await cleanup.turnEnded();
           turn = undefined;
         }
         return { type: "turn.done" };
+      }
+      case "title": {
+        if (!chat || titling) return { type: "title", title: null };
+        titling = true;
+        try {
+          await cleanup.ready();
+          const title = await hostTitle({
+            agentId: chat.settings.agentId,
+            workspaceRoot: chat.settings.workspaceRoot,
+            sandbox: chat.sandbox,
+            target: request,
+            message: request.message,
+            signal: AbortSignal.timeout(35_000),
+          }).catch(() => undefined);
+          // What the title CLI left behind goes now, or in the running
+          // turn's cleanup before that turn settles.
+          await cleanup.titleEnded();
+          return { type: "title", title: title ?? null };
+        } finally {
+          titling = false;
+        }
       }
       case "turn.cancel": {
         const found = turn?.turnId === request.turnId;

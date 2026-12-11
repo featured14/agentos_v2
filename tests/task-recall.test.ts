@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { taskRecallSync } from "../src/main/task-recall";
@@ -14,6 +14,7 @@ import type { TaskDetail, TaskFeed, TaskStatus } from "../src/shared/tasks";
 import { migrate } from "../src/storage/migrations";
 import { loadStorage } from "../src/storage/module";
 import { projectsSchema, tasksSchema } from "../src/tasks/migrations";
+import { loadTasks } from "../src/tasks/module";
 
 let root: string;
 beforeEach(() => {
@@ -594,6 +595,124 @@ describe("task recall sync", () => {
         ).tasks?.[0],
       ).toMatchObject({ latest_comment: "Rollback canary finding." });
     } finally {
+      store.close();
+      await storage.stop();
+    }
+  });
+
+  it("catches every board up once storage is healthy, and again after archiving", async () => {
+    const storage = open();
+    const store = new Store(join(root, "memory"));
+    const memory = {
+      call: async <T>(op: Operation): Promise<T> => {
+        if (op.kind === "taskCursor") return store.taskCursor(op.agentId) as T;
+        if (op.kind === "taskIndex")
+          return (await store.indexTasks(op.agentId, op.feed)) as T;
+        throw new Error("Unexpected memory call");
+      },
+    };
+    const sync = taskRecallSync(storage.tasks, memory);
+    // Wired as the app wires it.
+    const module = loadTasks(
+      storage,
+      () => undefined,
+      () =>
+        void sync.all((after, limit) => storage.registry.list(after, limit)),
+    );
+    // The app starts the tasks module even when storage is not up yet.
+    await module.start();
+    await storage.start();
+    try {
+      const agents = [randomUUID(), randomUUID()];
+      const boards: { agentId: string; projectId: string }[] = [];
+      for (const agentId of agents) {
+        await storage.registry.create({
+          author: "owner",
+          reason: "initial",
+          agentId,
+          revisionId: randomUUID(),
+          definition: {
+            name: "Agent",
+            kind: "main",
+            keychainRef: randomUUID(),
+          },
+        });
+        const project = await storage.tasks({
+          type: "project.create",
+          agentId,
+          projectId: randomUUID(),
+          name: "Planning",
+        });
+        if ("error" in project) throw new Error(project.error);
+        boards.push({ agentId, projectId: project.id });
+      }
+      // Writes the sync never heard of (the board before this start).
+      const write = async (
+        { agentId, projectId }: (typeof boards)[number],
+        title: string,
+      ) => {
+        const taskId = randomUUID();
+        await storage.tasks({
+          type: "task.create",
+          agentId,
+          taskId,
+          actor: "user",
+          reporter: "user",
+          status: "idea",
+          draft: {
+            projectId,
+            title,
+            description: "",
+            priority: "low",
+            links: {},
+          },
+          now: Date.now(),
+        });
+        // Done two days ago: due to archive.
+        await storage.tasks({
+          type: "task.update",
+          agentId,
+          taskId,
+          actor: "user",
+          patch: { status: "done" },
+          now: Date.now() - 2 * 86_400_000,
+        });
+      };
+      for (const board of boards) await write(board, "Pre-existing idea");
+      const lag = async () => {
+        await sync.idle();
+        const pending = await Promise.all(
+          agents.map(
+            async (agentId) =>
+              (
+                await storage.tasks({
+                  type: "task.feed",
+                  agentId,
+                  after: store.taskCursor(agentId),
+                  limit: 100,
+                })
+              ).tasks.length,
+          ),
+        );
+        return pending.reduce((a, b) => a + b, 0);
+      };
+      expect(await lag()).toBeGreaterThan(0);
+
+      // A restart of the module: its first healthy tick catches every board
+      // up, including what archiving moved.
+      await module.stop();
+      await module.start();
+      await vi.waitFor(async () => expect(await lag()).toBe(0));
+
+      // Later archiving alone (no catch-up left) still syncs every board.
+      await module.stop();
+      for (const board of boards) await write(board, "Later idea");
+      expect(await lag()).toBeGreaterThan(0);
+      await module.start();
+      await vi.waitFor(async () => expect(await lag()).toBe(0));
+    } finally {
+      await module.stop();
+      await sync.idle();
       store.close();
       await storage.stop();
     }

@@ -68,6 +68,15 @@ export const agentRequest = z.discriminatedUnion("type", [
     sandbox: z.boolean(),
   }),
   z.strictObject({ type: z.literal("turn.cancel"), turnId: z.uuid() }),
+  /** A one-shot chat title: the kernel picks the account and hands over its
+   *  launch target; the host runs the CLI under Seatbelt and parses it. */
+  z.strictObject({
+    type: z.literal("title"),
+    message: z.string().min(1).max(65536),
+    accountId: z.uuid(),
+    bin: absolute,
+    env: z.record(z.string(), z.string()),
+  }),
   z.strictObject({ type: z.literal("echo"), text: z.string().max(4096) }),
   z.strictObject({ type: z.literal("stopSubagent"), runId }),
   z.strictObject({
@@ -84,6 +93,10 @@ export const agentReply = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("echo"), text: z.string().max(4096) }),
   z.strictObject({ type: z.literal("stopped"), found: z.boolean() }),
   z.strictObject({ type: z.literal("turn.done") }),
+  z.strictObject({
+    type: z.literal("title"),
+    title: z.string().max(120).nullable(),
+  }),
   z.strictObject({
     type: z.literal("accepted"),
     count: z.number().int().nonnegative(),

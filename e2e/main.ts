@@ -97,12 +97,6 @@ startApp(
               }
             : {},
         ),
-      // Never a real model: a fixed, noisy reply that the app must clean up
-      // ("Title: \"<first three words> notes!\"").
-      title: (_profile, _bin, message) =>
-        Promise.resolve(
-          `Title: "${message.split(/\s+/).slice(0, 3).join(" ")} notes!"`,
-        ),
       clear: () => Promise.resolve(),
     };
   },

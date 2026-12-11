@@ -8,10 +8,11 @@ React shell → sandboxed preload → Electron kernel (main process)
                                      ├─ memory writer thread → recall, memory tools, every memory write
                                      │     └─ embedder child (nice 10)
                                      ├─ memory reader thread → Memory page views (read-only)
+                                     ├─ tasks module: archive timer (SQL runs in the storage worker)
                                      └─ process supervisor
                                           ├─ IPC → agent host A (POSIX group A)
                                           │         ├─ chat turns, recall, agentos MCP bridge
-                                          │         ├─ runtime CLI (own group, reported to kernel)
+                                          │         ├─ runtime CLI and chat-title CLI (Seatbelt, host's group)
                                           │         └─ subagent run children
                                           └─ IPC → agent host B (POSIX group B) …
 ```
@@ -27,6 +28,57 @@ controls below depend on. Subagents inherit the agent's group.
 There is no shared application state between agent hosts. This is crash isolation for trusted code, not an OS security sandbox. Processes that
 change groups or sessions can escape group cleanup. Do not onboard
 untrusted executables on this basis.
+
+## Where each module runs
+
+The rule: the kernel (Electron main) validates, authorizes and forwards. It
+does not parse CLI output, scan history, run model calls or shape large result
+sets. Every branch that adds a feature says here which process it runs in.
+
+| Component                                                                                     | Runs in                                                                                                                                                                                                                                                                  | Notes                                                                              |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| Window, preload IPC routing, startup checks                                                   | Kernel                                                                                                                                                                                                                                                                   | IPC handlers validate (zod), check the sender and forward                          |
+| Credentials (safeStorage), runtime accounts, CLI `--version` probes, sign-in and model checks | Kernel; the CLIs are async children                                                                                                                                                                                                                                      | By design: credentials never leave the kernel except as a launch target            |
+| Seatbelt probe                                                                                | Kernel, async `execFile`                                                                                                                                                                                                                                                 | Never blocks the event loop                                                        |
+| Chat turn: CLI spawn, stdout parsing, events, save                                            | Agent host (`agent/serve.ts`, `agent/chat-turn.ts`)                                                                                                                                                                                                                      | Deltas coalesced to 30 ms or 4 KiB before they reach the kernel                    |
+| `agentos` tool bridge; families `clock`, `memory`, `tasks`                                    | Agent host                                                                                                                                                                                                                                                               | Data goes through typed host requests; the kernel broker checks scope and forwards |
+| Chat titles                                                                                   | Kernel picks the account and hands over its launch target; the agent host runs the title CLI and parses it (`agent/title.ts`)                                                                                                                                            | See [Chat titles](#chat-titles)                                                    |
+| Tasks, projects, chats storage, unread counts                                                 | Storage worker (`tasks/repository.ts`, `runtimes/storage.ts`)                                                                                                                                                                                                            | Renderer → `shell:work` IPC → storage worker                                       |
+| Archiving Done and Won't Do tasks after 24 hours                                              | `tasks` module (`tasks/module.ts`): a one-minute timer in the kernel, started and stopped by the module registry; the UPDATE runs in the storage worker                                                                                                                  | When tasks moved, the kernel asks for a recall index sync of every agent's board   |
+| Shared-memory approvals                                                                       | Renderer → memory IPC → memory writer lane                                                                                                                                                                                                                               |                                                                                    |
+| Memory recall and memory tools                                                                | Memory writer thread, reached from the host through the kernel                                                                                                                                                                                                           |                                                                                    |
+| Tasks in recall: index sync                                                                   | Kernel relays only (`main/task-recall.ts`): after a board write, and for every agent when the `tasks` module archived tasks or first sees storage healthy after a start, it pages `task.feed` from the storage worker to the memory writer; one sync per agent at a time | See [Tasks in recall](memory-m1.md#tasks-in-recall)                                |
+| Tasks in recall: indexing, redaction, recall                                                  | Memory writer thread (`memory/task-index.ts`), in the agent's private store; recall embeds missing entries                                                                                                                                                               | The chat's project and its archived state come from the kernel's own check         |
+| Memory page views                                                                             | Memory reader thread                                                                                                                                                                                                                                                     | Turn times still pass through the kernel (open: audit slip 3)                      |
+| Embedder                                                                                      | Forked child, nice 10, exits when idle                                                                                                                                                                                                                                   |                                                                                    |
+| Fonts, board drag and layout                                                                  | Renderer                                                                                                                                                                                                                                                                 | Fonts are local assets under CSP `font-src 'self'`                                 |
+| Window state                                                                                  | Kernel, small debounced write                                                                                                                                                                                                                                            |                                                                                    |
+
+Memory is still created by `startApp` rather than registered as a module, and
+there is no process-backed module kind or bus handshake yet (audit items G, K
+and J). Land those before the next process (scheduler, delegated agents, gate,
+connectors) so it is not wired by hand.
+
+## Chat titles
+
+A new chat gets its first message's first line at once. The kernel
+(`main/chat-titles.ts`) then asks for a 2 to 4 word title, unless the message
+has private text. Only the safe part of the message is sent (private spans and
+anything from where a credential may start are cut). The kernel picks the
+user's own Claude account on a verified personal plan and hands its launch
+target, with the credential, to the chat agent's host in a one-shot `title`
+request. Titles are only asked for while the Seatbelt check passes. The host
+runs the CLI with the small model, no tools and no saved session through its
+Seatbelt launcher in the agent's default workspace, as a direct child in its
+own process group, so the host's group cleanup covers it. The host parses the
+CLI's output and returns at most the cleaned title; the kernel checks it again
+before renaming the chat. A host runs one title at a time; a failure keeps the
+first-line title. The group sweep after a turn spares the process trees of the
+host's live children, so a title running beside a turn keeps its helpers.
+When a title ends with no turn running, the host sweeps its group at once; when it
+ends during a turn, that turn's cleanup sweeps again before the turn settles.
+Sweeps run one at a time, each with a fresh scan, and a turn or title waits
+for them before it starts.
 
 ## Chat in the agent host
 

@@ -57,20 +57,24 @@ const result = z.looseObject({
   result: z.string().max(1000),
 });
 
+type Command = { bin: string; args: string[] };
+
 /**
  * Asks the Claude CLI for a title with the small model, no tools, one turn
  * and no saved session. The message goes through stdin, not the process
- * arguments. Undefined when the CLI fails, answers with an error or with
+ * arguments. `launch` wraps the command (the agent host's Seatbelt
+ * launcher). Undefined when the CLI fails, answers with an error or with
  * what looks like a credential.
  */
 export async function claudeTitle(
   bin: string,
   opts: ProcessOptions,
   message: string,
+  launch: (command: Command) => Command = (command) => command,
 ) {
-  const { code, output } = await command(
+  const run = launch({
     bin,
-    [
+    args: [
       "--print",
       "--output-format",
       "json",
@@ -84,6 +88,10 @@ export async function claudeTitle(
       "--max-turns",
       "1",
     ],
+  });
+  const { code, output } = await command(
+    run.bin,
+    run.args,
     { timeout: 30_000, ...opts },
     titleRequest(message),
   );

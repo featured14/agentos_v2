@@ -28,6 +28,7 @@ import { agentServices } from "./agent-services";
 import { installWorkIpc } from "./work-ipc";
 import { taskRecallSync } from "./task-recall";
 import { chatTitler } from "./chat-titles";
+import { loadTasks, tasksManifest } from "../tasks/module";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
   minHeight,
@@ -69,13 +70,29 @@ export function startApp(
   // Set once the window exists: refreshes open task views after an agent's
   // tools changed its board.
   let tasksChanged: (agentId: string) => void = () => {};
+  // Set once the window exists: refreshes open boards after the tasks
+  // module archived due tasks.
+  let tasksArchived: () => void = () => {};
   // Set once chat IPC exists; until then no turn runs, so no chat is valid.
   let turnChat: (agentId: string) => string | undefined = () => undefined;
   // New chats are titled after their first message (see chat-titles.ts).
   const titleChat = chatTitler({
     rename: (agentId, chatId, title, ifTitle) =>
       storage.chats.rename(agentId, chatId, title, ifTitle),
-    generate: (message) => runtimes.chatTitle(message),
+    // The kernel picks the account and hands over its launch target; the
+    // agent's host runs the CLI under Seatbelt and parses its output.
+    async generate(agentId, message) {
+      if (!sandboxPassed()) return undefined;
+      const host = supervisor.get(agentId);
+      if (!host || !(await host.whenRunning(10_000))) return undefined;
+      const target = await runtimes.titleTarget();
+      if (!target) return undefined;
+      const reply = await host.request(
+        { type: "title", message, ...target },
+        40_000,
+      );
+      return reply.type === "title" ? (reply.title ?? undefined) : undefined;
+    },
     changed: (agentId) => tasksChanged(agentId),
   });
   // One agent host process per enabled main agent. Chat turns, the runtime
@@ -167,7 +184,22 @@ export function startApp(
       checks: runtimes.checks,
       load: () => runtimes,
     },
+    {
+      manifest: tasksManifest,
+      load: () =>
+        loadTasks(
+          storage,
+          () => tasksArchived(),
+          // Catches every agent's recall index up with its board.
+          () =>
+            void taskIndex
+              .all((after, limit) => storage.registry.list(after, limit))
+              .catch(() => undefined),
+        ),
+    },
   ]);
+  const sandboxPassed = () =>
+    checks.status.some(({ id, state }) => id === "sandbox" && state === "pass");
   const checks = new StartupChecks(
     [...modules.checks].sort(
       (a, b) => Number(b.id === "storage") - Number(a.id === "storage"),
@@ -294,10 +326,7 @@ export function startApp(
         supervisor,
         storage,
         ready,
-        () =>
-          checks.status.some(
-            ({ id, state }) => id === "sandbox" && state === "pass",
-          ),
+        sandboxPassed,
         window.webContents,
         {
           firstMessage: (agentId, chatId, prompt) =>
@@ -315,30 +344,10 @@ export function startApp(
         { chatBusy: chat.chatBusy, renamed: titleChat.renamed },
       );
       tasksChanged = work.changed;
-      // Done and Won't Do tasks archive after 24 hours. Checked every minute
-      // and right after startup, so time asleep is caught up at once.
-      const archiveDue = () => {
-        if (storage.health() !== "healthy") return;
-        void storage
-          .tasks({ type: "task.archiveDue", now: Date.now() })
-          .then((count) => {
-            if (count) window.webContents.send(channels.tasksChanged, null);
-          })
-          .catch(() => undefined);
+      tasksArchived = () => {
+        if (!window.isDestroyed())
+          window.webContents.send(channels.tasksChanged, null);
       };
-      archiveDue();
-      // Catches the recall index up with boards changed before this start
-      // (or before tasks were indexed at all).
-      void (async () => {
-        for (let after: string | undefined; ;) {
-          const agents = await storage.registry.list(after, 100);
-          for (const { id } of agents) taskIndex.changed(id);
-          if (agents.length < 100) return;
-          after = agents.at(-1)!.id;
-        }
-      })().catch(() => undefined);
-      const archiver = setInterval(archiveDue, 60_000);
-      app.once("will-quit", () => clearInterval(archiver));
       installMemoryIpc(
         authorize,
         storage.registry,
