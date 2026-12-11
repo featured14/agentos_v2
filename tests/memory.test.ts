@@ -858,14 +858,17 @@ describe("memory", () => {
         }),
       ).toEqual({ moved: null, refused: "secret" });
     // Its project can still change: it stays private.
+    const project = randomUUID();
     expect(
-      await store.tool(mira, "memory_move", {
+      await store.tool({ ...mira, project }, "memory_move", {
         id: old.id,
         to: "private",
-        global: true,
-        reason: "everywhere",
+        global: false,
+        reason: "only here",
       }),
-    ).toMatchObject({ unchanged: true });
+    ).toMatchObject({
+      moved: { id: old.id, rev: 2, scope: "private", project },
+    });
 
     const clean = await save(store, mira, {
       ...entry,
