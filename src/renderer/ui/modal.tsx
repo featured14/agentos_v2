@@ -9,7 +9,8 @@ import { IconButton } from "./controls";
 /* A modal dialog for the Tasks and Projects views. Not Radix Dialog: its
    modal mode injects a <style> element that the style-src 'self' CSP
    refuses (see delete-agent.tsx). The app root is inert while it shows;
-   portaled menus and selects opened from it stay usable. Escape, the close
+   portaled menus, selects, popovers and tooltips opened from it stay usable
+   and stack above it (the kit gives them z-[70], this layer is z-[60]). Escape, the close
    button and a backdrop click call `close`; focus returns to the control
    that opened it. */
 export function Modal({

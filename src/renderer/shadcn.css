@@ -43,6 +43,12 @@
   --sidebar-accent-foreground: #edf1f4;
   --sidebar-border: #343e48;
   --sidebar-ring: #6ce5ed;
+  /* Task statuses: distinct hues, each above 7:1 on the card colour. */
+  --status-idea: #cdb4ff;
+  --status-todo: #c3ccd6;
+  --status-in-progress: #8fbcff;
+  --status-done: #9ad6a9;
+  --status-wont-do: #f4a6b8;
 }
 
 @theme inline {
@@ -81,6 +87,11 @@
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
+  --color-status-idea: var(--status-idea);
+  --color-status-todo: var(--status-todo);
+  --color-status-in-progress: var(--status-in-progress);
+  --color-status-done: var(--status-done);
+  --color-status-wont-do: var(--status-wont-do);
 }
 
 @layer base {

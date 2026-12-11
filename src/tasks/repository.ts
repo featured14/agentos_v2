@@ -7,6 +7,7 @@ import {
   task as taskSchema,
   taskComment,
   taskLinks,
+  taskStatusChange,
   type Project,
   type Task,
   type TaskAuthor,
@@ -100,10 +101,10 @@ function filterSql(filters: TaskFilters) {
 }
 
 /**
- * Whether `actor` may move a task from `from` to `to`. New work starts as an
- * Idea; only the agent (after confirming the scope) promotes an Idea. A task
- * closed straight from Idea can only reopen as an Idea, others never return
- * to Idea.
+ * Whether `actor` may move a task from `from` to `to`. The user moves any
+ * task to any status. For agents, new work starts as an Idea that only
+ * becomes To Do (or Won't Do) once its scope is confirmed; a task closed
+ * straight from Idea reopens only as an Idea, others never return to Idea.
  */
 export function transitionError(
   from: TaskStatus,
@@ -111,7 +112,7 @@ export function transitionError(
   actor: TaskAuthor,
   closedFrom: TaskStatus | null,
 ): string | undefined {
-  if (from === to) return;
+  if (from === to || actor === "user") return;
   if (isTerminal(from) && !isTerminal(to)) {
     if (closedFrom === "idea" ? to !== "idea" : to === "idea")
       return closedFrom === "idea"
@@ -120,8 +121,6 @@ export function transitionError(
     return;
   }
   if (to === "idea") return "A task that left Idea does not return to Idea.";
-  if (from === "idea" && actor === "user" && to !== "wont_do")
-    return "An Idea moves to To Do only when the agent confirms its scope. Ask the agent, or move it to Won’t Do.";
   // Confirmed scope comes first: an Idea becomes To Do (or Won't Do), never
   // In Progress or Done directly. Archiving a project may still close it.
   if (from === "idea" && to !== "todo" && to !== "wont_do")
@@ -138,6 +137,13 @@ export function taskRepository(db: DatabaseSync) {
   );
   const insertComment = db.prepare(
     "INSERT INTO task_comments (id, task_id, author, kind, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+  const history = db.prepare(
+    "SELECT * FROM task_status_changes WHERE task_id = ? ORDER BY created_at, rowid",
+  );
+  const insertChange = db.prepare(
+    `INSERT INTO task_status_changes (id, task_id, from_status, to_status, actor, reason, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`,
   );
 
   function oneTask(agentId: string, taskId: string) {
@@ -161,16 +167,36 @@ export function taskRepository(db: DatabaseSync) {
           createdAt: row.created_at,
         }),
       ),
+      history: history.all(taskId).map((row) =>
+        taskStatusChange.parse({
+          id: row.id,
+          from: row.from_status,
+          to: row.to_status,
+          actor: row.actor,
+          reason: row.reason ?? null,
+          createdAt: row.created_at,
+        }),
+      ),
     };
   }
 
   /** The task, writable by this caller: the agent's, in `projectId` when a
-   *  tool names one, and neither archived nor in an archived project. */
-  function writable(agentId: string, taskId: string, projectId?: string) {
+   *  tool names one, and neither archived nor in an archived project. The
+   *  user may still change the status of an archived task (`statusOnly`). */
+  function writable(
+    agentId: string,
+    taskId: string,
+    projectId?: string,
+    statusOnly = false,
+  ) {
     const found = oneTask(agentId, taskId);
     if (!found || (projectId && found.projectId !== projectId))
       throw new TaskRuleError("Task not found.");
-    if (found.archivedAt !== null || found.projectArchivedAt !== null)
+    if (found.projectArchivedAt !== null)
+      throw new TaskRuleError(
+        "Tasks of an archived project are read-only. Restore the project first.",
+      );
+    if (found.archivedAt !== null && !statusOnly)
       throw new TaskRuleError("Archived tasks are read-only.");
     return found;
   }
@@ -185,14 +211,23 @@ export function taskRepository(db: DatabaseSync) {
     insertComment.run(randomUUID(), taskId, author, kind, body, now);
   }
 
-  /** Writes a status change: closing starts the 24-hour timer (from now),
-   *  reopening clears it. */
-  function setStatus(current: Task, to: TaskStatus, now: number) {
+  /** Writes a status change and records it in the history. Closing starts
+   *  the 24-hour timer (from now), reopening clears it. An archived task
+   *  leaves the archive when it reopens and stays archived when it moves
+   *  between Done and Won't Do. */
+  function setStatus(
+    current: Task,
+    to: TaskStatus,
+    now: number,
+    actor: TaskAuthor,
+    reason?: string,
+  ) {
     if (current.status === to) return;
     const closing = isTerminal(to);
+    const archived = closing ? current.archivedAt : null;
     db.prepare(
       `UPDATE task_items SET status = ?, closed_at = ?, closed_from = ?,
-        due_at = ?, paused_ms = NULL, updated_at = ? WHERE id = ?`,
+        due_at = ?, paused_ms = NULL, archived_at = ?, updated_at = ? WHERE id = ?`,
     ).run(
       to,
       closing ? now : null,
@@ -201,9 +236,19 @@ export function taskRepository(db: DatabaseSync) {
           ? current.closedFrom
           : current.status
         : null,
-      closing ? now + archiveAfterMs : null,
+      closing && archived === null ? now + archiveAfterMs : null,
+      archived,
       now,
       current.id,
+    );
+    insertChange.run(
+      randomUUID(),
+      current.id,
+      current.status,
+      to,
+      actor,
+      reason ?? null,
+      now,
     );
   }
 
@@ -263,7 +308,7 @@ export function taskRepository(db: DatabaseSync) {
               throw new TaskRuleError(
                 "A task changed while the dialog was open. Review the tasks and try again.",
               );
-            setStatus(current, change.to, now);
+            setStatus(current, change.to, now, actor, change.reason);
             if (change.to === "wont_do" && change.reason)
               comment(current.id, actor, "wont_do_reason", change.reason, now);
           }
@@ -408,8 +453,14 @@ export function taskRepository(db: DatabaseSync) {
       case "task.update": {
         const { agentId, taskId, projectId, patch, actor, now } = request;
         return transaction(db, () => {
-          const current = writable(agentId, taskId, projectId);
           const { status, reason } = patch;
+          const statusOnly =
+            actor === "user" &&
+            status !== undefined &&
+            Object.keys(patch).every(
+              (key) => key === "status" || key === "reason",
+            );
+          const current = writable(agentId, taskId, projectId, statusOnly);
           if (status && status !== current.status) {
             const error = transitionError(
               current.status,
@@ -434,7 +485,7 @@ export function taskRepository(db: DatabaseSync) {
               `UPDATE task_items SET ${fields.map(([name]) => name + " = ?").join(", ")}, updated_at = ? WHERE id = ?`,
             ).run(...fields.map(([, value]) => value), now, taskId);
           if (status && status !== current.status) {
-            setStatus(current, status, now);
+            setStatus(current, status, now, actor, reason);
             // The reason is stored with the change, attributed to its author.
             if (status === "wont_do" && reason)
               comment(taskId, actor, "wont_do_reason", reason, now);

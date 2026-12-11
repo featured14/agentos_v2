@@ -3,6 +3,7 @@ import {
   expect,
   test,
   type ElectronApplication,
+  type Locator,
   type Page,
 } from "@playwright/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -73,6 +74,38 @@ async function capture(app: ElectronApplication, name: string) {
   });
   await mkdir(output, { recursive: true });
   await writeFile(join(output, `tasks-${name}.png`), Buffer.from(png));
+}
+
+/** Asserts the element is painted on top at its centre, not hidden behind
+ *  a dialog. Radix turns pointer events off on the body while a select is
+ *  open, which would let a hit test see through the dialog, so the check
+ *  turns them back on for the duration of one synchronous hit test. */
+async function expectOnTop(locator: Locator) {
+  await expect(locator).toBeVisible();
+  const onTop = await locator.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    const saved = document.body.style.pointerEvents;
+    document.body.style.pointerEvents = "auto";
+    try {
+      const hit = document.elementFromPoint(
+        box.left + box.width / 2,
+        box.top + box.height / 2,
+      );
+      return !!hit && element.contains(hit);
+    } finally {
+      document.body.style.pointerEvents = saved;
+    }
+  });
+  expect(onTop, "the element is hidden behind another layer").toBe(true);
+}
+
+/** Opens a select and picks an option, checking the list shows on top. */
+async function pick(page: Page, select: Locator, option: string) {
+  await select.click();
+  const item = page.getByRole("option", { name: option, exact: true });
+  await expectOnTop(item);
+  await item.click();
+  await expect(page.getByRole("listbox")).toHaveCount(0);
 }
 
 async function resize(app: ElectronApplication, width: number, height = 860) {
@@ -171,13 +204,32 @@ test.describe("tasks and projects", coverage, () => {
       .fill("Considered copying the previous discussion into a new chat.");
     await capture(app, "03-new-idea");
     await create.getByRole("button", { name: "Add idea" }).click();
+    // Adding just adds: no dialog opens afterwards.
+    await expect(create).toHaveCount(0);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const card = lane(/^Idea/).getByRole("button", {
+      name: /Copy old messages/,
+    });
+    await expect(card).toBeVisible();
+    await card.click();
     const detail = page.getByRole("dialog", {
       name: "#1 Copy old messages into new chats",
     });
     await expect(detail).toBeVisible();
     await expect(detail).toContainText("Still an idea");
+    // The status is always a select; the user may pick any status.
+    await detail.getByRole("combobox", { name: "Status" }).click();
+    await expect(page.getByRole("option")).toHaveText([
+      "Idea",
+      "To Do",
+      "In Progress",
+      "Done",
+      "Won’t Do",
+    ]);
     await capture(app, "04-idea-detail");
-    await detail.getByRole("button", { name: "Won’t Do" }).click();
+    const wontDo = page.getByRole("option", { name: "Won’t Do" });
+    await expectOnTop(wontDo);
+    await wontDo.click();
     const reject = page.getByRole("dialog", { name: "Move to Won’t Do?" });
     // The reason is required.
     await reject.getByRole("button", { name: "Move to Won’t Do" }).click();
@@ -191,6 +243,13 @@ test.describe("tasks and projects", coverage, () => {
       "Copied conversation would crowd the context window.",
     );
     await expect(detail).toContainText("Archives on");
+    // The change is in the activity timeline, with its reason shown once.
+    const change = detail.locator('[data-activity="status"]');
+    await expect(change).toHaveCount(1);
+    await expect(change).toContainText("You");
+    await expect(change).toContainText("Idea");
+    await expect(change).toContainText("Won’t Do");
+    await expect(detail.locator('[data-activity="comment"]')).toHaveCount(0);
     await detail.getByRole("button", { name: "Close dialog" }).click();
     await expect(
       lane(/^Won/).getByRole("button", { name: /Copy old messages/ }),
@@ -266,12 +325,15 @@ test.describe("tasks and projects", coverage, () => {
     const dialog = page.getByRole("dialog", { name: "Archive project?" });
     await expect(dialog).toContainText("2 open tasks");
     await expect(dialog.getByRole("button", { name: "Archive" })).toBeVisible();
-    await dialog
-      .getByRole("combobox", {
-        name: "Status for Collect December planning notes",
-      })
-      .click();
-    await page.getByRole("option", { name: "Done" }).click();
+    const archiveStatus = dialog.getByRole("combobox", {
+      name: "Status for Collect December planning notes",
+    });
+    await archiveStatus.click();
+    await expectOnTop(page.getByRole("option", { name: "Done", exact: true }));
+    await capture(app, "23-archive-status-select-open");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await pick(page, archiveStatus, "Done");
     await expect(
       dialog.getByRole("button", { name: "Apply and archive" }),
     ).toBeVisible();
@@ -353,6 +415,165 @@ test.describe("tasks and projects", coverage, () => {
     ).toHaveCount(0);
     await capture(app, "14-folder-menu");
     await page.keyboard.press("Escape");
+  });
+
+  test("New idea: its Priority and Project selects open above the dialog", async () => {
+    await page.evaluate(async (agentId) => {
+      const result = await (window as unknown as { shell: Shell }).shell.work({
+        kind: "projectCreate",
+        agentId,
+        name: "Errands",
+      });
+      if (!result.ok) throw new Error(result.error);
+    }, agentId);
+    await tab("Chat").click();
+    await tab("Tasks").click();
+    // An earlier test leaves the board filtered to one project.
+    const clear = page.getByRole("button", { name: "Clear filters" });
+    if (await clear.isEnabled()) await clear.click();
+    await expect(clear).toBeDisabled();
+    await page.getByRole("button", { name: "New idea" }).click();
+    const create = page.getByRole("dialog", { name: "New idea" });
+    await create.getByLabel("Title").fill("Renew the parking permit");
+    await pick(
+      page,
+      create.getByRole("combobox", { name: "Priority" }),
+      "High",
+    );
+
+    await create.getByRole("combobox", { name: "Project" }).click();
+    await expectOnTop(page.getByRole("option", { name: "Errands" }));
+    await capture(app, "19-new-idea-project-select");
+    await page.getByRole("option", { name: "Errands" }).click();
+    await expect(create.getByRole("combobox", { name: "Priority" })).toHaveText(
+      "High",
+    );
+    await expect(create.getByRole("combobox", { name: "Project" })).toHaveText(
+      "Errands",
+    );
+    await create.getByRole("button", { name: "Add idea" }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const card = lane(/^Idea/).getByRole("button", {
+      name: /Renew the parking permit/,
+    });
+    await expect(card).toContainText("High");
+    await expect(card).toContainText("Errands");
+    const [task] = (await board()).filter((item) =>
+      item.title.startsWith("Renew the parking"),
+    );
+    expect(task).toMatchObject({ priority: "high", status: "idea" });
+
+    // The user moves an Idea straight on from the task dialog.
+    await card.click();
+    const detail = page.getByRole("dialog", {
+      name: /Renew the parking permit/,
+    });
+    // An unsaved edit survives a status change.
+    await detail.getByLabel("Description").fill("Bring the old permit.");
+    await detail.getByRole("combobox", { name: "Status" }).click();
+    await expectOnTop(
+      page.getByRole("option", { name: "In Progress", exact: true }),
+    );
+    await capture(app, "24-task-status-select-open");
+    await page
+      .getByRole("option", { name: "In Progress", exact: true })
+      .click();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(detail.getByRole("combobox", { name: "Status" })).toHaveText(
+      "In Progress",
+    );
+    await expect(detail.locator('[data-activity="status"]')).toHaveCount(1);
+    await expect(detail.getByLabel("Description")).toHaveValue(
+      "Bring the old permit.",
+    );
+    await detail.getByRole("button", { name: "Save changes" }).click();
+    await expect(
+      detail.getByRole("button", { name: "Save changes" }),
+    ).toBeDisabled();
+    await capture(app, "20-status-history");
+    await detail.getByRole("button", { name: "Close dialog" }).click();
+    await expect(
+      lane(/^In Progress/).getByRole("button", {
+        name: /Renew the parking permit/,
+      }),
+    ).toBeVisible();
+  });
+
+  test("cards drag between columns; outside a column or on Won't Do cancelled they snap back", async () => {
+    await tab("Tasks").click();
+    const title = /Renew the parking permit/;
+    const center = async (locator: Locator) => {
+      const box = (await locator.boundingBox())!;
+      return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    };
+    async function dragTo(to: { x: number; y: number }) {
+      const card = page.getByRole("button", { name: title });
+      const from = await center(card);
+      await page.mouse.move(from.x, from.y);
+      await page.mouse.down();
+      await page.mouse.move(to.x, to.y, { steps: 12 });
+      await expect(page.locator("[data-drag-card]")).toBeVisible();
+    }
+    const doneLane = lane(/^Done/);
+    await dragTo(await center(doneLane));
+    // The column under the card is highlighted with a placeholder.
+    await expect(doneLane).toHaveAttribute("data-drop-target", "");
+    await expect(doneLane.locator("[data-drop-placeholder]")).toBeVisible();
+    await expect(page.locator("[data-drag-layer]")).toHaveAttribute(
+      "data-drag-layer",
+      "allowed",
+    );
+    await capture(app, "21-drag-in-progress");
+    await page.mouse.up();
+    await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    await expect(doneLane.getByRole("button", { name: title })).toBeVisible();
+    await expect
+      .poll(
+        async () =>
+          (await board()).find((item) => title.test(item.title))?.status,
+      )
+      .toBe("done");
+    await capture(app, "22-after-drop");
+
+    // Outside every column: not allowed, and it snaps back.
+    await dragTo({ x: 700, y: 30 });
+    await expect(page.locator("[data-drag-layer]")).toHaveAttribute(
+      "data-drag-layer",
+      "not-allowed",
+    );
+    await expect(page.locator("[data-drop-target]")).toHaveCount(0);
+    await page.mouse.up();
+    await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    await expect(doneLane.getByRole("button", { name: title })).toBeVisible();
+
+    // Escape cancels a drag; releasing over the card afterwards does not
+    // open it.
+    const card = doneLane.getByRole("button", { name: title });
+    await dragTo(await center(lane(/^To Do/)));
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    const back = await center(card);
+    await page.mouse.move(back.x, back.y, { steps: 4 });
+    await page.mouse.up();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(card).toBeVisible();
+
+    // Won't Do asks for the reason; cancelling puts the card back.
+    await dragTo(await center(lane(/^Won/)));
+    await page.mouse.up();
+    const reject = page.getByRole("dialog", { name: "Move to Won’t Do?" });
+    await expect(reject).toBeVisible();
+    await reject.getByRole("button", { name: "Cancel" }).click();
+    await expect(reject).toHaveCount(0);
+    await expect(doneLane.getByRole("button", { name: title })).toBeVisible();
+    expect((await board()).find((item) => title.test(item.title))?.status).toBe(
+      "done",
+    );
+    // A click without movement still opens the task, with both changes.
+    await page.getByRole("button", { name: title }).click();
+    const detail = page.getByRole("dialog", { name: title });
+    await expect(detail.locator('[data-activity="status"]')).toHaveCount(2);
+    await detail.getByRole("button", { name: "Close dialog" }).click();
   });
 
   test("the board reflows at a narrow width", async () => {

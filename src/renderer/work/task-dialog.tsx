@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Archive,
+  ArrowRight,
   Clock,
   ListTodo,
   MessagesSquare,
@@ -14,16 +15,17 @@ import {
   taskPriorities,
   taskStatuses,
   type Project,
+  type TaskComment,
   type TaskDetail,
+  type TaskStatusChange,
   type TaskLinks,
   type TaskPriority,
-  type TaskStatus,
 } from "../../shared/tasks";
 import { Button, Field, Input, Textarea } from "../ui/controls";
 import { Notice } from "../ui/feedback";
 import { Modal } from "../ui/modal";
 import { authorName, dateText, dateTimeText, errorText, work } from "./api";
-import { Choice, StatusBadge } from "./parts";
+import { Choice, StatusBadge, StatusChoice } from "./parts";
 
 const priorityOptions = taskPriorities.map((value) => ({
   value,
@@ -97,13 +99,6 @@ function LinkFields({
   );
 }
 
-/** Statuses the user may pick for a task, as the board rules allow. */
-function statusChoices(task: TaskDetail): TaskStatus[] {
-  if (isTerminal(task.status) && task.closedFrom === "idea")
-    return [task.status, "idea"];
-  return taskStatuses.filter((status) => status !== "idea");
-}
-
 /** Asks for the required reason before a task moves to Won't Do. */
 function WontDoForm({
   agentId,
@@ -112,7 +107,7 @@ function WontDoForm({
   done,
 }: {
   agentId: string;
-  task: TaskDetail;
+  task: { id: string; title: string };
   cancel(): void;
   done(next: TaskDetail): void;
 }) {
@@ -177,6 +172,54 @@ function WontDoForm({
   );
 }
 
+/** The Won't Do reason form as its own dialog (a drop on Won't Do). */
+export function WontDoDialog({
+  agentId,
+  task,
+  cancel,
+  done,
+}: {
+  agentId: string;
+  task: { id: string; title: string };
+  cancel(): void;
+  done(next: TaskDetail): void;
+}) {
+  return (
+    <Modal title="Move to Won’t Do?" kicker={task.title} close={cancel}>
+      <WontDoForm agentId={agentId} task={task} cancel={cancel} done={done} />
+    </Modal>
+  );
+}
+
+type Activity =
+  | { kind: "comment"; at: number; entry: TaskComment }
+  | { kind: "status"; at: number; entry: TaskStatusChange };
+
+/** Comments and status changes, oldest first. A Won't Do reason saved with
+ *  a recorded status change shows once, on the change. */
+function activity(task: TaskDetail): Activity[] {
+  const comments = task.thread.filter(
+    (entry) =>
+      entry.kind !== "wont_do_reason" ||
+      !task.history.some(
+        (change) =>
+          change.createdAt === entry.createdAt && change.reason === entry.body,
+      ),
+  );
+  return [
+    ...comments.map((entry) => ({
+      kind: "comment" as const,
+      at: entry.createdAt,
+      entry,
+    })),
+    ...task.history.map((entry) => ({
+      kind: "status" as const,
+      at: entry.createdAt,
+      entry,
+    })),
+  ].sort((a, b) => a.at - b.at);
+}
+
 export function TaskDialog({
   agent,
   taskId,
@@ -226,11 +269,15 @@ export function TaskDialog({
       live = false;
     };
   }, [agent.id, taskId]);
-  async function act(run: () => Promise<TaskDetail>) {
+  /** Runs a change. A status change keeps unsaved edits in the form
+   *  (`keepDraft`); a save or comment shows the saved task. */
+  async function act(run: () => Promise<TaskDetail>, keepDraft = false) {
     setBusy(true);
     setError(undefined);
     try {
-      show(await run());
+      const next = await run();
+      if (keepDraft) setTask(next);
+      else show(next);
       changed();
       return true;
     } catch (failure) {
@@ -261,22 +308,17 @@ export function TaskDialog({
   );
   if (task && rejecting)
     return (
-      <Modal
-        title="Move to Won’t Do?"
-        kicker={task.title}
-        close={() => setRejecting(false)}
-      >
-        <WontDoForm
-          agentId={agent.id}
-          task={task}
-          cancel={() => setRejecting(false)}
-          done={(next) => {
-            show(next);
-            changed();
-            setRejecting(false);
-          }}
-        />
-      </Modal>
+      <WontDoDialog
+        agentId={agent.id}
+        task={task}
+        cancel={() => setRejecting(false)}
+        done={(next) => {
+          // Keeps unsaved edits, as other status changes do.
+          setTask(next);
+          changed();
+          setRejecting(false);
+        }}
+      />
     );
   return (
     <Modal
@@ -300,38 +342,35 @@ export function TaskDialog({
               {task.projectArchivedAt !== null && task.archivedAt === null
                 ? `Archived with its project · ${dateText.format(task.projectArchivedAt)}.`
                 : `Archived after 24 hours in ${statusLabels[task.status]} · ${dateText.format(task.archivedAt ?? 0)}.`}{" "}
-              Comments and links are kept.
+              {task.projectArchivedAt !== null
+                ? "Restore the project to change it."
+                : "Move it to an open status to reopen it."}
             </Notice>
           )}
           <dl className="grid grid-cols-4 gap-3 text-sm max-[560px]:grid-cols-2">
             <div className="flex flex-col gap-1">
               <dt className="text-xs text-muted-foreground">Status</dt>
               <dd>
-                {readOnly || task.status === "idea" ? (
+                {task.projectArchivedAt !== null ? (
                   <StatusBadge status={task.status} />
                 ) : (
-                  <Choice<TaskStatus>
-                    label="Status"
+                  <StatusChoice
                     value={task.status}
                     disabled={busy}
-                    options={statusChoices(task).map((value) => ({
-                      value,
-                      label:
-                        value === "idea"
-                          ? "Reopen as Idea"
-                          : statusLabels[value],
-                    }))}
+                    options={taskStatuses}
                     change={(next) => {
                       if (next === task.status) return;
                       if (next === "wont_do") setRejecting(true);
                       else
-                        void act(() =>
-                          work({
-                            kind: "taskUpdate",
-                            agentId: agent.id,
-                            taskId: task.id,
-                            patch: { status: next },
-                          }),
+                        void act(
+                          () =>
+                            work({
+                              kind: "taskUpdate",
+                              agentId: agent.id,
+                              taskId: task.id,
+                              patch: { status: next },
+                            }),
+                          true,
                         );
                     }}
                   />
@@ -354,23 +393,10 @@ export function TaskDialog({
             </div>
           </dl>
           {!readOnly && task.status === "idea" && (
-            <div className="flex flex-col gap-2 rounded-xl border bg-card p-4">
-              <h3 className="font-medium">Still an idea</h3>
-              <p className="text-sm text-muted-foreground">
-                Discuss or investigate it in a chat of {project?.name}. It moves
-                to To Do only when {agent.name} confirms what the work includes.
-              </p>
-              <div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => setRejecting(true)}
-                >
-                  Won’t Do
-                </Button>
-              </div>
-            </div>
+            <p className="text-sm text-muted-foreground">
+              Still an idea. Discuss it in a chat of {project?.name}, or move it
+              on yourself with Status.
+            </p>
           )}
           {!readOnly && isTerminal(task.status) && task.dueAt !== null && (
             <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -473,38 +499,73 @@ export function TaskDialog({
             </p>
           )}
           <section
-            aria-label="Task comments"
+            aria-label="Task activity"
             className="flex flex-col gap-3 border-t pt-4"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="font-medium">Comments · {task.thread.length}</h3>
+              <h3 className="font-medium">
+                Activity · {task.thread.length}{" "}
+                {task.thread.length === 1 ? "comment" : "comments"},{" "}
+                {task.history.length} status{" "}
+                {task.history.length === 1 ? "change" : "changes"}
+              </h3>
               <span className="text-xs text-muted-foreground">
-                Searchable in {project?.name}
+                Comments are searchable in {project?.name}
               </span>
             </div>
-            {task.thread.length ? (
+            {task.thread.length || task.history.length ? (
               <ol className="flex flex-col gap-3">
-                {task.thread.map((entry) => (
-                  <li key={entry.id} className="flex flex-col gap-1">
-                    <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <strong className="font-semibold text-foreground">
-                        {authorName(entry.author, agent.name)}
-                      </strong>
-                      <time dateTime={new Date(entry.createdAt).toISOString()}>
-                        {dateTimeText.format(entry.createdAt)}
-                      </time>
-                      {entry.kind === "wont_do_reason" && (
-                        <StatusBadge status="wont_do" />
+                {activity(task).map((item) =>
+                  item.kind === "comment" ? (
+                    <li
+                      key={item.entry.id}
+                      data-activity="comment"
+                      className="flex flex-col gap-1"
+                    >
+                      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <strong className="font-semibold text-foreground">
+                          {authorName(item.entry.author, agent.name)}
+                        </strong>
+                        <time dateTime={new Date(item.at).toISOString()}>
+                          {dateTimeText.format(item.at)}
+                        </time>
+                        {item.entry.kind === "wont_do_reason" && (
+                          <StatusBadge status="wont_do" />
+                        )}
+                      </p>
+                      <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        {item.entry.body}
+                      </p>
+                    </li>
+                  ) : (
+                    <li
+                      key={item.entry.id}
+                      data-activity="status"
+                      className="flex flex-col gap-1 border-l-2 pl-3"
+                    >
+                      <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                        <strong className="font-semibold text-foreground">
+                          {authorName(item.entry.actor, agent.name)}
+                        </strong>
+                        <span>changed the status</span>
+                        <StatusBadge status={item.entry.from} />
+                        <ArrowRight aria-label="to" className="size-3" />
+                        <StatusBadge status={item.entry.to} />
+                        <time dateTime={new Date(item.at).toISOString()}>
+                          {dateTimeText.format(item.at)}
+                        </time>
+                      </p>
+                      {item.entry.reason && (
+                        <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+                          {item.entry.reason}
+                        </p>
                       )}
-                    </p>
-                    <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      {entry.body}
-                    </p>
-                  </li>
-                ))}
+                    </li>
+                  ),
+                )}
               </ol>
             ) : (
-              <p className="text-sm text-muted-foreground">No comments yet.</p>
+              <p className="text-sm text-muted-foreground">No activity yet.</p>
             )}
             {!readOnly && (
               <form
@@ -601,7 +662,7 @@ export function NewIdeaDialog({
   return (
     <Modal
       title="New idea"
-      description={`New work starts as an Idea on ${agent.name}’s board. It moves to To Do once ${agent.name} confirms the scope.`}
+      description={`New work starts as an Idea on ${agent.name}’s board. ${agent.name} moves it to To Do once the scope is confirmed, or you can move it yourself.`}
       close={close}
     >
       <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)}>
