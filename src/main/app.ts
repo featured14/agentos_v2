@@ -75,7 +75,20 @@ export function startApp(
   const titleChat = chatTitler({
     rename: (agentId, chatId, title, ifTitle) =>
       storage.chats.rename(agentId, chatId, title, ifTitle),
-    generate: (message) => runtimes.chatTitle(message),
+    // The kernel picks the account and hands over its launch target; the
+    // agent's host runs the CLI under Seatbelt and parses its output.
+    async generate(agentId, message) {
+      if (!sandboxPassed()) return undefined;
+      const host = supervisor.get(agentId);
+      if (!host || !(await host.whenRunning(10_000))) return undefined;
+      const target = await runtimes.titleTarget();
+      if (!target) return undefined;
+      const reply = await host.request(
+        { type: "title", message, ...target },
+        40_000,
+      );
+      return reply.type === "title" ? (reply.title ?? undefined) : undefined;
+    },
     changed: (agentId) => tasksChanged(agentId),
   });
   // One agent host process per enabled main agent. Chat turns, the runtime
@@ -168,6 +181,8 @@ export function startApp(
       load: () => runtimes,
     },
   ]);
+  const sandboxPassed = () =>
+    checks.status.some(({ id, state }) => id === "sandbox" && state === "pass");
   const checks = new StartupChecks(
     [...modules.checks].sort(
       (a, b) => Number(b.id === "storage") - Number(a.id === "storage"),
@@ -294,10 +309,7 @@ export function startApp(
         supervisor,
         storage,
         ready,
-        () =>
-          checks.status.some(
-            ({ id, state }) => id === "sandbox" && state === "pass",
-          ),
+        sandboxPassed,
         window.webContents,
         {
           firstMessage: (agentId, chatId, prompt) =>

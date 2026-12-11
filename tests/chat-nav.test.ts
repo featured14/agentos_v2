@@ -5,6 +5,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
+import { hostTitle } from "../src/agent/title";
 import { chatTitler } from "../src/main/chat-titles";
 import { runtimeSchema } from "../src/runtimes/migrations";
 import { loadRuntimes } from "../src/runtimes/module";
@@ -298,6 +299,64 @@ describe("claudeTitle", () => {
   });
 });
 
+describe("hostTitle", () => {
+  it("runs the title CLI through the host's launcher in the agent's workspace", async () => {
+    const bin = join(root, "claude");
+    writeFileSync(
+      bin,
+      `#!/usr/bin/env node
+      const fs = require("node:fs");
+      fs.writeFileSync(process.env.SEEN, JSON.stringify({ cwd: process.cwd(), launched: process.env.LAUNCHED, token: process.env.TOKEN }));
+      console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: "Release plan" }));`,
+    );
+    chmodSync(bin, 0o755);
+    const agentId = randomUUID();
+    const accountId = randomUUID();
+    const launched: string[] = [];
+    const sandbox = vi.fn(
+      async (turn: { bin: string; env: NodeJS.ProcessEnv; cwd: string }) => ({
+        env: { ...turn.env, LAUNCHED: "1" },
+        launch: ({ bin, args }: { bin: string; args: string[] }) => {
+          launched.push(bin);
+          return { bin: process.execPath, args: [bin, ...args] };
+        },
+      }),
+    );
+    const title = await hostTitle({
+      agentId,
+      workspaceRoot: join(root, "workspaces"),
+      sandbox: sandbox as never,
+      target: {
+        accountId,
+        bin,
+        env: {
+          PATH: process.env.PATH ?? "",
+          SEEN: join(root, "seen.json"),
+          TOKEN: "fixture-token",
+        },
+      },
+      message: "Plan the release",
+      signal: new AbortController().signal,
+    });
+    expect(title).toBe("Release plan");
+    expect(launched).toEqual([bin]);
+    expect(sandbox).toHaveBeenCalledWith(
+      expect.objectContaining({
+        agentId,
+        accountId,
+        folders: [],
+        fullAccess: false,
+      }),
+    );
+    const seen = JSON.parse(
+      (await import("node:fs")).readFileSync(join(root, "seen.json"), "utf8"),
+    ) as { cwd: string; launched: string; token: string };
+    expect(seen.launched).toBe("1");
+    expect(seen.token).toBe("fixture-token");
+    expect(seen.cwd).toMatch(new RegExp(`workspaces/${agentId}$`));
+  });
+});
+
 describe("chatTitler", () => {
   function setup(generated: string | undefined | Error) {
     const titles = new Map<string, string>([["chat", ""]]);
@@ -308,12 +367,12 @@ describe("chatTitler", () => {
         return true;
       },
     );
-    const generate = vi.fn<(message: string) => Promise<string | undefined>>(
-      async () => {
-        if (generated instanceof Error) throw generated;
-        return generated;
-      },
-    );
+    const generate = vi.fn<
+      (agentId: string, message: string) => Promise<string | undefined>
+    >(async () => {
+      if (generated instanceof Error) throw generated;
+      return generated;
+    });
     const changed = vi.fn();
     return {
       titles,
@@ -329,6 +388,7 @@ describe("chatTitler", () => {
     );
     await titler.title("agent", "chat", "Let's plan the launch for next week");
     expect(generate).toHaveBeenCalledWith(
+      "agent",
       "Let's plan the launch for next week",
     );
     expect(titles.get("chat")).toBe("Launch plan");
@@ -381,7 +441,7 @@ describe("chatTitler", () => {
     );
     expect(JSON.stringify(generate.mock.calls)).not.toContain("abcd1234");
     expect(titles.get("chat")).toBe("Call the API with");
-    expect(generate).toHaveBeenCalledWith("Call the API with");
+    expect(generate).toHaveBeenCalledWith("agent", "Call the API with");
   });
 
   it.each([
@@ -445,7 +505,10 @@ describe("chatTitler", () => {
       "chat",
       "Fix the login\nDB_HOST=localhost\nSTRIPE_SECRET_KEY=sk_live_abcd1234efgh5678ijkl\nDB_USER=app",
     );
-    expect(generate).toHaveBeenCalledWith("Fix the login\nDB_HOST=localhost");
+    expect(generate).toHaveBeenCalledWith(
+      "agent",
+      "Fix the login\nDB_HOST=localhost",
+    );
     expect(titles.get("chat")).toBe("Fix the login");
   });
 
@@ -461,7 +524,7 @@ describe("chatTitler", () => {
   });
 });
 
-describe("runtimes.chatTitle", () => {
+describe("runtimes.titleTarget", () => {
   const account = (plan: string | null, isDefault = false): Account => ({
     id: randomUUID(),
     runtime: "claude",
@@ -474,13 +537,16 @@ describe("runtimes.chatTitle", () => {
     modelError: false,
     isDefault,
   });
-  async function setup(accounts: Account[], title: () => Promise<string>) {
+  async function setup(accounts: Account[]) {
     const provider = {
       detect: vi.fn(async () => ({ path: "/bin/claude", version: "1.0.0" })),
       signIn: vi.fn(),
       check: vi.fn(),
       clear: vi.fn(),
-      title: vi.fn(title),
+      chatEnvironment: vi.fn(async () => ({
+        CLAUDE_CODE_OAUTH_TOKEN: "fixture-token",
+        UNSET: undefined,
+      })),
     };
     const runtimes = loadRuntimes(
       {
@@ -494,44 +560,28 @@ describe("runtimes.chatTitle", () => {
   }
 
   it("uses only an account on a verified personal plan", async () => {
-    const work = await setup(
-      [account(null, true), account("team"), account("enterprise")],
-      async () => "Some title",
-    );
-    expect(await work.runtimes.chatTitle("Hello there")).toBeUndefined();
-    expect(work.provider.title).not.toHaveBeenCalled();
+    const work = await setup([
+      account(null, true),
+      account("team"),
+      account("enterprise"),
+    ]);
+    expect(await work.runtimes.titleTarget()).toBeUndefined();
+    expect(work.provider.chatEnvironment).not.toHaveBeenCalled();
     const personal = account("max");
-    const mixed = await setup(
-      [account("team", true), personal],
-      async () => "Some title",
-    );
-    expect(await mixed.runtimes.chatTitle("Hello there")).toBe("Some title");
-    expect(mixed.provider.title).toHaveBeenCalledWith(
+    const mixed = await setup([account("team", true), personal]);
+    expect(await mixed.runtimes.titleTarget()).toEqual({
+      accountId: personal.id,
+      bin: "/bin/claude",
+      env: { CLAUDE_CODE_OAUTH_TOKEN: "fixture-token" },
+    });
+    expect(mixed.provider.chatEnvironment).toHaveBeenCalledWith(
       expect.objectContaining({ id: personal.id }),
-      "/bin/claude",
-      "Hello there",
-      expect.any(AbortSignal),
     );
   });
 
-  it("stops a running title request on shutdown", async () => {
-    let signal: AbortSignal | undefined;
-    const { runtimes, provider } = await setup(
-      [account("pro", true)],
-      () => new Promise<string>(() => undefined),
-    );
-    provider.title.mockImplementation(
-      (...args: unknown[]) =>
-        new Promise<string>((_done, fail) => {
-          signal = args[3] as AbortSignal;
-          signal.addEventListener("abort", () => fail(new Error("aborted")));
-        }),
-    );
-    const pending = runtimes.chatTitle("Hello there");
-    await vi.waitFor(() => expect(signal).toBeDefined());
+  it("hands over nothing after shutdown", async () => {
+    const { runtimes } = await setup([account("pro", true)]);
     await runtimes.stop();
-    expect(signal!.aborted).toBe(true);
-    await expect(pending).rejects.toThrow("aborted");
-    expect(await runtimes.chatTitle("Hello again")).toBeUndefined();
+    expect(await runtimes.titleTarget()).toBeUndefined();
   });
 });

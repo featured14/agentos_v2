@@ -26,7 +26,7 @@ function launch(directory: string) {
 }
 
 /** Mira on a fixture Codex account, and a fixture Claude account for chat
- *  titles (its title model is the e2e provider's stub, never a real one). */
+ *  titles (its title model is the fixture CLI, run by the agent host). */
 async function activate(page: Page) {
   return page.evaluate(async () => {
     const shell = (window as unknown as { shell: Shell }).shell;

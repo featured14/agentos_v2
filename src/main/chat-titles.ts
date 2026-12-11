@@ -22,7 +22,8 @@ export function chatTitler({
     title: string,
     ifTitle: string,
   ): Promise<boolean>;
-  generate(message: string): Promise<string | undefined>;
+  /** A title from the small model, made in the agent's host. */
+  generate(agentId: string, message: string): Promise<string | undefined>;
   changed(agentId: string): void;
 }) {
   /** Chats being titled, and whether the user renamed them meanwhile. */
@@ -41,7 +42,7 @@ export function chatTitler({
         if (privateSpans(prompt).length || !message) return;
         // Whatever the model answered is cleaned to two to four words; an
         // answer that looks like it holds a credential is not used.
-        const answer = (await generate(message.trim())) ?? "";
+        const answer = (await generate(agentId, message.trim())) ?? "";
         const cleaned = cleanTitle(answer);
         const generated =
           cleaned && !hasCredential(answer) && !hasCredential(cleaned)

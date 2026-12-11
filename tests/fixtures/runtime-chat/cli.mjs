@@ -16,6 +16,26 @@ const args = process.argv.slice(2);
 const claude = args.includes("--print");
 const id = "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
 const fullPrompt = fs.readFileSync(0, "utf8");
+// A chat title request (agent/title.ts): never a real model, a fixed, noisy
+// reply that the app must clean up ("Title: \"<first three words> notes!\"").
+// It must come through the agent host's launcher, with no tools.
+if (args.includes("--no-session-persistence")) {
+  assert.equal(process.title, "agentos-sandboxed", "sandboxed title");
+  assert.equal(process.env.AGENTOS_SANDBOX_ENV, "1", "sandboxed title env");
+  assert.equal(args[args.indexOf("--tools") + 1], "", "no tools");
+  assert.equal(args[args.indexOf("--model") + 1], "claude-haiku-5-5");
+  const message = /<message>\n([\s\S]*)\n<\/message>/.exec(fullPrompt)[1];
+  const words = message.split(/\s+/).slice(0, 3).join(" ");
+  process.stdout.write(
+    JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: `Title: "${words} notes!"`,
+    }) + "\n",
+  );
+  process.exit(0);
+}
 // Bridged turns start with the app's generated tool preamble; the fixture's
 // commands are the rest. AGENTOS_EXPECT_PROMPT still sees the whole prompt.
 const prompt = fullPrompt

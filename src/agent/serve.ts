@@ -14,6 +14,7 @@ import { runTurn, type SandboxPrepare, type TurnServices } from "./chat-turn";
 import { launchTarget, type HostRequest } from "./protocol";
 import { chatInfo } from "../shared/tasks";
 import { RunQueue } from "./run-queue";
+import { hostTitle } from "./title";
 
 /** Deltas are coalesced for this long, or up to `deltaBytes`, before they
  *  cross to the kernel, so a fast stream costs the kernel few messages. */
@@ -75,6 +76,8 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
   let queue: RunQueue | undefined;
   let chat: { settings: ChatSettings; sandbox: SandboxPrepare } | undefined;
   let turn: { turnId: string; abort: AbortController } | undefined;
+  // At most one title job at a time; a second request gets no title.
+  let titling = false;
   let graceMs = 3000;
   const bus = hostBus((frame) => {
     if (process.connected) process.send?.(frame, () => {});
@@ -226,6 +229,25 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           turn = undefined;
         }
         return { type: "turn.done" };
+      }
+      case "title": {
+        if (!chat || titling) return { type: "title", title: null };
+        titling = true;
+        try {
+          const title = await hostTitle({
+            agentId: chat.settings.agentId,
+            workspaceRoot: chat.settings.workspaceRoot,
+            sandbox: chat.sandbox,
+            target: request,
+            message: request.message,
+            signal: AbortSignal.timeout(35_000),
+          }).catch(() => undefined);
+          return { type: "title", title: title ?? null };
+        } finally {
+          // The CLI ran as a direct child, so a turn's group sweep left it
+          // alone; anything it detached is swept after the next turn.
+          titling = false;
+        }
       }
       case "turn.cancel": {
         const found = turn?.turnId === request.turnId;

@@ -36,8 +36,6 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
   let checking: string[] = [];
   let activation = false;
   let closed = false;
-  // Running title requests: stopped and awaited on shutdown.
-  const titleJobs = new Map<AbortController, Promise<unknown>>();
 
   async function detect(id: RuntimeId) {
     detection[id] = await provider.detect(id).catch(() => null);
@@ -204,11 +202,7 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
     async stop() {
       closed = true;
       controller?.abort();
-      for (const job of titleJobs.keys()) job.abort();
-      await Promise.all([
-        operation?.catch(() => undefined),
-        ...titleJobs.values(),
-      ]);
+      await operation?.catch(() => undefined);
     },
     health: () => "healthy" as const,
     state,
@@ -231,13 +225,14 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
       return env && { bin: detected.path, env };
     },
     /**
-     * A chat title from the user's own Claude account: the default
-     * connected one, else another connected one. Only accounts on a
+     * The launch target for a chat title: the user's own Claude account, the
+     * default connected one, else another connected one. Only accounts on a
      * verified personal plan qualify, never a work (Team or Enterprise)
-     * account or one whose plan is unknown. Undefined when none can make it.
+     * account or one whose plan is unknown. The CLI runs in an agent host
+     * (see agent/title.ts). Undefined when none can make a title.
      */
-    async chatTitle(message: string) {
-      if (closed || !provider.title) return undefined;
+    async titleTarget() {
+      if (closed || !provider.chatEnvironment) return undefined;
       const current = await state();
       const bin = current.detection.claude;
       if (!bin?.version) return undefined;
@@ -249,17 +244,12 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
         )
         .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
       if (!account || closed) return undefined;
-      const job = new AbortController();
-      const title = provider.title(account, bin.path, message, job.signal);
-      titleJobs.set(
-        job,
-        title.catch(() => undefined),
-      );
-      try {
-        return await title;
-      } finally {
-        titleJobs.delete(job);
-      }
+      const env = await provider.chatEnvironment(account);
+      if (!env || closed) return undefined;
+      const values: Record<string, string> = {};
+      for (const [key, value] of Object.entries(env))
+        if (value !== undefined) values[key] = value;
+      return { accountId: account.id, bin: bin.path, env: values };
     },
     async eligible(choice: Binding) {
       return eligible(await state(), choice);

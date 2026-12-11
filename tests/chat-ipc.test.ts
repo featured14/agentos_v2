@@ -888,3 +888,41 @@ it("keeps a chat from being discarded while its message is on its way", async ()
   expect(renamed).toHaveBeenCalledWith(chatId);
   expect(rename).toHaveBeenCalledWith(agentId, chatId, "Mine");
 });
+
+it("makes a chat title in the agent's host, through its launcher", async () => {
+  const agentId = randomUUID();
+  const k = kernel({ enabled: new Set([agentId]) });
+  try {
+    await k.send({ agentId, turnId: randomUUID(), prompt: "hello" });
+    const host = k.supervisor.get(agentId)!;
+    // The fixture CLI asserts the launcher's command, env and no tools.
+    await expect(
+      host.request(
+        {
+          type: "title",
+          message: "Plan the spring garden layout",
+          accountId: randomUUID(),
+          bin: cli,
+          env: { PATH: process.env.PATH ?? "" },
+        },
+        20_000,
+      ),
+    ).resolves.toEqual({ type: "title", title: "Plan the spring notes" });
+    // A CLI that cannot run gives no title, and the host keeps running.
+    await expect(
+      host.request(
+        {
+          type: "title",
+          message: "Plan it",
+          accountId: randomUUID(),
+          bin: join(root, "missing-cli"),
+          env: {},
+        },
+        20_000,
+      ),
+    ).resolves.toEqual({ type: "title", title: null });
+    expect(host.status.state).toBe("running");
+  } finally {
+    await k.close();
+  }
+});
