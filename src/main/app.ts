@@ -26,6 +26,7 @@ import { installMemoryIpc } from "./memory-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { agentServices } from "./agent-services";
 import { installWorkIpc } from "./work-ipc";
+import { taskRecallSync } from "./task-recall";
 import { chatTitler } from "./chat-titles";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
@@ -62,6 +63,9 @@ export function startApp(
   );
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
+  // Board writes reach the agent's recall index through the memory writer.
+  const taskIndex = taskRecallSync(storage.tasks, memory);
+  const boardStorage = { ...storage, tasks: taskIndex.tasks };
   // Set once the window exists: refreshes open task views after an agent's
   // tools changed its board.
   let tasksChanged: (agentId: string) => void = () => {};
@@ -91,7 +95,7 @@ export function startApp(
       memory: true,
     }),
     host: agentServices({
-      storage,
+      storage: boardStorage,
       runtimes,
       memory,
       tasksChanged: (agentId) => tasksChanged(agentId),
@@ -305,7 +309,7 @@ export function startApp(
       turnChat = chat.turnChat;
       const work = installWorkIpc(
         authorize,
-        storage,
+        boardStorage,
         ready,
         window.webContents,
         { chatBusy: chat.chatBusy, renamed: titleChat.renamed },
@@ -323,6 +327,16 @@ export function startApp(
           .catch(() => undefined);
       };
       archiveDue();
+      // Catches the recall index up with boards changed before this start
+      // (or before tasks were indexed at all).
+      void (async () => {
+        for (let after: string | undefined; ;) {
+          const agents = await storage.registry.list(after, 100);
+          for (const { id } of agents) taskIndex.changed(id);
+          if (agents.length < 100) return;
+          after = agents.at(-1)!.id;
+        }
+      })().catch(() => undefined);
       const archiver = setInterval(archiveDue, 60_000);
       app.once("will-quit", () => clearInterval(archiver));
       installMemoryIpc(

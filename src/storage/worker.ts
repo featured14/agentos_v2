@@ -91,6 +91,7 @@ function start(port: MessagePort) {
         case "task.comment":
         case "task.find":
         case "task.archiveDue":
+        case "task.feed":
           return tasks(request);
         default:
           return registry(request);

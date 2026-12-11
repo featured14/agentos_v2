@@ -536,6 +536,26 @@ export function taskRepository(db: DatabaseSync) {
             )
             .run(request.now).changes,
         );
+      case "task.feed": {
+        const { agentId, since, after, limit } = request;
+        const ids = db
+          .prepare(
+            `SELECT id FROM task_items WHERE agent_id = ?
+            AND (updated_at > ? OR (updated_at = ? AND id > ?))
+            ORDER BY updated_at, id LIMIT ?`,
+          )
+          .all(agentId, since, since, after ?? "", limit);
+        return {
+          projects: db
+            .prepare("SELECT id, archived_at FROM projects WHERE agent_id = ?")
+            .all(agentId)
+            .map((row) => ({
+              id: String(row.id),
+              archived: row.archived_at !== null,
+            })),
+          tasks: ids.map((row) => detail(agentId, String(row.id))!),
+        };
+      }
     }
   }
 

@@ -9,6 +9,7 @@ import {
   taskAuthor,
   taskDetail,
   taskDraft,
+  taskFeed,
   taskFilters,
   taskPatch,
   taskStatus,
@@ -100,6 +101,16 @@ export const taskRequest = z.discriminatedUnion("type", [
     limit: z.number().int().min(1).max(50),
   }),
   z.strictObject({ type: z.literal("task.archiveDue"), now: z.number().int() }),
+  /** The agent's tasks changed at or after `since` (then after task
+   *  `after` at that time), oldest first, with every project's state: the
+   *  memory engine's recall index follows the board with it. */
+  z.strictObject({
+    type: z.literal("task.feed"),
+    agentId,
+    since: z.number().int(),
+    after: z.uuid().optional(),
+    limit: z.number().int().min(1).max(100),
+  }),
 ]);
 export type TaskRequest = z.infer<typeof taskRequest>;
 
@@ -121,6 +132,7 @@ export const taskReplies = {
   "task.comment": orRule(taskDetail),
   "task.find": z.array(task),
   "task.archiveDue": z.number().int().nonnegative(),
+  "task.feed": taskFeed,
 } satisfies Record<TaskRequest["type"], z.ZodType>;
 
 /** A rule the caller broke: its message is safe to show to the user or
