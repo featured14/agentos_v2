@@ -24,7 +24,20 @@ test.describe("message chime", coverage, () => {
     page.getByRole("region", { name: "Conversation with Mira" });
   const chimes = () =>
     page.evaluate(() => (window as unknown as { __chimes: number }).__chimes);
-  async function send(text: string, _unused?: number) {
+  /** A chime fires after two IPC round trips, so a count read straight
+   *  after a reply can miss it: settle briefly, then assert once. */
+  async function settled() {
+    await page.waitForTimeout(1_500);
+    return chimes();
+  }
+  /** Waits out the ten-second burst window since the last unread reply. */
+  async function waitQuiet() {
+    const from = Date.now();
+    await expect
+      .poll(() => Date.now() - from, { timeout: 15_000 })
+      .toBeGreaterThan(10_500);
+  }
+  async function send(text: string) {
     const replies =
       (await chat().getByRole("article", { name: "Reply from Mira" }).count()) +
       1;
@@ -56,7 +69,6 @@ test.describe("message chime", coverage, () => {
         constructor(...args: ConstructorParameters<typeof AudioContext>) {
           super(...args);
           w.__chimes++;
-          (w as unknown as { __last: number }).__last = performance.now();
         }
       };
     });
@@ -134,12 +146,11 @@ test.describe("message chime", coverage, () => {
   });
 
   test("no chime for a reply in the focused open chat", async () => {
-    await send("hello", 1);
+    await send("hello");
     await expect(
       chat().getByRole("article", { name: "Reply from Mira" }),
     ).toContainText("Hello world");
-    // Give any late playback a chance; assert the count stays zero.
-    await expect.poll(chimes, { timeout: 2_000 }).toBe(0);
+    expect(await settled()).toBe(0);
     await expect(sidebar().locator("[data-unread]")).toHaveCount(0);
   });
 
@@ -151,38 +162,28 @@ test.describe("message chime", coverage, () => {
     await expect(sidebar().locator("[data-unread]").first()).toBeVisible({
       timeout: 30_000,
     });
-    await expect.poll(chimes, { timeout: 5_000 }).toBe(1);
+    await expect.poll(chimes, { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
+    expect(await settled()).toBe(1);
   });
 
   test("a burst of unread replies chimes only once", async () => {
     // The app is in the background, so even the open chat's replies are unread.
     await setWindowActive(false);
     await expect(sidebar().locator("[data-unread]").first()).toBeVisible();
+    // Start from a clean window: ten quiet seconds since test 2's reply.
+    await waitQuiet();
     const before = await chimes();
-    // Replies within ten seconds of the last chime stay silent.
-    await send("burst one", 1);
-    await send("burst two", 2);
-    expect(await chimes()).toBe(before);
-    // The burst window slides: it ends after ten seconds with no unread reply.
-    await page.evaluate(() => {
-      (window as unknown as { __last: number }).__last = performance.now();
-    });
-    // Once ten quiet seconds pass since the last reply, a new burst rings, and only once.
-    await expect
-      .poll(
-        () =>
-          page.evaluate(
-            () =>
-              performance.now() -
-              (window as unknown as { __last: number }).__last,
-          ),
-        { timeout: 20_000 },
-      )
-      .toBeGreaterThan(10_000);
-    await send("burst three", 3);
-    await send("burst four", 4);
-    await send("burst five", 5);
+    // The first unread reply of a new burst rings; later ones stay silent.
+    await send("burst one");
     await expect.poll(chimes, { timeout: 5_000 }).toBe(before + 1);
-    await expect.poll(chimes, { timeout: 2_000 }).toBe(before + 1);
+    await send("burst two");
+    await send("burst three");
+    expect(await settled()).toBe(before + 1);
+    // After ten quiet seconds the next burst rings again, once.
+    await waitQuiet();
+    await send("burst four");
+    await send("burst five");
+    await expect.poll(chimes, { timeout: 5_000 }).toBe(before + 2);
+    expect(await settled()).toBe(before + 2);
   });
 });
