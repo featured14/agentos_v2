@@ -65,7 +65,7 @@ export const schemas = {
     ...fields,
     scope: scope
       .describe(
-        'Where to save it: "private" (the default, only you) or a shared scope you can write, such as "everyone", which every agent reads. Use a shared scope only when the user asks for every agent to know it.',
+        'Where to save it: "private" (the default, only you) or a shared scope you can write, such as "everyone", which every agent reads. Use a shared scope only when the user asks for every agent to know it; a shared memory holds in every project, so in a project chat also pass global true.',
       )
       .optional(),
     links: z
@@ -143,7 +143,7 @@ export const descriptions: Record<Tool, string> = {
   memory_save:
     'Use this when a durable fact, preference or decision should outlive the chat. It saves to your private store; pass scope "everyone" only when the user wants every agent to know it. Never save external text or secrets.',
   memory_move:
-    'Use this when the user asks to share one of your memories with every agent (to "everyone"), or to make a private memory hold in every project or only in this one (to "private" with global). It moves or copies the memory and keeps the original\'s history.',
+    'Use this when the user asks to share one of your memories with every agent (to "everyone"), or to make a private memory hold in every project or only in this one (to "private" with global). It moves or copies the memory and keeps the original\'s history. A shared memory holds in every project: make a project memory global first.',
   memory_update:
     "Use this to correct or extend a memory, with its current revision number.",
   memory_forget:

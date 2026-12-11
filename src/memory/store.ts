@@ -320,6 +320,18 @@ export class Store {
     }
   }
 
+  /** Whether the identity may change the entry: it writes the entry's
+   *  store and, in a shared store, it is the operator or the entry's author.
+   *  An agent never rewrites what the user or another agent shared. */
+  private mayChange(who: Identity, memory: Memory) {
+    return (
+      this.scopes(who, true).some((s) => s.scope === memory.scope) &&
+      (memory.scope === "private" ||
+        !!who.operator ||
+        memory.provenance.author === who.agentId)
+    );
+  }
+
   /** Whether the agent used up its saves for this turn or day. The operator
    *  has no quota. */
   private overQuota(who: Identity, quota: DatabaseSync, day: string) {
@@ -615,6 +627,10 @@ export class Store {
         // scheduled or report turn's.
         if (!selected || (scope !== "private" && who.origin !== "user"))
           return { saved: null, refused: "scope_denied" };
+        // A shared memory holds in every project, so from a project chat an
+        // agent must say so (global), rather than leak project knowledge.
+        if (scope !== "private" && who.project && !global && !who.operator)
+          return { saved: null, refused: "project_limited" };
         const refused = refusal({
           title: fields.title,
           content: fields.content,
@@ -639,7 +655,10 @@ export class Store {
         const previous = supersedes ? this.lookup(who, supersedes) : undefined;
         if (
           supersedes &&
-          (!previous || previous.db !== db || !active(previous.memory))
+          (!previous ||
+            previous.db !== db ||
+            !active(previous.memory) ||
+            !this.mayChange(who, previous.memory))
         )
           return { saved: null, refused: "scope_denied" };
         const updated = now(),
@@ -748,10 +767,7 @@ export class Store {
       case "memory_update": {
         const input = schemas.memory_update.parse(args);
         const found = this.lookup(who, input.id);
-        if (
-          !found ||
-          !this.scopes(who, true).some((s) => s.scope === found.memory.scope)
-        )
+        if (!found || !this.mayChange(who, found.memory))
           return { refused: "scope_denied" };
         const { db, memory } = found;
         if (memory.rev !== input.expected_rev)
@@ -770,8 +786,13 @@ export class Store {
         const next = {
           ...memory,
           ...input.patch,
-          ...(input.patch.content !== undefined &&
-            input.patch.content !== memory.content && { shareable: false }),
+          // The operator's shareable approval covers the text it reviewed.
+          ...((["title", "content", "why", "tags", "kind"] as const).some(
+            (field) =>
+              input.patch[field] !== undefined &&
+              JSON.stringify(input.patch[field]) !==
+                JSON.stringify(memory[field]),
+          ) && { shareable: false }),
           updated,
           rev: memory.rev + 1,
           ...(input.reconfirm && { confirmed: updated }),
@@ -789,10 +810,7 @@ export class Store {
       case "memory_forget": {
         const input = schemas.memory_forget.parse(args);
         const found = this.lookup(who, input.id);
-        if (
-          !found ||
-          !this.scopes(who, true).some((s) => s.scope === found.memory.scope)
-        )
+        if (!found || !this.mayChange(who, found.memory))
           return { refused: "scope_denied" };
         const target =
           input.superseded_by && this.lookup(who, input.superseded_by);
@@ -852,6 +870,10 @@ export class Store {
     const target = writable.find((store) => store.scope === input.to);
     if (!target || who.origin !== "user")
       return { moved: null, refused: "scope_denied" };
+    // A shared memory holds in every project. An agent makes a project
+    // memory global first, as its own explicit step.
+    if (target.scope !== "private" && memory.project && !who.operator)
+      return { moved: null, refused: "project_limited" };
     const refused = refusal(input.reason);
     if (refused) return { moved: null, refused };
     // Without a project chat, a private memory can only hold everywhere.
@@ -1161,6 +1183,15 @@ export class Store {
         updated: m.updated,
         confirmed: m.confirmed,
         excerpt: m.content.split(/\s+/).slice(0, 120).join(" "),
+        // Who wrote a shared entry, so the model weighs it accordingly.
+        ...(m.scope !== "private" && {
+          by:
+            m.provenance.author === "user"
+              ? "user"
+              : m.provenance.author === who.agentId
+                ? "you"
+                : "another agent",
+        }),
       };
       const tokens = estimatedTokens(reference([...items, item]));
       if (tokens > 700) continue;

@@ -7,7 +7,13 @@ provenance from the active definition and turn, never from MCP claims.
 Every main agent reads and writes the common shared scope `everyone`, unless
 its definition grants that scope differently; other shared scopes need an
 explicit grant. Only user turns (and the operator) write to a shared scope:
-scheduled and report turns keep to the private store.
+scheduled and report turns keep to the private store. A shared memory holds
+in every project, so a save from a project chat needs `global`, and a
+project-limited memory is made global before it moves to a shared scope. In a
+shared store an agent updates, retires or supersedes only the entries it
+wrote; the operator may change any. Recalled shared entries say who wrote
+them (`by`: user, you or another agent). Any text change clears an entry's
+shareable approval.
 
 `memory_move` changes where a memory lives. An agent moves only its own
 private memories: to a shared scope it may write (a new entry in that store;
