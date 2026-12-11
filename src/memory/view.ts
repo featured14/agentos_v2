@@ -319,6 +319,7 @@ export function shapeReviews(
           title: memory.title,
           content: memory.content,
           ...(memory.why && { why: memory.why }),
+          ...(memory.tags?.length && { tags: memory.tags }),
           kind: memory.kind,
           scope: memory.scope,
           request: review.request,
@@ -332,6 +333,12 @@ export function shapeReviews(
             replaces: {
               id: review.supersedes,
               title: replaced?.title ?? review.supersedes,
+              by:
+                replaced?.provenance.author === "user"
+                  ? "user"
+                  : replaced?.provenance.author === agent.id
+                    ? "self"
+                    : "other",
             },
           }),
           ...(original && { original }),

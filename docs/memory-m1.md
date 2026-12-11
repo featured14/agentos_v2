@@ -35,7 +35,9 @@ while the entry it supersedes is still active at the revision the agent saw
 (`stale_replacement` otherwise), so two corrections never both go live. A
 withdrawn or rejected request stays hidden from other agents. Moving a memory
 whose exact revision the user already approved as a copy only retires the
-original, with no new request. An agent
+original, with no new request. Only the user pins or weights a shared entry (`user_only`
+for an agent's patch to its request), and the approval card shows the tags, so
+nothing the user did not see goes live. An agent
 cannot edit a shared entry other agents already read
 (`approval_required`): it saves a replacement with `supersedes`, which may
 name any active entry of that store, for the user to approve. On the agent's

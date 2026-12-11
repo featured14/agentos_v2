@@ -109,6 +109,7 @@ const refusals: Record<string, string> = {
   not_active: "Only active memories can move.",
   duplicate: "The target already has a memory with the same content.",
   approval_required: "Agents change shared memories only with your approval.",
+  user_only: "Only you can pin or weight a shared memory.",
 };
 
 /** Records the user's decision on a share request. */

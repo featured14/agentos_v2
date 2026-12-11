@@ -91,10 +91,21 @@ export function ShareReviewCard({
             Why: {review.why}
           </p>
         )}
+        {review.tags && (
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+            Tags: {review.tags.join(", ")}
+          </p>
+        )}
         <p className="text-xs text-muted-foreground">
           {kindLabel(review.kind)}
           {review.replaces &&
-            ` · Replaces “${review.replaces.title}” on approval`}
+            ` · Replaces ${
+              review.replaces.by === "user"
+                ? "your memory"
+                : review.replaces.by === "self"
+                  ? `${review.author}'s memory`
+                  : "another agent's memory"
+            } “${review.replaces.title}” on approval`}
         </p>
       </div>
       {state === "pending" ? (

@@ -14,8 +14,9 @@ typed shell IPC and never opens a memory database.
   `memory_proposals`, which stays empty until distillation lands. Pending
   entries also appear in Memories under the "Waiting for approval" status.
 - The chat: when an agent asks to share a memory (a shared save, move or
-  copy), an approval card follows that reply, with the memory's text, the
-  asking agent and Approve and Reject. The card keeps its outcome (approved,
+  copy), an approval card follows that reply, with the memory's text, why,
+  tags and what it would replace (and whose that is), the asking agent and
+  Approve and Reject. The card keeps its outcome (approved,
   rejected or withdrawn) across restarts; the text shows as plain text.
 - The agent page: **Projects**, **Tasks**, **Memory** and **Overview** tabs
   under the agent's name, with no breadcrumbs. The Memory tab shows the agent's

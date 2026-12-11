@@ -168,7 +168,13 @@ export interface ShareReview {
   requested: string;
   decided?: string;
   /** The shared memory it would replace, on approval. */
-  replaces?: { id: string; title: string };
+  replaces?: {
+    id: string;
+    title: string;
+    /** Whose memory it is: "user", the asking agent ("self") or another. */
+    by: "user" | "self" | "other";
+  };
+  tags?: string[];
   /** After an approved move: the private original was retired with a
    *  pointer, or kept because the agent changed it after asking. */
   original?: "retired" | "kept";

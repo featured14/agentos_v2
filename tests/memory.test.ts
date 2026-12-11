@@ -612,6 +612,16 @@ describe("memory", () => {
         change_note: "refine",
       }),
     ).toMatchObject({ updated: { rev: 2, status: "pending" }, pending: true });
+    // Ranking weight is the user's to set: the card doesn't show it.
+    for (const patch of [{ pinned: true }, { importance: 1 }])
+      expect(
+        await store.tool(nico, "memory_update", {
+          id: fromNico.id,
+          expected_rev: 2,
+          patch,
+          change_note: "boost",
+        }),
+      ).toEqual({ refused: "user_only" });
     const nicoOperator = { ...nico, operator: true };
     expect(store.review(nicoOperator, fromNico.id, 1, "approve")).toEqual({
       refused: "stale_revision",

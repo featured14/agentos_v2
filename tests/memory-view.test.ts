@@ -281,7 +281,7 @@ describe("share review shaping", () => {
         author: "Mira",
         turnId: "t2",
         requested: requested(2),
-        replaces: { id: "mem-00000009", title: "Old rule" },
+        replaces: { id: "mem-00000009", title: "Old rule", by: "user" },
       } satisfies ShareReview,
     ]);
     expect(

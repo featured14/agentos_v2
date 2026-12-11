@@ -839,6 +839,14 @@ export class Store {
             refused: "approval_required",
             hint: `Save the corrected memory with memory_save (scope "${memory.scope}", supersedes "${memory.id}"); it replaces this one once the user approves it.`,
           };
+        // Ranking weight in a shared store is the user's to set: the
+        // approval card shows the text and tags, not these.
+        if (
+          pending &&
+          (input.patch.pinned !== undefined ||
+            input.patch.importance !== undefined)
+        )
+          return { refused: "user_only" };
         if (memory.rev !== input.expected_rev)
           return {
             refused: "stale_revision",
