@@ -1095,6 +1095,8 @@ export class Store {
         valid_to: undefined,
         superseded_by: undefined,
         status: pending ? "pending" : "active",
+        // Ranking weight in a shared store is the user's to set, as on save.
+        ...(pending && { pinned: false, importance: 0.5 }),
         review: pending
           ? {
               request: input.copy ? "copy" : "move",
@@ -1232,7 +1234,7 @@ export class Store {
 
   /** Retires the private original of an approved move, unless it changed
    *  after the request: then the agent's newer text stays. */
-  private finishMove(who: Identity, shared: Memory) {
+  private finishMove(who: Identity, shared: Memory, actor: Identity = who) {
     const source = shared.review?.request === "move" && shared.review.source;
     if (!source || !active(shared)) return {};
     const original = this.lookup(who, source.id);
@@ -1247,7 +1249,7 @@ export class Store {
       this.retire(
         original.db,
         original.memory,
-        who,
+        actor,
         "Moved to " + shared.scope + ": approved by the user",
         false,
         shared.id,
@@ -1291,7 +1293,8 @@ export class Store {
           .all(since)) {
           const shared = JSON.parse(String(row.data)) as Memory;
           if (shared.provenance.author === who.agentId)
-            this.finishMove(self, shared);
+            // Found as the operator, recorded as the agent's own step.
+            this.finishMove(self, shared, who);
         }
   }
 

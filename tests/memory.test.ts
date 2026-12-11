@@ -863,6 +863,27 @@ describe("memory", () => {
     ).toMatchObject({
       memories: [{ status: "obsolete", superseded_by: asked.moved.id }],
     });
+    expect(
+      store.revisions({ ...mira, operator: true }, own.id)[0],
+    ).toMatchObject({ provenance: { author: mira.agentId } });
+  });
+
+  it("never carries a private pin or weight into a shared request", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const own = await save(store, mira);
+    await store.tool(mira, "memory_update", {
+      id: own.id,
+      expected_rev: 1,
+      patch: { pinned: true, importance: 1 },
+      change_note: "boost",
+    });
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: own.id,
+        to: "everyone",
+        reason: "share",
+      }),
+    ).toMatchObject({ moved: { pinned: false, importance: 0.5 } });
   });
 
   it("moves after an approved copy without asking again", async () => {
