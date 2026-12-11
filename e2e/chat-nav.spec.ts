@@ -117,6 +117,11 @@ test.describe("chat and project navigation", coverage, () => {
     chat().getByRole("button", { name: /^Project: .*\. Switch project$/ });
   const sidebarChat = (name: string | RegExp) =>
     projects().getByRole("button", { name });
+  /** An untitled chat in General's list (not the sidebar's New chat). */
+  const emptyChat = () =>
+    projects()
+      .locator('[data-project="General"]')
+      .getByRole("button", { name: "New chat", exact: true });
   const agentButton = () =>
     sidebar().getByRole("button", { name: "Open Mira" });
   const chats = () =>
@@ -226,15 +231,15 @@ test.describe("chat and project navigation", coverage, () => {
   test("a new chat left without a message is removed", async () => {
     const before = (await chats()).length;
     await chat().getByRole("button", { name: "New chat in General" }).click();
-    await expect(sidebarChat("New chat")).toBeVisible();
+    await expect(emptyChat()).toBeVisible();
     await expect.poll(async () => (await chats()).length).toBe(before + 1);
     await capture(app, "03-empty-new-chat");
     await sidebarChat("Garden ideas").click();
-    await expect(sidebarChat("New chat")).toHaveCount(0);
+    await expect(emptyChat()).toHaveCount(0);
     await expect.poll(async () => (await chats()).length).toBe(before);
     // Leaving the agent removes it too; chats with messages stay.
     await chat().getByRole("button", { name: "New chat in General" }).click();
-    await expect(sidebarChat("New chat")).toBeVisible();
+    await expect(emptyChat()).toBeVisible();
     await sidebar().getByRole("button", { name: "Settings" }).click();
     await expect.poll(async () => (await chats()).length).toBe(before);
     await agentButton().click();
