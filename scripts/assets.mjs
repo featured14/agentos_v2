@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import {
   copyFile,
-  cp,
   mkdir,
   readFile,
   readdir,
@@ -10,21 +9,22 @@ import {
 } from "node:fs/promises";
 import { basename, dirname, join, relative } from "node:path";
 
-// Copies build assets so that builds running at the same time in one checkout
-// neither fail nor expose a half-copied file (as compileNative does for the
-// native helpers): every copy goes to a unique temp name next to the target
-// and is renamed into place in one step.
+// Writes build outputs so that builds running at the same time in one
+// checkout neither fail nor expose a missing or half-written file (as
+// compileNative does for the native helpers): each file is written to a
+// unique temp name next to it and renamed over the old one in one step.
 
-const tempName = (target, kind) =>
+export const tempName = (target) =>
   join(
     dirname(target),
-    `.${basename(target)}.${process.pid}-${randomBytes(4).toString("hex")}.${kind}`,
+    `.${basename(target)}.${process.pid}-${randomBytes(4).toString("hex")}.tmp`,
   );
+const isTemp = (name) => /^\..+\.\d+-[0-9a-f]{8}\.tmp$/.test(name);
 
 // Copies one file to `target`, replacing it atomically.
 export async function replaceFile(source, target) {
   await mkdir(dirname(target), { recursive: true });
-  const temp = tempName(target, "tmp");
+  const temp = tempName(target);
   try {
     await copyFile(source, temp);
     await rename(temp, target);
@@ -33,68 +33,52 @@ export async function replaceFile(source, target) {
   }
 }
 
-// Makes `target` an exact copy of the `source` folder (replaced, not merged,
-// so a file removed from the sources leaves the build). A target that already
-// matches is left alone, so concurrent builds of one checkout don't touch it.
-// Otherwise the copy is renamed into place; a folder can't be renamed over a
-// non-empty one, so a stale target is first renamed aside and then removed.
+// Makes the `target` folder an exact copy of the `source` folder. The folder
+// itself stays in place and each file in it is replaced atomically, so a
+// reader always finds every source file, old or new, even while another
+// build replaces it. Files that already match are not touched. Files the
+// sources no longer have are removed afterwards (replaced, not merged).
 export async function replaceDir(source, target) {
-  if (await sameTree(source, target)) return;
-  await mkdir(dirname(target), { recursive: true });
-  const temp = tempName(target, "tmp");
-  try {
-    await cp(source, temp, { recursive: true });
-    for (let attempt = 1; ; attempt++) {
-      try {
-        await rename(temp, target);
-        return;
-      } catch (error) {
-        if (!["EEXIST", "ENOTEMPTY"].includes(error.code)) throw error;
+  const files = (
+    await readdir(source, { recursive: true, withFileTypes: true })
+  )
+    .filter((entry) => entry.isFile())
+    .map((entry) => relative(source, join(entry.parentPath, entry.name)));
+  await mkdir(target, { recursive: true });
+  for (const file of files) {
+    const from = join(source, file);
+    const to = join(target, file);
+    if (!(await sameFile(from, to))) await replaceFile(from, to);
+  }
+  const keep = new Set();
+  for (const file of files)
+    for (let path = file; path !== "."; path = dirname(path)) keep.add(path);
+  // Retried because another build may remove a stale folder mid-walk.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const entries = await readdir(target, {
+        recursive: true,
+        withFileTypes: true,
+      });
+      for (const entry of entries) {
+        const path = relative(target, join(entry.parentPath, entry.name));
+        // Another build's temp files are its own to rename or remove.
+        if (keep.has(path) || isTemp(entry.name)) continue;
+        await rm(join(target, path), { recursive: true, force: true });
       }
-      // Another build put its copy in place first.
-      if (await sameTree(temp, target)) return;
-      if (attempt === 10)
-        throw new Error(`could not replace ${target}: it keeps changing`);
-      const old = tempName(target, "old");
-      try {
-        await rename(target, old);
-      } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-      }
-      await rm(old, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (error.code !== "ENOENT" || attempt === 3) throw error;
     }
-  } finally {
-    await rm(temp, { recursive: true, force: true });
   }
 }
 
-// Whether two folders hold the same files with the same contents. A missing
-// folder, or one that disappears while being compared, matches nothing.
-async function sameTree(a, b) {
-  const list = async (dir) =>
-    (await readdir(dir, { recursive: true, withFileTypes: true }))
-      .map((entry) => ({
-        path: relative(dir, join(entry.parentPath, entry.name)),
-        file: entry.isFile(),
-      }))
-      .sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+async function sameFile(a, b) {
   try {
-    const [left, right] = await Promise.all([list(a), list(b)]);
-    if (left.length !== right.length) return false;
-    for (let i = 0; i < left.length; i++) {
-      const [x, y] = [left[i], right[i]];
-      if (x.path !== y.path || x.file !== y.file) return false;
-      if (!x.file) continue;
-      const [bx, by] = await Promise.all([
-        readFile(join(a, x.path)),
-        readFile(join(b, y.path)),
-      ]);
-      if (!bx.equals(by)) return false;
-    }
-    return true;
+    const [x, y] = await Promise.all([readFile(a), readFile(b)]);
+    return x.equals(y);
   } catch (error) {
-    // Missing, or renamed aside by another build while being compared.
-    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    if (["ENOENT", "EISDIR", "ENOTDIR"].includes(error.code)) return false;
     throw error;
   }
 }

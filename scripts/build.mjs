@@ -3,7 +3,8 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { replaceDir, replaceFile } from "./assets.mjs";
+import { rename, rm } from "node:fs/promises";
+import { replaceDir, replaceFile, tempName } from "./assets.mjs";
 import { compileNative } from "./native.mjs";
 
 await build({
@@ -86,14 +87,21 @@ const tailwindCli = join(
   ),
   "dist/index.mjs",
 );
-await promisify(execFile)(process.execPath, [
-  tailwindCli,
-  "--input",
-  "src/renderer/shadcn.css",
-  "--output",
-  "out/renderer/index.css",
-  "--minify",
-]);
+// Written to a temp file and renamed, like the copied assets.
+const css = tempName("out/renderer/index.css");
+try {
+  await promisify(execFile)(process.execPath, [
+    tailwindCli,
+    "--input",
+    "src/renderer/shadcn.css",
+    "--output",
+    css,
+    "--minify",
+  ]);
+  await rename(css, "out/renderer/index.css");
+} finally {
+  await rm(css, { force: true });
+}
 
 // Native helpers: recompiled by every build and replaced atomically
 // (see scripts/native.mjs).
