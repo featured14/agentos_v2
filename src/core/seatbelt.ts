@@ -32,6 +32,9 @@ type Policy = {
   bridgeFiles?: string[];
   writeProtectedRoots: string[];
   privateRoots: string[];
+  /** Private folders this run may read but not change (reopened for reads
+   *  inside the protected app data, then write-denied). */
+  readOnlyPrivateRoots?: string[];
   runtimeBin: string;
   // Read-only package folder of the runtime program (its helpers, bundled
   // tools and resources). Reopened even inside a protected folder.
@@ -98,6 +101,7 @@ export function seatbeltProfile(policy: Policy) {
     ...toolchains,
     ...policy.grants.map(({ path }) => path),
     ...policy.privateRoots,
+    ...(policy.readOnlyPrivateRoots ?? []),
     ...runtime,
     ...(policy.bridgeFiles ?? []),
   ];
@@ -169,11 +173,17 @@ export function seatbeltProfile(policy: Policy) {
       ...devices.map(lit),
     ]),
     ...rule("allow", "file-read* file-write*", policy.privateRoots.map(sub)),
+    ...rule(
+      "allow",
+      "file-read*",
+      (policy.readOnlyPrivateRoots ?? []).map(sub),
+    ),
     ...rule("allow", "file-write-data", [lit("/dev/null")]),
     ...rule("deny", "file-write* file-link", [
       ...toolchains.map(sub),
       ...policy.writeProtectedRoots.map(sub),
       ...policy.privateRoots.map(lit),
+      ...(policy.readOnlyPrivateRoots ?? []).map(sub),
       ...runtime.map(sub),
       ...(policy.bridgeFiles ?? []).map(lit),
       // Any path component ending in ".git": the .git directory or pointer of
@@ -481,9 +491,6 @@ export function seatbeltLauncher(
       fullAccess: turn.fullAccess,
       grants: [
         ...grants,
-        ...(turn.readOnlyHome
-          ? [{ path: agentHome, mode: "read" as const }]
-          : []),
         ...[...dependencies, ...git].map((path) => ({
           path,
           mode: "read" as const,
@@ -521,6 +528,7 @@ export function seatbeltLauncher(
         ...git,
       ],
       privateRoots,
+      ...(turn.readOnlyHome && { readOnlyPrivateRoots: [agentHome] }),
       runtimeBin: bin,
       runtimePackage: runtimeRoot,
     });
