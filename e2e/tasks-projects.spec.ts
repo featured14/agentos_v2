@@ -637,7 +637,7 @@ test.describe("tasks and projects", coverage, () => {
     await tab("Tasks").click();
     // A title with one token longer than a lane stays inside its card.
     const long =
-      "Check tasks-view-board-lane-minimum-width-and-overflow-wrapping";
+      "Check boardlaneminimumwidthandoverflowwrappingwithoutanybreakopportunity";
     await page.getByRole("button", { name: "New idea" }).click();
     const create = page.getByRole("dialog", { name: "New idea" });
     await create.getByLabel("Title").fill(long);
