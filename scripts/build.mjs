@@ -1,7 +1,7 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFile, cp } from "node:fs/promises";
+import { copyFile, cp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { compileNative } from "./native.mjs";
@@ -75,6 +75,8 @@ await build({
 });
 await copyFile("src/renderer/index.html", "out/renderer/index.html");
 // The bundled fonts and their OFL licences, loaded by index.css as ./fonts/*.
+// Replaced, not merged, so a font removed from the sources leaves the build.
+await rm("out/renderer/fonts", { recursive: true, force: true });
 await cp("src/renderer/assets/fonts", "out/renderer/fonts", {
   recursive: true,
 });

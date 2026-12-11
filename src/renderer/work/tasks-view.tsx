@@ -613,7 +613,7 @@ function ArchiveList({
                 <span className="flex shrink-0 flex-col items-end gap-1">
                   <StatusBadge status={task.status} />
                   {archivedOn !== null && (
-                    <span className="text-xs text-muted-foreground">
+                    <span className="text-xs text-muted-foreground tabular-nums">
                       {dateText.format(archivedOn)}
                     </span>
                   )}

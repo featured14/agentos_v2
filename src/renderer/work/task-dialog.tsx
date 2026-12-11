@@ -78,6 +78,7 @@ function LinkFields({
           <Input
             id={id}
             aria-describedby={describedBy}
+            className={key === "branch" ? "font-mono" : undefined}
             maxLength={500}
             disabled={disabled}
             value={form[key]}
@@ -332,7 +333,15 @@ export function TaskDialog({
   return (
     <Modal
       wide
-      title={task ? `#${task.number} ${task.title}` : "Task"}
+      title={
+        task ? (
+          <>
+            <span className="tabular-nums">#{task.number}</span> {task.title}
+          </>
+        ) : (
+          "Task"
+        )
+      }
       kicker={kicker}
       close={close}
     >

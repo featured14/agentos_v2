@@ -87,7 +87,7 @@ export function ShareReviewCard({
           {review.content}
         </p>
         {review.why && (
-          <p className="text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="font-read text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
             Why: {review.why}
           </p>
         )}

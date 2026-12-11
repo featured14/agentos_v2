@@ -403,7 +403,9 @@ export function MemoryDetail({
           {memory.why && (
             <div className="rounded-lg border px-3 py-2">
               <h3 className="text-sm">Why it matters</h3>
-              <p className="text-sm text-muted-foreground">{memory.why}</p>
+              <p className="font-read text-sm text-muted-foreground">
+                {memory.why}
+              </p>
             </div>
           )}
           {editable && mode === "view" && (
