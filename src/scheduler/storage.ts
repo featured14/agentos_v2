@@ -264,7 +264,12 @@ export const scheduleReplies = {
     z.null(),
   ]),
   "schedule.release": ok,
-  "schedule.deliver": ok,
+  /** Whether it may happen now; a refusal may come with events (a chain
+   *  that reached its deadline while the agent was being opened). */
+  "schedule.deliver": z.strictObject({
+    ok: z.boolean(),
+    events: z.array(scheduleEvent).max(10),
+  }),
   "schedule.finish": changes,
   "schedule.unblock": z.number().int().nonnegative(),
   "schedule.nextWake": epoch.nullable(),

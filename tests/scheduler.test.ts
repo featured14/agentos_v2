@@ -896,7 +896,7 @@ describe("review fixes", () => {
       fallback: null,
       now: t0 + 12 * minute,
     });
-    expect(delivered).toBe(false);
+    expect(delivered).toMatchObject({ ok: false });
     expect(w.runs()).toMatchObject([{ state: "skipped", reason: "expired" }]);
   });
 
@@ -1018,7 +1018,7 @@ describe("the last barrier", () => {
     expect(
       await engine!.ui({ kind: "cancel", agentId: a.agentId, scheduleId }),
     ).toBe(true);
-    expect(deliver(w.clock.now)).toBe(false);
+    expect(deliver(w.clock.now)).toMatchObject({ ok: false });
     expect(w.runs()).toMatchObject([{ state: "cancelled" }]);
     expect(starts().wakeStarts).toBe(0);
   });
@@ -1031,7 +1031,10 @@ describe("the last barrier", () => {
       },
       5 * minute,
     );
-    expect(deliver(t0 + 7 * minute)).toBe(false);
+    expect(deliver(t0 + 7 * minute)).toMatchObject({
+      ok: false,
+      events: [{ type: "schedule.chain.stopped", chatId: expect.any(String) }],
+    });
     expect(db.prepare("SELECT state FROM schedule_chains").get()!.state).toBe(
       "deadline",
     );
@@ -1050,7 +1053,7 @@ describe("the last barrier", () => {
       expiryMinutes: 1,
       when: { inMinutes: 10 },
     });
-    expect(deliver(t0 + 12 * minute)).toBe(false);
+    expect(deliver(t0 + 12 * minute)).toMatchObject({ ok: false });
     expect(starts().wakeStarts).toBe(0);
   });
 });

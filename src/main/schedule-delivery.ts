@@ -79,8 +79,8 @@ export function scheduleDelivery(deps: {
       const target = await chatFor(run).catch(() => undefined);
       if (!target) return "unavailable";
       const { chatId, newChat, fallback } = target;
-      const record = (turnId: string | null) =>
-        storage.schedule({
+      const record = async (turnId: string | null) => {
+        const { ok, events } = await storage.schedule({
           type: "schedule.deliver",
           agentId: run.agentId,
           runId: run.runId,
@@ -90,6 +90,16 @@ export function scheduleDelivery(deps: {
           fallback,
           now: Date.now(),
         });
+        // A refusal can stop a chain: its notice reaches open chats.
+        if (events.length) {
+          publish(events);
+          deps.changed(
+            run.agentId,
+            events.flatMap((event) => (event.chatId ? [event.chatId] : [])),
+          );
+        }
+        return ok;
+      };
       const base = {
         agentId: run.agentId,
         scheduleId: run.scheduleId,

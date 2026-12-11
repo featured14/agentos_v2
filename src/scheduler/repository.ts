@@ -1230,6 +1230,7 @@ export function scheduleRepository(db: DatabaseSync) {
 
   function deliver(request: Request<"schedule.deliver">) {
     const { agentId, runId, chatId, now } = request;
+    const refused = { ok: false, events: [] as ScheduleEvent[] };
     return transaction(db, () => {
       const run = db
         .prepare(
@@ -1244,7 +1245,7 @@ export function scheduleRepository(db: DatabaseSync) {
             AND r.turn_id IS NULL`,
         )
         .get(runId, agentId);
-      if (!run) return false;
+      if (!run) return refused;
       // The last barrier before the card or the turn: a run whose schedule
       // was cancelled, paused or archived, or whose expiry passed while the
       // agent was being opened, does not happen.
@@ -1256,8 +1257,8 @@ export function scheduleRepository(db: DatabaseSync) {
         run.chain_state === "active" &&
         Number(run.chain_deadline) <= now
       ) {
-        stopChain(String(run.chain_id), "deadline", now);
-        return false;
+        const stopped = stopChain(String(run.chain_id), "deadline", now);
+        return { ok: false, events: stopped ? [stopped] : [] };
       }
       const stopped =
         run.schedule_state === "cancelled" ||
@@ -1283,13 +1284,13 @@ export function scheduleRepository(db: DatabaseSync) {
           target.afterRow,
           runId,
         );
-        return false;
+        return refused;
       }
-      if (run.paused_at !== null || run.archived_at !== null) return false;
+      if (run.paused_at !== null || run.archived_at !== null) return refused;
       const chat = db
         .prepare("SELECT 1 FROM runtime_chats WHERE id = ? AND agent_id = ?")
         .get(chatId, agentId);
-      if (!chat) return false;
+      if (!chat) return refused;
       const afterRow = num(
         db
           .prepare(
@@ -1317,7 +1318,7 @@ export function scheduleRepository(db: DatabaseSync) {
         db.prepare(
           "UPDATE schedule_items SET chat_id = ?, updated_at = ? WHERE id = ? AND chat_id IS NOT NULL",
         ).run(chatId, now, String(run.schedule_id));
-      return true;
+      return { ok: true, events: [] };
     });
   }
 

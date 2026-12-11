@@ -6,6 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentServices } from "../src/main/agent-services";
 import { NotificationEvents } from "../src/main/notification-events";
+import { scheduleDelivery } from "../src/main/schedule-delivery";
 import { loadScheduler } from "../src/scheduler/module";
 import type { DueRun } from "../src/scheduler/storage";
 import { loadStorage } from "../src/storage/module";
@@ -220,6 +221,59 @@ describe("wake-up turns in the kernel", () => {
     running = { chatId: running.chatId, turnId: running.turnId };
     await serve(agentId, { type: "memory.log", who });
     expect(logged.map((entry) => entry.origin)).toEqual(["system", "user"]);
+  });
+});
+
+describe("delivery", () => {
+  it("publishes a chain stop found at the last barrier and refreshes its chat", async () => {
+    const events = new NotificationEvents();
+    const seen: string[] = [];
+    events.subscribe((event) => seen.push(event.type));
+    const changed: string[][] = [];
+    const agentId = randomUUID();
+    const chatId = randomUUID();
+    const projectId = randomUUID();
+    const stop = {
+      type: "schedule.chain.stopped" as const,
+      agentId,
+      scheduleId: randomUUID(),
+      runId: "s:stop",
+      chatId,
+      at: 1,
+    };
+    const delivery = scheduleDelivery({
+      storage: {
+        chats: {
+          info: async () => ({ project: { id: projectId } }),
+        },
+        schedule: async () => ({ ok: false, events: [stop] }),
+      } as never,
+      chat: {
+        turnInfo: () => undefined,
+        startWake: async (wake: {
+          started(turnId: string): Promise<boolean>;
+        }) => ((await wake.started(randomUUID())) ? "started" : "unavailable"),
+      } as never,
+      notifications: events,
+      changed: (_agent, chats) => changed.push(chats),
+    });
+    const status = await delivery.deliver({
+      runId: "s:1",
+      agentId,
+      scheduleId: stop.scheduleId,
+      action: "wake",
+      kind: "planned",
+      plannedAt: 1,
+      late: false,
+      payload: "Check",
+      title: "Check",
+      projectId,
+      chatId,
+      chain: { id: randomUUID(), hop: 2, maxHops: 30, deadline: 1 },
+    });
+    expect(status).toBe("unavailable");
+    expect(seen).toEqual(["schedule.chain.stopped"]);
+    expect(changed).toContainEqual([chatId]);
   });
 });
 
