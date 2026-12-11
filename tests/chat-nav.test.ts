@@ -371,6 +371,12 @@ describe("chatTitler", () => {
     "token = `abcd1234efgh5678ijkl` for the API",
     'api_key: "abcd1234efgh5678ijkl" for the API',
     "Authorization: Basic abcd1234efgh5678ijkl please",
+    "Authorization: ``Bearer abcd1234efgh5678ijkl`` call the API",
+    "`Authorization`: Bearer abcd1234efgh5678ijkl call the API",
+    "`authorization`: `Bearer abcd1234efgh5678ijkl` call the API",
+    "`token`=``abcd1234efgh5678ijkl`` for the API",
+    '"password": "abcd1234efgh5678ijkl" for the API',
+    "Authorization:\tBearer abcd1234efgh5678ijkl",
   ])("redacts the whole credential in %j", async (prompt) => {
     const { titles, generate, titler } = setup(undefined);
     await titler.title("agent", "chat", prompt);
