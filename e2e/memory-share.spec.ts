@@ -109,13 +109,20 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
       agentId,
     );
   async function send(tool: string, args: object) {
+    const replies = chat().getByRole("article", { name: "Reply from Mira" });
+    const before = await replies.count();
     await chat()
       .getByRole("textbox", { name: "Message Mira" })
       .fill(`task-tool ${tool} ${JSON.stringify(args)}`);
     await chat().getByRole("button", { name: "Send message" }).click();
+    // Wait for this turn's own reply, not the previous one.
+    await expect(replies).toHaveCount(before + 1);
+    await expect(replies.last()).toContainText("Hello world", {
+      timeout: 30_000,
+    });
     await expect(
-      chat().getByRole("article", { name: "Reply from Mira" }).last(),
-    ).toContainText("Hello world", { timeout: 30_000 });
+      chat().getByRole("button", { name: "Stop reply" }),
+    ).toHaveCount(0, { timeout: 30_000 });
     await expect(chat().getByRole("alert")).toHaveCount(0);
   }
   async function openChat() {
