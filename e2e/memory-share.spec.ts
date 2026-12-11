@@ -190,8 +190,6 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
       content: "Releases go out on Tuesdays.",
       kind: "fact",
       global: true,
-      // The host's embedder may find the earlier short convention close.
-      allow_duplicate: true,
     });
     const original = (await library()).memories.find(
       (m) => m.title === "Release days",
