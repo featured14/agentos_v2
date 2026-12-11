@@ -164,6 +164,7 @@ describe("tool-use preamble", () => {
         "- Call `now` instead of running `date` or trusting a date already in your system prompt.",
         "- Call `memory_search` instead of grepping files for past decisions or preferences.",
         "- Call `history_search` instead of searching transcript or log files.",
+        '- Saving a memory: choose the scope each time. "everyone" (shared): facts about the user, their preferences, how AgentOS works, conventions all agents need. "private": your own project work. Don\'t default to private; when unsure about something general, propose shared (the user approves it).',
         "</agentos_tools>",
         "",
         "",
@@ -201,10 +202,11 @@ describe("tool-use preamble", () => {
   it("stays within its token budget and every tool says when to use it", () => {
     const catalogue = full();
     const context = { who: who(), families: memoryOn };
-    // Sent on every turn: keep it under ~150 tokens (bytes / 3, as recall).
+    // Sent on every turn: keep it under ~250 tokens (bytes / 3, as recall),
+    // with the memory scope guidance.
     expect(
       Buffer.byteLength(catalogue.preamble(context)) / 3,
-    ).toBeLessThanOrEqual(150);
+    ).toBeLessThanOrEqual(250);
     for (const { name, description } of catalogue.list(context))
       expect(description, name).toMatch(/^(Use this|Read )/);
     expect(

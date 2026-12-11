@@ -82,14 +82,19 @@ function Row({
             {ownerLabel(memory, agents)}
           </span>
           {memory.status === "obsolete" && <Tag tone="warn">Obsolete</Tag>}
+          {memory.status === "pending" && (
+            <Tag tone="warn">Waiting for approval</Tag>
+          )}
           {memory.pinned && <Tag tone="solid">Pinned</Tag>}
         </span>
         <span className="text-xs text-muted-foreground">
           {memory.status === "obsolete"
             ? "No longer recalled"
-            : `Recalled ${memory.recalled.count} · ${memory.links.length} ${
-                memory.links.length === 1 ? "link" : "links"
-              } · Confirmed ${shortDate(memory.confirmed)}`}
+            : memory.status === "pending"
+              ? "Not recalled until you approve it in the Inbox"
+              : `Recalled ${memory.recalled.count} · ${memory.links.length} ${
+                  memory.links.length === 1 ? "link" : "links"
+                } · Confirmed ${shortDate(memory.confirmed)}`}
         </span>
         {why && (
           <span className="text-xs text-primary">

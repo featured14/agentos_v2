@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
+  memoryReviewResult,
   memoryWriteResult,
   type MemoryActivity,
   type MemoryKind,
   type MemoryRecord,
   type MemoryViewRequest,
+  type ShareReview,
   type MemoryViewResponse,
 } from "../../shared/memory";
 
@@ -106,7 +108,44 @@ const refusals: Record<string, string> = {
   invalid_replacement: "Pick an active replacement from the same store.",
   not_active: "Only active memories can move.",
   duplicate: "The target already has a memory with the same content.",
+  approval_required: "Agents change shared memories only with your approval.",
 };
+
+/** Records the user's decision on a share request. */
+export async function reviewShare(
+  review: Pick<ShareReview, "agentId" | "id" | "rev">,
+  decision: "approve" | "reject",
+): Promise<
+  { ok: true; state: ShareReview["state"] } | { ok: false; message: string }
+> {
+  try {
+    const result = memoryReviewResult.parse(
+      await window.shell.memory({
+        kind: "review",
+        agentId: review.agentId,
+        id: review.id,
+        rev: review.rev,
+        decision,
+      }),
+    );
+    if (result.refused === "decided" && result.state)
+      return { ok: true, state: result.state };
+    if (result.refused || !result.state)
+      return {
+        ok: false,
+        message:
+          result.refused === "stale_revision"
+            ? "The agent changed this memory since you looked. Review the new text."
+            : "This share request is no longer open.",
+      };
+    return { ok: true, state: result.state };
+  } catch {
+    return {
+      ok: false,
+      message: "The memory engine could not record the decision.",
+    };
+  }
+}
 
 async function write(
   agentId: string,

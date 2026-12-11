@@ -86,6 +86,12 @@ async function save(store: Store, who: Identity, args: unknown = entry) {
     throw new Error("Save failed");
   return result.saved;
 }
+/** The user approves an agent's share request at its current revision. */
+function approve(store: Store, who: Identity, id: string) {
+  const operator: Identity = { ...who, operator: true, project: undefined };
+  const rev = store.list(operator).find((memory) => memory.id === id)?.rev;
+  return store.review(operator, id, rev ?? 0, "approve");
+}
 
 describe("memory", () => {
   let path: string, store: Store;
@@ -356,13 +362,56 @@ describe("memory", () => {
       to: "everyone",
       reason: "Bogdan asked that every agent knows it",
     });
+    // The shared copy waits for the user's approval; the original stays.
     expect(result).toMatchObject({
-      moved: { scope: "everyone", rev: 1, shareable: false, links: [] },
-      retired: own.id,
+      moved: {
+        scope: "everyone",
+        rev: 1,
+        status: "pending",
+        shareable: false,
+        links: [],
+        review: { request: "move", source: { id: own.id, rev: 2 } },
+      },
+      pending: true,
     });
+    expect(result).not.toHaveProperty("retired");
     const moved = (result as { moved: { id: string; project?: string } }).moved;
     expect(moved.id).not.toBe(own.id);
     expect(moved.project).toBeUndefined();
+    // Until then no other agent finds it, by search, get or recall.
+    expect(
+      await store.tool(nico, "memory_search", {
+        query: "task numbers project",
+        status: "any",
+      }),
+    ).toMatchObject({ hits: [] });
+    expect(await store.tool(nico, "memory_get", { ids: [moved.id] })).toEqual({
+      memories: [],
+    });
+    expect(
+      (await store.recall(nico, "task numbers count per agent", "")).injected,
+    ).toEqual([]);
+    expect(
+      await store.tool(mira, "memory_get", { ids: [own.id] }),
+    ).toMatchObject({ memories: [{ status: "active", rev: 2 }] });
+    // Asking again returns the same request.
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: own.id,
+        to: "everyone",
+        reason: "Bogdan asked that every agent knows it",
+      }),
+    ).toMatchObject({
+      moved: { id: moved.id },
+      pending: true,
+      unchanged: true,
+    });
+    expect(approve(store, mira, moved.id)).toEqual({
+      state: "approved",
+      retired: own.id,
+    });
+    // Approving again changes nothing.
+    expect(approve(store, mira, moved.id)).toEqual({ state: "approved" });
     // Another agent sees the moved entry, in any project, but not the original.
     expect(
       await store.tool({ ...nico, project: randomUUID() }, "memory_search", {
@@ -384,11 +433,16 @@ describe("memory", () => {
         .revisions(operator, own.id)
         .map((row: Record<string, unknown>) => row.change_note),
     ).toEqual([
-      "Moved to everyone: Bogdan asked that every agent knows it",
+      "Moved to everyone: approved by the user",
       "Made global: It holds in every project",
       "Created",
     ]);
+    expect(store.revisions(operator, own.id)[0]).toMatchObject({
+      change_note: "Moved to everyone: approved by the user",
+      provenance: { author: "user" },
+    });
     expect(store.revisions(operator, moved.id)).toMatchObject([
+      { change_note: "Approved by the user", provenance: { author: "user" } },
       {
         change_note:
           "Moved from a private store: Bogdan asked that every agent knows it",
@@ -423,24 +477,17 @@ describe("memory", () => {
       content: "The board has todo, in progress and done columns.",
       global: true,
     });
-    expect(
-      await store.tool(mira, "memory_move", {
-        id: other.id,
-        to: "everyone",
-        copy: true,
-        reason: "share it",
-      }),
-    ).toMatchObject({ moved: { scope: "everyone" } });
-    expect(
-      await store.tool(mira, "memory_get", { ids: [other.id] }),
-    ).toMatchObject({ memories: [{ status: "active", rev: 1 }] });
-    // Copying it again returns the earlier copy instead of a second one.
     const copied = (await store.tool(mira, "memory_move", {
       id: other.id,
       to: "everyone",
       copy: true,
       reason: "share it",
     })) as { moved: { id: string } };
+    expect(copied).toMatchObject({
+      moved: { scope: "everyone", review: { request: "copy" } },
+      pending: true,
+    });
+    // Copying it again returns the earlier copy instead of a second one.
     expect(
       await store.tool(mira, "memory_move", {
         id: other.id,
@@ -449,20 +496,13 @@ describe("memory", () => {
         reason: "share it twice",
       }),
     ).toMatchObject({ moved: { id: copied.moved.id }, unchanged: true });
-    // A move interrupted after the copy (the original still active) finishes
-    // from that copy on a retry.
-    expect(
-      await store.tool(mira, "memory_move", {
-        id: other.id,
-        to: "everyone",
-        reason: "finish the move",
-      }),
-    ).toMatchObject({ moved: { id: copied.moved.id }, retired: other.id });
+    // An approved copy keeps the original active.
+    expect(approve(store, mira, copied.moved.id)).toEqual({
+      state: "approved",
+    });
     expect(
       await store.tool(mira, "memory_get", { ids: [other.id] }),
-    ).toMatchObject({
-      memories: [{ status: "obsolete", superseded_by: copied.moved.id }],
-    });
+    ).toMatchObject({ memories: [{ status: "active", rev: 1 }] });
     // Another memory with the same content is refused as a duplicate.
     const again = await save(store, mira, {
       ...entry,
@@ -484,7 +524,7 @@ describe("memory", () => {
     });
   });
 
-  it("lets an agent change only the shared entries it wrote", async () => {
+  it("lets an agent change only the shared entries it wrote, and only while they wait for approval", async () => {
     const mira: Identity = { ...identity(), grants: memoryGrants() };
     const nico: Identity = { ...identity(), grants: memoryGrants() };
     const operator: Identity = { ...mira, operator: true };
@@ -497,6 +537,13 @@ describe("memory", () => {
       });
     const fromNico = await share(nico, "Nico shares");
     const fromUser = await share(operator, "User shares");
+    // The user's own shares need no approval; an agent's wait for it.
+    expect(fromUser).toMatchObject({ status: "active" });
+    expect(fromUser).not.toHaveProperty("review");
+    expect(fromNico).toMatchObject({
+      status: "pending",
+      review: { request: "save" },
+    });
     for (const target of [fromNico, fromUser]) {
       expect(
         await store.tool(mira, "memory_update", {
@@ -513,17 +560,45 @@ describe("memory", () => {
           mode: "delete",
         }),
       ).toEqual({ refused: "scope_denied" });
-      expect(
-        await store.tool(mira, "memory_save", {
-          ...entry,
-          title: "Replacement",
-          content: "A replacement from another agent.",
-          scope: "everyone",
-          supersedes: target.id,
-        }),
-      ).toEqual({ saved: null, refused: "scope_denied" });
     }
-    // Its own shared entry, and the operator any entry.
+    // Another agent's pending share is out of reach, even to replace.
+    expect(
+      await store.tool(mira, "memory_save", {
+        ...entry,
+        title: "Replacement",
+        content: "A replacement from another agent.",
+        scope: "everyone",
+        supersedes: fromNico.id,
+      }),
+    ).toEqual({ saved: null, refused: "scope_denied" });
+    // A correction to what the user shared is a proposal the user approves.
+    const proposal = (await store.tool(mira, "memory_save", {
+      ...entry,
+      title: "User shares, corrected",
+      content: "The corrected text holds for every agent.",
+      scope: "everyone",
+      supersedes: fromUser.id,
+    })) as { saved: { id: string } };
+    expect(proposal).toMatchObject({
+      saved: {
+        status: "pending",
+        review: { request: "save", supersedes: fromUser.id },
+      },
+      pending: true,
+    });
+    expect(
+      await store.tool(nico, "memory_get", { ids: [fromUser.id] }),
+    ).toMatchObject({ memories: [{ status: "active" }] });
+    expect(approve(store, mira, proposal.saved.id)).toEqual({
+      state: "approved",
+    });
+    expect(
+      await store.tool(nico, "memory_get", { ids: [fromUser.id] }),
+    ).toMatchObject({
+      memories: [{ status: "obsolete", superseded_by: proposal.saved.id }],
+    });
+    // Nico edits his own pending share; the user's approval must cover the
+    // new text, so the revision seen earlier no longer approves it.
     expect(
       await store.tool(nico, "memory_update", {
         id: fromNico.id,
@@ -531,7 +606,36 @@ describe("memory", () => {
         patch: { why: "Nico refines his own entry." },
         change_note: "refine",
       }),
-    ).toMatchObject({ updated: { rev: 2 } });
+    ).toMatchObject({ updated: { rev: 2, status: "pending" }, pending: true });
+    const nicoOperator = { ...nico, operator: true };
+    expect(store.review(nicoOperator, fromNico.id, 1, "approve")).toEqual({
+      refused: "stale_revision",
+    });
+    // Only as the asking agent's operator.
+    expect(store.review(operator, fromNico.id, 2, "approve")).toEqual({
+      refused: "not_found",
+    });
+    await expect(
+      Promise.resolve().then(() =>
+        store.review(nico, fromNico.id, 2, "approve"),
+      ),
+    ).rejects.toThrow("Not an operator");
+    expect(store.review(nicoOperator, fromNico.id, 2, "approve")).toEqual({
+      state: "approved",
+    });
+    expect(store.review(nicoOperator, fromNico.id, 3, "reject")).toEqual({
+      refused: "decided",
+      state: "approved",
+    });
+    // Once others read it, the agent proposes a replacement instead.
+    expect(
+      await store.tool(nico, "memory_update", {
+        id: fromNico.id,
+        expected_rev: 3,
+        patch: { content: "Changed after approval." },
+        change_note: "change",
+      }),
+    ).toMatchObject({ refused: "approval_required" });
     expect(
       await store.tool(operator, "memory_forget", {
         id: fromNico.id,
@@ -540,7 +644,130 @@ describe("memory", () => {
     ).toEqual({ status: "obsolete" });
     // Recall says who wrote a shared entry.
     const recall = await store.recall(mira, "User shares every agent", "");
-    expect(recall.prompt).toContain('"by":"user"');
+    expect(recall.prompt).toContain('"by":"you"');
+  });
+
+  it("discards a rejected share, keeps the private original and tells the agent once", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const nico: Identity = { ...identity(), grants: memoryGrants() };
+    const own = await save(store, mira, {
+      ...entry,
+      title: "Board numbering",
+      content: "Each agent's board numbers its tasks from one.",
+    });
+    const asked = (await store.tool(mira, "memory_move", {
+      id: own.id,
+      to: "everyone",
+      reason: "every agent should know it",
+    })) as { moved: { id: string; rev: number } };
+    const shout = (await store.tool(mira, "memory_save", {
+      ...entry,
+      title: "Board columns",
+      content: "Boards have todo, in progress and done columns.",
+      scope: "everyone",
+    })) as { saved: { id: string; rev: number } };
+    const operator: Identity = { ...mira, operator: true };
+    expect(
+      store
+        .reviews(operator)
+        .map((m) => m.id)
+        .sort(),
+    ).toEqual([asked.moved.id, shout.saved.id].sort());
+    expect(store.review(operator, asked.moved.id, 1, "reject")).toEqual({
+      state: "rejected",
+    });
+    expect(store.review(operator, shout.saved.id, 1, "approve")).toEqual({
+      state: "approved",
+    });
+    // The rejected copy is gone for agents; the original stays as it was.
+    expect(
+      await store.tool(mira, "memory_get", { ids: [asked.moved.id, own.id] }),
+    ).toMatchObject({ memories: [{ id: own.id, status: "active", rev: 1 }] });
+    expect(store.reviews(operator)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: asked.moved.id,
+          status: "forgotten",
+          review: expect.objectContaining({ decision: "rejected" }),
+        }),
+      ]),
+    );
+    // Nico reads the approved one, not the rejected one.
+    expect(
+      await store.tool(nico, "memory_search", {
+        query: "board columns numbers tasks",
+      }),
+    ).toMatchObject({ hits: [{ id: shout.saved.id }] });
+    // The next turn tells Mira both decisions, once.
+    const first = await store.recall(mira, "hello there friend", "");
+    expect(first.reviews?.sort()).toEqual(
+      [`${asked.moved.id}:rejected`, `${shout.saved.id}:approved`].sort(),
+    );
+    expect(first.prompt).toContain("share_decisions");
+    expect(first.prompt).toContain('"decision":"rejected"');
+    store.log(mira, first);
+    const next = await store.recall(
+      { ...mira, turnId: randomUUID() },
+      "hello there friend",
+      "",
+    );
+    expect(next.reviews).toBeUndefined();
+    expect(next.prompt).not.toContain("share_decisions");
+    // Nico is never told about Mira's requests.
+    expect(
+      (await store.recall(nico, "hello there friend", "")).reviews,
+    ).toBeUndefined();
+    // Rejecting again changes nothing; the agent may ask again.
+    expect(store.review(operator, asked.moved.id, 2, "approve")).toEqual({
+      refused: "decided",
+      state: "rejected",
+    });
+    expect(
+      await store.tool({ ...mira, turnId: randomUUID() }, "memory_move", {
+        id: own.id,
+        to: "everyone",
+        reason: "ask again",
+      }),
+    ).toMatchObject({ pending: true });
+  });
+
+  it("keeps an original edited after the move request", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const own = await save(store, mira);
+    const asked = (await store.tool(mira, "memory_move", {
+      id: own.id,
+      to: "everyone",
+      reason: "share",
+    })) as { moved: { id: string } };
+    await store.tool(mira, "memory_update", {
+      id: own.id,
+      expected_rev: 1,
+      patch: { content: "Use a third canary for validation." },
+      change_note: "Corrected",
+    });
+    expect(approve(store, mira, asked.moved.id)).toEqual({
+      state: "approved",
+      kept: own.id,
+    });
+    expect(
+      await store.tool(mira, "memory_get", { ids: [own.id] }),
+    ).toMatchObject({ memories: [{ status: "active", rev: 2 }] });
+  });
+
+  it("lets the agent withdraw its pending share", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const asked = await save(store, mira, { ...entry, scope: "everyone" });
+    expect(
+      await store.tool(mira, "memory_forget", {
+        id: asked.id,
+        reason: "not general after all",
+      }),
+    ).toEqual({ status: "obsolete" });
+    const operator = { ...mira, operator: true };
+    expect(store.review(operator, asked.id, 2, "approve")).toEqual({
+      refused: "decided",
+      state: "withdrawn",
+    });
   });
 
   it("asks a project chat to mark a shared save global, and clears approval on any text change", async () => {
@@ -619,9 +846,10 @@ describe("memory", () => {
       }),
     ).toMatchObject({
       moved: { content: "Use the blue canary." },
-      retired: second.id,
+      pending: true,
     });
     // A global copy is not reused for a move limited to one project.
+    expect(approve(store, who, moved.id)).toMatchObject({ state: "approved" });
     const operator: Identity = { ...who, operator: true };
     const global = (await store.tool(operator, "memory_move", {
       id: moved.id,
@@ -667,7 +895,8 @@ describe("memory", () => {
       moved: { scope: "everyone" },
     });
     expect(await move(ids[0]!, true)).toMatchObject({ unchanged: true });
-    expect(await move(ids[0]!)).toMatchObject({ retired: ids[0] });
+    // A move of the same text while the copy waits is a duplicate.
+    expect(await move(ids[0]!)).toMatchObject({ refused: "duplicate" });
     expect(await move(ids[1]!)).toEqual({
       moved: null,
       refused: "rate_limited",
@@ -727,6 +956,18 @@ describe("memory", () => {
       moved: null,
       refused: "scope_denied",
     });
+    // Nor can the operator before the user approved the request.
+    expect(
+      await move(
+        { ...other, operator: true },
+        { id: shared.id, to: "private", global: true },
+      ),
+    ).toEqual({ moved: null, refused: "not_active" });
+    approve(store, owner, shared.id);
+    expect(await move(other, { id: shared.id, to: "private" })).toEqual({
+      moved: null,
+      refused: "scope_denied",
+    });
     // The operator can move it into one agent's private store.
     const back = await move(
       { ...other, operator: true },
@@ -764,6 +1005,7 @@ describe("memory", () => {
       scope: "everyone",
       global: true,
     });
+    approve(store, owner, shared.id);
     // An identical private memory limited to one project.
     await save(store, owner, { ...entry, allow_duplicate: true });
     // It does not cover every project, so a global move goes ahead.

@@ -22,6 +22,8 @@ export type ToolSpec<
   /** Shell commands or habits this tool replaces, e.g. "`date`". They feed
    *  the tool-use preamble, so keep each one short. */
   preferOver?: readonly string[];
+  /** Standing guidance for the tool-use preamble, one short line each. */
+  guidance?: readonly string[];
   /** System tools have no outside credential; connectors use an account. */
   kind: "system" | "connector";
   /** Every agent has a core tool on every turn, with no grant. */
@@ -96,6 +98,9 @@ export class ToolCatalogue {
         preferOver?.length
           ? [`- Call \`${name}\` instead of ${preferOver.join(" or ")}.`]
           : [],
+      ),
+      ...specs.flatMap(({ guidance }) =>
+        (guidance ?? []).map((line) => `- ${line}`),
       ),
       "</agentos_tools>",
       "",

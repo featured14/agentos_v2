@@ -9,8 +9,14 @@ typed shell IPC and never opens a memory database.
   Health. Move sends a private entry to every project or to a shared scope its
   agent writes, or a shared entry to a writer's private store; the original
   stays in history as obsolete, with a pointer to the moved entry.
-  The Inbox lists proposals from `memory_proposals`, which stays empty until
-  distillation lands.
+  The Inbox lists share requests waiting for approval (its tab shows the
+  count), each with Approve and Reject, then proposals from
+  `memory_proposals`, which stays empty until distillation lands. Pending
+  entries also appear in Memories under the "Waiting for approval" status.
+- The chat: when an agent asks to share a memory (a shared save, move or
+  copy), an approval card follows that reply, with the memory's text, the
+  asking agent and Approve and Reject. The card keeps its outcome (approved,
+  rejected or withdrawn) across restarts; the text shows as plain text.
 - The agent page: **Projects**, **Tasks**, **Memory** and **Overview** tabs
   under the agent's name, with no breadcrumbs. The Memory tab shows the agent's
   private store and the shared scopes it was granted. A scope is read-only

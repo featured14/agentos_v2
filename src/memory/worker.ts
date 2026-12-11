@@ -18,6 +18,13 @@ export type Operation =
   | { kind: "profile"; who: Identity; value?: string }
   | { kind: "revisions"; who: Identity; id: string }
   | { kind: "shareable"; who: Identity; id: string; value: boolean }
+  | {
+      kind: "review";
+      who: Identity;
+      id: string;
+      rev: number;
+      decision: "approve" | "reject";
+    }
   | { kind: "list"; who: Identity }
   | { kind: "logs"; who: Identity; limit: number; turns?: string[] }
   | { kind: "engine" }
@@ -49,6 +56,7 @@ async function read(op: Operation) {
           logs: (who, limit, turns) => store.logs(who, limit, turns),
           profile: (who) => store.profile(who),
           revisions: (who, id) => store.revisions(who, id),
+          reviews: (who) => store.reviews(who),
           // The writer owns the embedder and reports it with the request.
           engine: () => op.engine ?? store.engine(),
         },
@@ -93,6 +101,8 @@ async function execute(op: Operation) {
       return store.revisions(op.who, op.id);
     case "shareable":
       return store.shareable(op.who, op.id, op.value);
+    case "review":
+      return store.review(op.who, op.id, op.rev, op.decision);
     case "list":
       return store.list(op.who);
     case "logs":

@@ -46,6 +46,10 @@ export const recallLog = z.strictObject({
   injected: z
     .array(z.strictObject({ id: memoryId, rev: z.number().int().positive() }))
     .max(50),
+  reviews: z
+    .array(z.string().regex(/^mem-[a-f0-9]{8}:(?:approved|rejected)$/))
+    .max(20)
+    .optional(),
   tokens: z.number().int().nonnegative(),
   latency: z.number().nonnegative(),
   profile: z.string().max(65536).optional(),

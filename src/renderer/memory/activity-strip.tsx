@@ -19,6 +19,10 @@ const running: Record<MemoryActivity["operation"], [string, string]> = {
     "Moving a memory",
     "Writing it to its new scope and keeping its history",
   ],
+  review: [
+    "Recording your decision",
+    "Publishing or discarding a shared memory",
+  ],
 };
 
 function outcome(activity: MemoryActivity) {
@@ -33,6 +37,7 @@ function outcome(activity: MemoryActivity) {
     update: "Updated",
     forget: "Retired",
     move: "Moved",
+    review: "Decision recorded",
   }[activity.operation];
 }
 

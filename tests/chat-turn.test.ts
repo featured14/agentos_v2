@@ -277,6 +277,7 @@ const preamble = (lines: string[]) =>
 const memoryLines = [
   "- Call `memory_search` instead of grepping files for past decisions or preferences.",
   "- Call `history_search` instead of searching transcript or log files.",
+  '- Saving a memory: choose the scope each time. "everyone" (shared): facts about the user, their preferences, how AgentOS works, conventions all agents need. "private": your own project work. Don\'t default to private; when unsure about something general, propose shared (the user approves it).',
 ];
 
 it("prepends recall, rebinds the first turn log, closes the bridge and keeps only core tools for opt-out", async () => {

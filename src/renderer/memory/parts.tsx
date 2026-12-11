@@ -143,6 +143,7 @@ export function FilterBar({
         }
         options={[
           { value: "active", label: "Active" },
+          { value: "pending", label: "Waiting for approval" },
           { value: "obsolete", label: "Obsolete" },
           { value: "any", label: "Any status" },
         ]}

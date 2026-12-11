@@ -196,8 +196,14 @@ export function memoryService(output: string, root: string) {
   }
   return {
     call<T = unknown>(op: Operation): Promise<T> {
-      const operation = op.kind === "tool" ? writes[op.name] : undefined;
-      if (!operation || op.kind !== "tool") return send<T>(op);
+      const operation =
+        op.kind === "tool"
+          ? writes[op.name]
+          : op.kind === "review"
+            ? "review"
+            : undefined;
+      if (!operation || (op.kind !== "tool" && op.kind !== "review"))
+        return send<T>(op);
       return track(operation, op.who.agentId, send<T>(op), (value) => {
         const refused =
           value && typeof value === "object" && "refused" in value

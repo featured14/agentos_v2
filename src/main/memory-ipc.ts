@@ -85,6 +85,16 @@ export function installMemoryIpc(
           id: input.id,
           value: input.value,
         });
+      // Only the user decides, from the app's own window: agents have no
+      // path to this request.
+      case "review":
+        return memory.call({
+          kind: "review",
+          who,
+          id: input.id,
+          rev: input.rev,
+          decision: input.decision,
+        });
     }
   });
 
@@ -103,7 +113,7 @@ export function installMemoryIpc(
         request.kind === "health" ? undefined : request.agentId,
       );
       const times: [string, number][] = [];
-      if (request.kind !== "revisions")
+      if (request.kind !== "revisions" && request.kind !== "reviews")
         for (const agent of agents)
           times.push(
             ...(await chatTimes(

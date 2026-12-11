@@ -123,7 +123,7 @@ export interface LibraryFilter {
   scope: string;
   kind: string;
   query: string;
-  status: "active" | "obsolete" | "any";
+  status: "active" | "pending" | "obsolete" | "any";
 }
 
 export const defaultFilter: LibraryFilter = {

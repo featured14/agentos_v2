@@ -328,6 +328,9 @@ export function MemoryDetail({
             <Tag>{scopeLabel(memory.scope)}</Tag>
             {memory.project && <Tag>One project</Tag>}
             {memory.status === "obsolete" && <Tag tone="warn">Obsolete</Tag>}
+            {memory.status === "pending" && (
+              <Tag tone="warn">Waiting for approval</Tag>
+            )}
             {memory.pinned && <Tag tone="solid">Pinned</Tag>}
             {!memory.writable && <Tag tone="solid">Read-only</Tag>}
           </div>
@@ -361,6 +364,13 @@ export function MemoryDetail({
           <Lock aria-hidden="true" className="size-4!" /> This store is
           read-only here. An agent with write access to “
           {scopeLabel(memory.scope)}” can change it.
+        </p>
+      )}
+      {memory.status === "pending" && (
+        <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+          {memory.provenance.author} asked to share this. Other agents see it
+          only after you approve it: open the Inbox, or the agent's chat, to
+          approve or reject it.
         </p>
       )}
       {memory.status === "obsolete" && (

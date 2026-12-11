@@ -10,10 +10,37 @@ explicit grant. Only user turns (and the operator) write to a shared scope:
 scheduled and report turns keep to the private store. A shared memory holds
 in every project, so a save from a project chat needs `global`, and a
 project-limited memory is made global before it moves to a shared scope. In a
-shared store an agent updates, retires or supersedes only the entries it
-wrote; the operator may change any. Recalled shared entries say who wrote
-them (`by`: user, you or another agent). Any text change clears an entry's
-shareable approval.
+shared store an agent retires only the entries it wrote; the operator may
+change any. Recalled shared entries say who wrote them (`by`: user, you or
+another agent). Any text change clears an entry's shareable approval.
+
+**Approval.** Every main agent reads `everyone`, but an agent's write to a
+shared store waits for the user (the operator's own writes from the Memory
+page do not). `memory_save` to a shared scope and `memory_move` (or a copy)
+into one write the entry with status `pending` and a `review` record (request
+`save`, `move` or `copy`, the private source and its revision, or the entry it
+`supersedes`). A pending entry is hidden from every other agent (search, get,
+recall, links and duplicate hints) and never recalled; the asking agent can
+read it, edit it (each edit bumps the revision) or retire it (withdrawn). The
+tool result says `pending: true`. The user decides with the `review` memory
+request (`agentId` of the asking agent, `id`, the `rev` they saw, `approve` or
+`reject`); a revision that changed since then is refused as
+`stale_revision`, so an edited entry needs a fresh decision. Approve makes it
+active, retires the entry it supersedes, and for a move retires the private
+original with a pointer (unless the original changed after the request: it
+then stays). Reject soft-deletes the shared entry; the original is untouched.
+Approving again finishes a move whose original was not retired yet. An agent
+cannot edit a shared entry other agents already read
+(`approval_required`): it saves a replacement with `supersedes`, which may
+name any active entry of that store, for the user to approve. On the agent's
+next turn with recall, `<agentos_memories>` carries `share_decisions` for
+decisions of the last 14 days it was not yet told (recorded as `reviews` in
+the turn's recall log), so each outcome is told once.
+
+The tool descriptions and the tool-use preamble ask agents to choose the scope
+on every save: shared for facts about the user, their preferences, how
+AgentOS works and conventions every agent needs; private for their own project
+work; and to propose shared when something general is in doubt.
 
 `memory_move` changes where a memory lives. An agent moves only its own
 private memories: to a shared scope it may write (a new entry in that store;

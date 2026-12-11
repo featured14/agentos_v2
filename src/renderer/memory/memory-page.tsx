@@ -15,8 +15,40 @@ import { MemoryHealth } from "./memory-health";
 import { MemoryLibrary } from "./memory-library";
 import { AgentChips, Empty } from "./parts";
 import { RecallLog } from "./recall-log";
+import { ShareReviewCard } from "./share-review";
 
 export type MemoryTab = "memories" | "inbox" | "recalls" | "health";
+
+/** Memories agents asked to share, waiting for the user's decision. */
+function ShareRequests() {
+  const reviews = useMemoryView({ kind: "reviews", pendingOnly: true });
+  if (reviews.status === "error")
+    return (
+      <p role="alert" className="text-sm text-destructive">
+        Share requests are unavailable right now.
+      </p>
+    );
+  if (!reviews.data?.length) return null;
+  return (
+    <section
+      aria-label="Waiting for your approval"
+      className="flex flex-col gap-3"
+    >
+      <h2 className="text-base font-semibold">Waiting for your approval</h2>
+      <p className="text-sm text-muted-foreground">
+        Your agents asked to share these memories with every agent. Nobody else
+        sees them until you approve.
+      </p>
+      <ul className="flex max-w-[720px] flex-col gap-3">
+        {reviews.data.map((review) => (
+          <li key={review.id}>
+            <ShareReviewCard review={review} decided={reviews.reload} />
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 /** Proposals waiting for review across agents. M1 always has none. */
 function Inbox({ agents }: { agents: MemoryAgentSummary[] }) {
@@ -83,6 +115,9 @@ export function MemoryPage({
   const [selected, setSelected] = useState<string>();
   const [creating, setCreating] = useState(false);
   const agents = library.data?.agents ?? [];
+  const pending =
+    library.data?.memories.filter((memory) => memory.status === "pending")
+      .length ?? 0;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto">
       <div className="mx-auto flex w-full max-w-[1400px] flex-col gap-5 px-8 py-6 max-[900px]:px-4">
@@ -115,7 +150,9 @@ export function MemoryPage({
         >
           <TabsList aria-label="Memory views">
             <TabsTrigger value="memories">Memories</TabsTrigger>
-            <TabsTrigger value="inbox">Inbox</TabsTrigger>
+            <TabsTrigger value="inbox">
+              Inbox{pending ? ` (${pending})` : ""}
+            </TabsTrigger>
             <TabsTrigger value="recalls">Recall log</TabsTrigger>
             <TabsTrigger value="health">Health</TabsTrigger>
           </TabsList>
@@ -151,7 +188,8 @@ export function MemoryPage({
               </>
             )}
           </TabsContent>
-          <TabsContent value="inbox">
+          <TabsContent value="inbox" className="flex flex-col gap-6">
+            <ShareRequests />
             <Inbox agents={agents} />
           </TabsContent>
           <TabsContent value="recalls">
