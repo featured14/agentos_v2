@@ -1,0 +1,195 @@
+import type { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
+import {
+  inboxItem,
+  inboxRequest,
+  noticeInput,
+  notificationSource,
+  type InboxItem,
+} from "../shared/notifications";
+import { scheduleTitle } from "../shared/schedule";
+import { transaction, type Schema } from "../storage/migrations";
+
+export const notificationsSchema: Schema = {
+  id: "notifications",
+  dependencies: ["schedule"],
+  migrations: [
+    `
+    CREATE TABLE notifications_inbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_key TEXT NOT NULL UNIQUE,
+      source TEXT NOT NULL,
+      title TEXT NOT NULL,
+      preview TEXT NOT NULL,
+      at INTEGER NOT NULL,
+      late INTEGER NOT NULL DEFAULT 0,
+      read INTEGER NOT NULL DEFAULT 0
+    ) STRICT;
+    CREATE TABLE notifications_settings (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      muted INTEGER NOT NULL
+    ) STRICT;
+    CREATE TABLE notifications_attempts (
+      schedule_id TEXT PRIMARY KEY REFERENCES schedule_items(id) ON DELETE CASCADE,
+      incident_run_id TEXT NOT NULL,
+      attempts INTEGER NOT NULL
+    ) STRICT;
+    CREATE TRIGGER notifications_reminder
+    AFTER UPDATE OF state ON schedule_runs
+    WHEN NEW.state = 'delivered' AND OLD.state <> 'delivered'
+    BEGIN
+      INSERT INTO notifications_inbox (event_key, source, title, preview, at, late)
+      SELECT
+        'reminder:' || NEW.agent_id || ':' || NEW.schedule_id || ':' || NEW.id,
+        json_object('kind', 'reminder', 'agentId', NEW.agent_id,
+          'chatId', NEW.chat_id, 'runId', NEW.id),
+        '', coalesce(NEW.payload, s.payload), NEW.ended_at, NEW.late
+      FROM schedule_items AS s
+      WHERE s.id = NEW.schedule_id AND s.agent_id = NEW.agent_id AND s.action = 'notify'
+      ON CONFLICT(event_key) DO NOTHING;
+      DELETE FROM notifications_attempts WHERE schedule_id = NEW.schedule_id;
+    END;
+    `,
+  ],
+};
+
+export const notificationStorageRequest = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("notifications.inbox"),
+    request: inboxRequest,
+  }),
+  z.strictObject({ type: z.literal("notifications.muted") }),
+  z.strictObject({
+    type: z.literal("notifications.notice"),
+    notice: noticeInput,
+    at: z.number().int(),
+  }),
+  z.strictObject({
+    type: z.literal("notifications.delivered"),
+    agentId: z.uuid(),
+    scheduleId: z.uuid(),
+    runId: z.string().min(1).max(200),
+  }),
+]);
+
+export function notificationRepository(db: DatabaseSync) {
+  function item(row: Record<string, unknown>): InboxItem {
+    const source = notificationSource.parse(JSON.parse(String(row.source)));
+    return inboxItem.parse({
+      id: row.id,
+      source,
+      title:
+        source.kind === "reminder"
+          ? scheduleTitle(String(row.preview))
+          : row.title,
+      preview: row.preview,
+      at: row.at,
+      late: row.late === 1,
+      read: row.read === 1,
+    });
+  }
+
+  const muted = () =>
+    db.prepare("SELECT muted FROM notifications_settings WHERE id = 1").get()
+      ?.muted === 1;
+  return (input: z.infer<typeof notificationStorageRequest>) => {
+    switch (input.type) {
+      case "notifications.muted":
+        return muted();
+      case "notifications.delivered": {
+        const row = db
+          .prepare("SELECT * FROM notifications_inbox WHERE event_key = ?")
+          .get(`reminder:${input.agentId}:${input.scheduleId}:${input.runId}`);
+        return row ? item(row) : null;
+      }
+      case "notifications.notice":
+        return transaction(db, () => {
+          const { notice, at } = input;
+          const update = notice.kind === "update";
+          let key: string;
+          if (update) key = `update:${notice.version}`;
+          else {
+            const attempt = db
+              .prepare(
+                `
+              INSERT INTO notifications_attempts (schedule_id, incident_run_id, attempts)
+              SELECT r.schedule_id, r.id, 1
+              FROM schedule_runs AS r JOIN schedule_items AS s
+                ON s.id = r.schedule_id AND s.agent_id = r.agent_id
+              WHERE r.id = ? AND r.schedule_id = ? AND r.agent_id = ?
+                AND r.state = 'started' AND s.action = 'notify'
+              ON CONFLICT(schedule_id) DO UPDATE SET attempts = min(attempts + 1, 3)
+              RETURNING attempts, incident_run_id
+            `,
+              )
+              .get(notice.runId, notice.scheduleId, notice.agentId);
+            if (attempt?.attempts !== 3) return null;
+            key = `delivery:${notice.agentId}:${notice.scheduleId}:${attempt.incident_run_id}`;
+          }
+          const source = update
+            ? { kind: "update" }
+            : {
+                kind: "delivery",
+                agentId: notice.agentId,
+                scheduleId: notice.scheduleId,
+              };
+          const row = db
+            .prepare(
+              `
+            INSERT INTO notifications_inbox (event_key, source, title, preview, at)
+            VALUES (?, ?, ?, ?, ?) ON CONFLICT(event_key) DO NOTHING RETURNING *
+          `,
+            )
+            .get(
+              key,
+              JSON.stringify(source),
+              update ? "New version available" : "Reminder delivery blocked",
+              update
+                ? `AgentOS ${notice.version} is available.`
+                : "Check the reminder’s destination in Schedule.",
+              at,
+            );
+          return row ? item(row) : null;
+        });
+      case "notifications.inbox": {
+        const { request } = input;
+        switch (request.kind) {
+          case "list":
+            return {
+              items: db
+                .prepare(
+                  "SELECT * FROM notifications_inbox ORDER BY at DESC, id DESC",
+                )
+                .all()
+                .map(item),
+              muted: muted(),
+            };
+          case "mute":
+            db.prepare(
+              `INSERT INTO notifications_settings VALUES (1, ?)
+              ON CONFLICT(id) DO UPDATE SET muted = excluded.muted`,
+            ).run(Number(request.muted));
+            return null;
+          case "open": {
+            const row = db
+              .prepare("SELECT source FROM notifications_inbox WHERE id = ?")
+              .get(request.id);
+            return row
+              ? notificationSource.parse(JSON.parse(String(row.source)))
+              : null;
+          }
+          case "read":
+            db.prepare(
+              "UPDATE notifications_inbox SET read = 1 WHERE id = ?",
+            ).run(request.id);
+            return null;
+          case "readThrough":
+            db.prepare(
+              "UPDATE notifications_inbox SET read = 1 WHERE id <= ? AND read = 0",
+            ).run(request.through);
+            return null;
+        }
+      }
+    }
+  };
+}

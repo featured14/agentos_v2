@@ -94,3 +94,16 @@ the space. Cmd/Ctrl+Z restores the literal text immediately after conversion.
 Code and URL text stay literal. Emoji render as native Unicode using a locally
 bundled [iamcal emoji-datasource 16.0.0](https://github.com/iamcal/emoji-data)
 shortcode table. Workspace custom emoji aren't included.
+
+### Notifications
+
+The sidebar bell opens a chronological inbox for reminders and system notices.
+Opening an item marks it read once its source is located. Bulk marking covers
+the items present when confirmation opened. Chat replies and pending shared
+memory approvals use a separate sidebar marker, and viewing a chat only clears
+its unread replies.
+
+Settings → Notifications controls the Wood tap sound and offers a preview.
+Background macOS banners use generic copy and open the same source as the inbox.
+The update notice hook accepts a version from a future updater. The Electron
+fixture can publish version notices through the same hook.

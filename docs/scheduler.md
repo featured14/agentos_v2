@@ -133,3 +133,13 @@ with IDs only. Nothing subscribes yet; the coming Notifications feature does.
 - `e2e/schedule.spec.ts`: the tab, dialog, cards, chips, detail actions, a
   wake-up turn, sealing between agents, and a crash and restart of the
   scheduler process.
+
+## Reminder notifications
+
+A delivered reminder keeps its card and agent context note in the chat. The
+notification inbox owns its unread state. The storage worker writes the inbox
+item in the delivery transaction, using the owner, schedule and run IDs to
+deduplicate it. Existing reminder cards stay in their chats after the migration.
+After three failed attempts to locate a reminder destination, a system notice
+links to the affected schedule. Ordinary wake-up failures stay in Schedule
+history and the chat.

@@ -6,6 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { registryRepository } from "../src/agent-registry/repository";
+import {
+  notificationRepository,
+  notificationsSchema,
+} from "../src/notifications/storage";
 import { runtimeSchema } from "../src/runtimes/migrations";
 import { runtimeRepository } from "../src/runtimes/storage";
 import { SchedulerEngine, plan } from "../src/scheduler/engine";
@@ -793,6 +797,178 @@ describe("history and chat", () => {
     expect((await page({ search: "water" })).total).toBe(1);
     expect((await page({ search: "asleep" })).total).toBe(1);
     expect((await page({ outcomes: ["skipped"] })).total).toBe(1);
+  });
+
+  it("adds one inbox item per firing, independently of chat unread and old reminder cards", async () => {
+    const w = world();
+    const a = w.agent();
+    await w.add(a.caller, { when: { inMinutes: 1 }, payload: "An older card" });
+    await w.run(t0 + minute);
+    migrate(
+      db,
+      [
+        agentRegistrySchema,
+        projectsSchema,
+        tasksSchema,
+        runtimeSchema,
+        scheduleSchema,
+        notificationsSchema,
+      ],
+      join(root, "backups"),
+    );
+    const notifications = notificationRepository(db);
+    const list = () =>
+      notifications({ type: "notifications.inbox", request: { kind: "list" } });
+    expect(list()).toEqual({ items: [], muted: false });
+
+    await w.add(a.caller, {
+      when: { inMinutes: 1 },
+      payload: "New reminder: Bring the documents",
+    });
+    await w.run(t0 + 4 * minute);
+    const run = w.deliveries.at(-1)!;
+    const event = {
+      type: "notifications.delivered",
+      agentId: a.agentId,
+      scheduleId: run.scheduleId,
+      runId: run.runId,
+    } as const;
+    expect(notifications(event)).toMatchObject({
+      source: {
+        kind: "reminder",
+        agentId: a.agentId,
+        chatId: a.chatId,
+        runId: run.runId,
+      },
+      title: "New reminder",
+      preview: "New reminder: Bring the documents",
+      late: true,
+      read: false,
+    });
+    expect(notifications({ ...event, agentId: randomUUID() })).toBeNull();
+    expect(
+      w.runtimes({ type: "runtime.chat.unread", agentId: a.agentId }),
+    ).toBe(0);
+    expect(list()).toMatchObject({ items: [{ id: 1, read: false }] });
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({
+      integrity_check: "ok",
+    });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("raises one delivery notice after three unavailable attempts and resets the incident on delivery", async () => {
+    migrate(
+      db,
+      [
+        agentRegistrySchema,
+        projectsSchema,
+        tasksSchema,
+        runtimeSchema,
+        scheduleSchema,
+        notificationsSchema,
+      ],
+      join(root, "backups"),
+    );
+    const w = world();
+    const a = w.agent();
+    const at = t0 + minute;
+    await w.add(a.caller, { when: { inMinutes: 1 } });
+    const scheduleId = idOf(w, a.agentId, 1);
+    w.repo({
+      type: "schedule.advance",
+      now: at,
+      plans: [{ scheduleId, expected: at, plannedAt: at, nextAt: null }],
+    });
+    const [run] = w.runs() as { id: string }[];
+    expect(
+      w.repo({ type: "schedule.begin", runId: run!.id, now: at }),
+    ).toHaveProperty("run");
+    const notifications = notificationRepository(db);
+    const failed = () =>
+      notifications({
+        type: "notifications.notice",
+        at,
+        notice: {
+          kind: "delivery",
+          agentId: a.agentId,
+          scheduleId,
+          runId: run!.id,
+        },
+      });
+    expect(failed()).toBeNull();
+    expect(failed()).toBeNull();
+    expect(failed()).toMatchObject({
+      source: { kind: "delivery", agentId: a.agentId, scheduleId },
+      read: false,
+    });
+    expect(failed()).toBeNull();
+    expect(
+      w.repo({
+        type: "schedule.deliver",
+        agentId: a.agentId,
+        runId: run!.id,
+        chatId: a.chatId,
+        turnId: null,
+        newChat: false,
+        fallback: null,
+        now: at,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      db.prepare("SELECT count(*) AS total FROM notifications_attempts").get()
+        ?.total,
+    ).toBe(0);
+    expect(
+      notifications({ type: "notifications.inbox", request: { kind: "list" } }),
+    ).toMatchObject({
+      items: [
+        { source: { kind: "reminder" } },
+        { source: { kind: "delivery" } },
+      ],
+    });
+  });
+
+  it("deduplicates system notices and preserves arrivals outside the bulk-read snapshot", () => {
+    migrate(
+      db,
+      [
+        agentRegistrySchema,
+        projectsSchema,
+        tasksSchema,
+        runtimeSchema,
+        scheduleSchema,
+        notificationsSchema,
+      ],
+      join(root, "backups"),
+    );
+    const notifications = notificationRepository(db);
+    const update = (version: string, at: number) =>
+      notifications({
+        type: "notifications.notice",
+        at,
+        notice: { kind: "update", version },
+      });
+    expect(update("8.0.0", t0)).toMatchObject({ id: 1, read: false });
+    expect(update("8.0.0", t0 + 1)).toBeNull();
+    // Insertion order also protects an arrival whose clock timestamp is older.
+    expect(update("8.0.1", t0 - 1)).toMatchObject({ read: false });
+    notifications({
+      type: "notifications.inbox",
+      request: { kind: "readThrough", through: 1 },
+    });
+    notifications({
+      type: "notifications.inbox",
+      request: { kind: "mute", muted: true },
+    });
+    expect(
+      notificationRepository(db)({
+        type: "notifications.inbox",
+        request: { kind: "list" },
+      }),
+    ).toMatchObject({
+      items: [{ id: 1, read: true }, { read: false }],
+      muted: true,
+    });
   });
 
   it("shows reminder cards after the turn they followed, and the chip of the reply that set them", async () => {

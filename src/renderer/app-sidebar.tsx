@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { Brain, Monitor, Settings, TriangleAlert } from "lucide-react";
+import { Bell, Brain, Monitor, Settings, TriangleAlert } from "lucide-react";
+import { attentionLabel } from "./chat-attention";
 import type { ChatAgent } from "../shared/shell";
 import logo from "./assets/agentos-64.png";
 import logo2x from "./assets/agentos-128.png";
@@ -43,11 +44,23 @@ export function AppSidebar({
   openAgent,
   working,
   unread,
+  attention,
+  notificationsOpen,
+  notificationCount,
+  showNotifications,
+  systemOpen,
+  showSystem,
   projects,
 }: {
   agents: ChatAgent[];
   /** Agents with replies the user has not seen. */
   unread: ReadonlySet<string>;
+  attention?: ReadonlySet<string>;
+  notificationsOpen: boolean;
+  notificationCount: number;
+  showNotifications(): void;
+  systemOpen: boolean;
+  showSystem(): void;
   selected?: string;
   limited: boolean;
   working: boolean;
@@ -60,7 +73,15 @@ export function AppSidebar({
   /** The selected agent's project folders, under the agents. */
   projects?: ReactNode;
 }) {
-  const { open } = useSidebar();
+  const { open, setOpen } = useSidebar();
+  const notificationsLabel = notificationCount
+    ? `Notifications, ${notificationCount} unread`
+    : "Notifications";
+  const navigation = {
+    Memory: { open: showMemory, active: memoryOpen },
+    Settings: { open: showSettings, active: settingsOpen },
+    System: { open: showSystem, active: systemOpen },
+  };
 
   return (
     <Sidebar
@@ -93,33 +114,41 @@ export function AppSidebar({
         <SidebarGroup>
           <nav aria-label="Primary navigation">
             <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton
+                  type="button"
+                  aria-label={notificationsLabel}
+                  disabled={working}
+                  isActive={notificationsOpen}
+                  tooltip={notificationsLabel}
+                  onClick={showNotifications}
+                >
+                  <Bell aria-hidden="true" />
+                  <span className={label}>Notifications</span>
+                  {notificationCount > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className="ml-auto rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-0 group-data-[collapsible=icon]:right-0 group-data-[collapsible=icon]:px-0.5 group-data-[collapsible=icon]:text-[9px]"
+                    >
+                      {notificationCount > 99 ? "99+" : notificationCount}
+                    </span>
+                  )}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
               {items.map(([item, Icon]) => {
-                const live = item === "Settings" || item === "Memory";
-                const enabled = live && !working;
-                const open = item === "Settings" ? showSettings : showMemory;
+                const target = navigation[item];
                 return (
                   <SidebarMenuItem key={item}>
                     <SidebarMenuButton
                       type="button"
-                      aria-label={live ? item : `${item} · Coming later`}
-                      aria-disabled={!enabled}
-                      className="aria-disabled:pointer-events-auto aria-disabled:hover:bg-transparent aria-disabled:hover:text-inherit aria-disabled:active:bg-transparent aria-disabled:active:text-inherit"
-                      isActive={
-                        (item === "Settings" && settingsOpen) ||
-                        (item === "Memory" && memoryOpen)
-                      }
-                      tooltip={live ? item : `${item} · Later`}
-                      onClick={enabled ? open : undefined}
+                      aria-label={item}
+                      disabled={working}
+                      isActive={target.active}
+                      tooltip={item}
+                      onClick={target.open}
                     >
                       <Icon aria-hidden="true" />
                       <span className={label}>{item}</span>
-                      {!live && (
-                        <span
-                          className={`ml-auto text-xs text-sidebar-foreground/70 ${label}`}
-                        >
-                          Later
-                        </span>
-                      )}
                     </SidebarMenuButton>
                   </SidebarMenuItem>
                 );
@@ -144,40 +173,54 @@ export function AppSidebar({
             </p>
           )}
           <SidebarMenu>
-            {agents.map((agent) => (
-              <SidebarMenuItem key={agent.id}>
-                <SidebarMenuButton
-                  type="button"
-                  isActive={selected === agent.id}
-                  aria-pressed={selected === agent.id}
-                  aria-label={`Open ${agent.name}`}
-                  aria-description={
-                    unread.has(agent.id) ? "Unread replies" : undefined
-                  }
-                  data-unread={unread.has(agent.id) || undefined}
-                  disabled={working}
-                  tooltip={agent.name}
-                  onClick={() => openAgent(agent)}
-                >
-                  <span className="relative -m-0.5 flex shrink-0">
-                    <AgentAvatar
-                      name={agent.name}
-                      color={agent.color}
-                      agent={agent}
-                      className="size-5 text-[10px]"
-                    />
-                    {unread.has(agent.id) && (
-                      <span
-                        aria-hidden="true"
-                        data-unread-dot
-                        className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-sidebar bg-success"
+            {agents.map((agent) => {
+              const pending = attention?.has(agent.id) ?? false;
+              const hasUnread = unread.has(agent.id);
+              const status = [
+                hasUnread && "Unread replies",
+                pending && attentionLabel,
+              ]
+                .filter(Boolean)
+                .join(", ");
+              return (
+                <SidebarMenuItem key={agent.id}>
+                  <SidebarMenuButton
+                    type="button"
+                    isActive={selected === agent.id}
+                    aria-pressed={selected === agent.id}
+                    aria-label={[`Open ${agent.name}`, status]
+                      .filter(Boolean)
+                      .join(", ")}
+                    data-attention={pending || undefined}
+                    data-unread={unread.has(agent.id) || undefined}
+                    disabled={working}
+                    tooltip={[agent.name, status].filter(Boolean).join(" · ")}
+                    onClick={() => {
+                      if (!open) setOpen(true);
+                      openAgent(agent);
+                    }}
+                  >
+                    <span className="relative -m-0.5 flex shrink-0">
+                      <AgentAvatar
+                        name={agent.name}
+                        color={agent.color}
+                        agent={agent}
+                        className="size-5 text-[10px]"
                       />
-                    )}
-                  </span>
-                  <span className={label}>{agent.name}</span>
-                </SidebarMenuButton>
-              </SidebarMenuItem>
-            ))}
+                      {(hasUnread || pending) && (
+                        <span
+                          aria-hidden="true"
+                          data-unread-dot={hasUnread || undefined}
+                          data-attention-dot={pending || undefined}
+                          className={`absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-sidebar ${pending ? "bg-warning" : "bg-success"}`}
+                        />
+                      )}
+                    </span>
+                    <span className={label}>{agent.name}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              );
+            })}
           </SidebarMenu>
         </SidebarGroup>
         {projects}

@@ -1,16 +1,25 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { RuntimeState } from "../shared/runtimes";
 import { Button } from "./components/ui/button";
 import { AppearanceSettings } from "./appearance-settings";
 import { RuntimeSettings } from "./runtime-settings";
 
-const sections = ["Accounts", "General", "Appearance", "Storage", "About"];
-const ready = new Set(["Accounts", "Appearance"]);
+const sections = [
+  "Accounts",
+  "General",
+  "Notifications",
+  "Appearance",
+  "Storage",
+  "About",
+];
+const ready = new Set(["Accounts", "Appearance", "Notifications"]);
 
 export function SettingsPage({
   state,
   load,
+  notifications,
 }: {
+  notifications: ReactNode;
   state?: RuntimeState;
   load(): Promise<boolean>;
 }) {
@@ -35,7 +44,9 @@ export function SettingsPage({
           </Button>
         ))}
       </nav>
-      {section === "Appearance" ? (
+      {section === "Notifications" ? (
+        notifications
+      ) : section === "Appearance" ? (
         <AppearanceSettings />
       ) : (
         <RuntimeSettings state={state} load={load} />

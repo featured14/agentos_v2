@@ -2,7 +2,12 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ChatEvent } from "../shared/chat";
 import type { MemoryActivity } from "../shared/memory";
 import type { ScheduleChanged } from "../shared/schedule";
-import { channels, type AgentProcessState, type Shell } from "../shared/shell";
+import {
+  channels,
+  type AgentProcessState,
+  type InboxEvent,
+  type Shell,
+} from "../shared/shell";
 
 const shell: Shell = {
   runtimes: () => ipcRenderer.invoke(channels.runtimes),
@@ -33,6 +38,14 @@ const shell: Shell = {
     ipcRenderer.on(channels.tasksChanged, receive);
     return () => {
       ipcRenderer.removeListener(channels.tasksChanged, receive);
+    };
+  },
+  inbox: (request) => ipcRenderer.invoke(channels.inbox, request),
+  onInboxEvent(listener) {
+    const receive = (_event: unknown, value: InboxEvent) => listener(value);
+    ipcRenderer.on(channels.inboxEvent, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.inboxEvent, receive);
     };
   },
   schedule: (request) => ipcRenderer.invoke(channels.schedule, request),

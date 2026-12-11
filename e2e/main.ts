@@ -1,3 +1,4 @@
+import type { NoticeInput } from "../src/shared/notifications";
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { mkdirSync } from "node:fs";
 import { mkdir, readFile, rename } from "node:fs/promises";
@@ -123,4 +124,11 @@ startApp(
           },
   },
   fakeChat ? join(__dirname, "agent/host.js") : undefined,
+  (post) => {
+    (
+      globalThis as typeof globalThis & {
+        postFixtureNotice?: (notice: NoticeInput) => Promise<void>;
+      }
+    ).postFixtureNotice = post;
+  },
 );

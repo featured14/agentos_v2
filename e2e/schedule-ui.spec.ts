@@ -8,6 +8,7 @@ import {
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import type { NoticeInput } from "../src/shared/notifications";
 import type { Shell } from "../src/shared/shell";
 
 const coverage = {
@@ -617,45 +618,105 @@ test.describe("schedule UI", coverage, () => {
       .getByRole("region", { name: "Mira’s projects" })
       .getByRole("button", { name: /^Errands chat/ });
 
-  test("a reminder for a chat that isn't open: sidebar unread dot, a New card, then Seen", async () => {
-    // Look at another agent so Mira's chat is not open.
+  const bell = () => sidebar().getByRole("button", { name: /^Notifications/ });
+  const inbox = () => page.getByRole("region", { name: "Notifications inbox" });
+
+  async function postUpdate(version: string) {
+    await app.evaluate(async (_electron, version) => {
+      const fixture = (
+        globalThis as typeof globalThis & {
+          postFixtureNotice?: (notice: NoticeInput) => Promise<void>;
+        }
+      ).postFixtureNotice;
+      if (!fixture) throw new Error("Notification fixture unavailable");
+      await fixture({ kind: "update", version });
+    }, version);
+  }
+
+  test("a reminder uses the bell and opens its exact card without a sidebar unread marker", async () => {
     await sidebar().getByRole("button", { name: "Open Atlas" }).click();
     await create(
       errands.id,
       errands.chat,
       { inMinutes: 0.05 },
       "notify",
-      "Unread cue check",
+      "Inbox cue check",
     );
-    const mira = sidebar().getByRole("button", { name: "Open Mira" });
-    await expect(mira).toHaveAttribute("data-unread", "true", {
-      timeout: 20_000,
+    await bell().click();
+    const item = inbox().getByRole("button", { name: /Inbox cue check/ });
+    await expect(item).toContainText("Unread", { timeout: 20_000 });
+    const mira = sidebar().getByRole("button", { name: /Open Mira/ });
+    await expect(mira).not.toHaveAttribute("data-unread", "true");
+    await capture(app, "notifications-inbox");
+    await item.click();
+    const card = chat().getByRole("article", {
+      name: /Reminder at .*Inbox cue check/,
     });
-    await expect(sidebar().locator("[data-unread-dot]")).toBeVisible();
-    await capture(app, "13-sidebar-unread");
-    // No reload: the chat was loaded while another agent was on screen, and
-    // it must still show the card.
-    await mira.click();
-    await errandsChat().click();
-    const card = chat()
-      .getByRole("article", { name: /Reminder at .*Unread cue check/ })
-      .first();
-    await expect(card).toBeVisible({ timeout: 20_000 });
-    await expect(card).toContainText("New");
-    await capture(app, "14-card-new");
-    // Viewing the chat clears its cue (other chats may still be unread).
-    await expect(errandsChat().locator("[data-unread]")).toHaveCount(0, {
-      timeout: 10_000,
-    });
+    await expect(card).toBeFocused();
+    await expect(errandsChat().locator("[data-unread]")).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to Notifications" }).click();
+    await expect(item).toBeFocused();
+    await expect(item).not.toContainText("Unread");
     await page.reload();
-    await sidebar().getByRole("button", { name: "Open Mira" }).click();
-    await errandsChat().click();
+    await bell().click();
+    await expect(item).not.toContainText("Unread");
+  });
+
+  test("bulk read preserves a system notice that arrives during confirmation", async () => {
+    await postUpdate("8.0.0");
+    await postUpdate("8.0.0");
+    await bell().click();
+    await inbox().getByRole("tab", { name: "Unread" }).click();
+    const old = inbox().getByRole("button", { name: /8\.0\.0/ });
+    await expect(old).toHaveCount(1);
+    const bulk = inbox().getByRole("button", { name: "Mark all as read" });
+    await bulk.click();
+    const dialog = page.getByRole("dialog", {
+      name: "Mark all notifications as read?",
+    });
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(bulk).toBeFocused();
+    await bulk.click();
+    await postUpdate("8.0.1");
+    await capture(app, "notifications-bulk-confirmation");
+    await dialog.getByRole("button", { name: "Mark all as read" }).click();
+    await expect(old).toHaveCount(0);
+    await inbox()
+      .getByRole("button", { name: /8\.0\.1/ })
+      .click();
+    await expect(page.getByRole("region", { name: "Updates" })).toContainText(
+      "8.0.1",
+    );
+    await page.getByRole("button", { name: "Back to Notifications" }).click();
+    await expect(inbox().getByRole("button", { name: /8\.0\.1/ })).toHaveCount(
+      0,
+    );
+  });
+
+  test("mute persists across reload and explicit Wood tap previews stay available", async () => {
+    const settings = () =>
+      sidebar().getByRole("button", { name: "Settings", exact: true });
+    const soundSettings = () =>
+      page
+        .getByRole("navigation", { name: "Settings sections" })
+        .getByRole("button", { name: "Notifications", exact: true });
+    await settings().click();
+    await soundSettings().click();
+    const mute = page.getByRole("switch", { name: "Mute notification sounds" });
+    await mute.click();
+    await expect(mute).toHaveAttribute("aria-checked", "true");
+    await page.reload();
+    await settings().click();
+    await soundSettings().click();
+    await expect(mute).toHaveAttribute("aria-checked", "true");
     await expect(
-      chat()
-        .getByRole("article", { name: /Reminder at .*Unread cue check/ })
-        .first(),
-    ).toContainText("Seen");
-    await capture(app, "15-card-seen");
+      page.getByRole("button", { name: "Preview Wood tap" }),
+    ).toBeEnabled();
+    await capture(app, "notifications-sound-settings");
+    await mute.click();
+    await expect(mute).toHaveAttribute("aria-checked", "false");
+    await reload();
   });
 
   test("a running wake-up shows its marker and Stop cancels it", async () => {

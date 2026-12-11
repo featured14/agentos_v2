@@ -3,7 +3,6 @@ import {
   AlarmClock,
   Ban,
   Bell,
-  Check,
   CircleSlash,
   Clock,
   Link,
@@ -13,7 +12,6 @@ import { runNotes, type ScheduleMark } from "../../shared/schedule";
 import { upcomingRuns } from "../../shared/schedule-time";
 import { Button } from "../ui/controls";
 import { Notice } from "../ui/feedback";
-import { cn } from "../lib/utils";
 import { hm, ruleWords, whenText } from "./format";
 import { ToneBadge } from "./parts";
 
@@ -74,11 +72,10 @@ export function ReminderCard({
 }) {
   return (
     <motion.article
+      data-reminder-id={mark.id}
+      tabIndex={-1}
       aria-label={`Reminder at ${hm(mark.at)}: ${mark.text ?? mark.title}`}
-      className={cn(
-        "flex gap-3 rounded-xl border bg-card px-3.5 py-3",
-        !mark.seen && "border-primary/60",
-      )}
+      className="flex gap-3 rounded-xl border bg-card px-3.5 py-3 focus-visible:ring-2 focus-visible:ring-ring"
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
     >
@@ -100,14 +97,6 @@ export function ReminderCard({
               <Clock aria-hidden="true" />
               Late · due {hm(mark.plannedAt)}
             </ToneBadge>
-          )}
-          {mark.seen ? (
-            <ToneBadge>
-              <Check aria-hidden="true" />
-              Seen
-            </ToneBadge>
-          ) : (
-            <ToneBadge tone="accent">New</ToneBadge>
           )}
         </div>
         <p className="font-read text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
