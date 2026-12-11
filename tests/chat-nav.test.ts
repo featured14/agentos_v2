@@ -365,6 +365,18 @@ describe("chatTitler", () => {
     expect(JSON.stringify(generate.mock.calls)).not.toContain("abcd1234");
     expect(titles.get("chat")).not.toContain("abcd1234");
   });
+
+  it.each([
+    "Authorization: `Bearer abcd1234efgh5678ijkl` call the API",
+    "token = `abcd1234efgh5678ijkl` for the API",
+    'api_key: "abcd1234efgh5678ijkl" for the API',
+    "Authorization: Basic abcd1234efgh5678ijkl please",
+  ])("redacts the whole credential in %j", async (prompt) => {
+    const { titles, generate, titler } = setup(undefined);
+    await titler.title("agent", "chat", prompt);
+    expect(JSON.stringify(generate.mock.calls)).not.toContain("abcd1234");
+    expect(titles.get("chat")).not.toContain("abcd1234");
+  });
 });
 
 describe("runtimes.chatTitle", () => {
