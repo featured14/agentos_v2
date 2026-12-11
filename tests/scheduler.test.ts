@@ -863,7 +863,7 @@ describe("plan", () => {
 });
 
 describe("review fixes", () => {
-  it("re-checks a started wake-up at the last barrier: expired or cancelled runs don't happen", async () => {
+  it("re-checks a started wake-up at the last barrier: an expired run doesn't happen", async () => {
     const w = world();
     const a = w.agent();
     await w.add(a.caller, {
@@ -968,5 +968,89 @@ describe("review fixes", () => {
     expect(marks.find((mark) => mark.kind === "reminder")?.text).toBe(
       "Stand up",
     );
+  });
+});
+
+describe("the last barrier", () => {
+  /** A due wake-up claimed by the scheduler, its agent still opening. */
+  async function claimed(input: Partial<ScheduleInput>, at = 10 * minute) {
+    const w = world();
+    const a = w.agent();
+    await w.add(a.caller, { action: "wake", payload: "Check it", ...input });
+    w.busy.add(a.agentId);
+    await w.run(t0 + at);
+    const [run] = w.runs() as { id: string }[];
+    db.prepare("UPDATE schedule_runs SET retry_at = NULL WHERE id = ?").run(
+      run!.id,
+    );
+    expect(
+      w.repo({ type: "schedule.begin", runId: run!.id, now: w.clock.now }),
+    ).toHaveProperty("run");
+    const deliver = (now: number) =>
+      w.repo({
+        type: "schedule.deliver",
+        agentId: a.agentId,
+        runId: run!.id,
+        chatId: a.chatId,
+        turnId: randomUUID(),
+        newChat: false,
+        fallback: null,
+        now,
+      });
+    const starts = () =>
+      w.repo({
+        type: "schedule.limits",
+        agentId: a.agentId,
+        now: w.clock.now,
+      }) as {
+        wakeStarts: number;
+        budgetStarts: number;
+      };
+    return { w, a, run: run!, deliver, starts };
+  }
+
+  it("lets a cancel win over a claimed one-shot, and refunds its start", async () => {
+    const { w, a, deliver, starts } = await claimed({
+      when: { inMinutes: 10 },
+    });
+    expect(starts().wakeStarts).toBe(1);
+    const scheduleId = idOf(w, a.agentId, 1);
+    expect(
+      await engine!.ui({ kind: "cancel", agentId: a.agentId, scheduleId }),
+    ).toBe(true);
+    expect(deliver(w.clock.now)).toBe(false);
+    expect(w.runs()).toMatchObject([{ state: "cancelled" }]);
+    expect(starts().wakeStarts).toBe(0);
+  });
+
+  it("stops a chain whose deadline passed while the agent opened", async () => {
+    const { w, deliver, starts } = await claimed(
+      {
+        when: { inMinutes: 5 },
+        chain: { deadline: new Date(t0 + 6 * minute).toISOString() },
+      },
+      5 * minute,
+    );
+    expect(deliver(t0 + 7 * minute)).toBe(false);
+    expect(db.prepare("SELECT state FROM schedule_chains").get()!.state).toBe(
+      "deadline",
+    );
+    expect(
+      w
+        .runs()
+        .map((run) => run.state)
+        .sort(),
+    ).toEqual(["cancelled", "stopped"]);
+    expect(starts().budgetStarts).toBe(0);
+  });
+
+  it("refunds the start of a run rejected for expiry", async () => {
+    const { deliver, starts } = await claimed({
+      importance: "droppable",
+      expiryMinutes: 1,
+      when: { inMinutes: 10 },
+    });
+    expect(deliver(t0 + 12 * minute)).toBe(false);
+    expect(starts().wakeStarts).toBe(0);
   });
 });

@@ -40,6 +40,11 @@ const selectItems = `SELECT s.*, p.name AS project_name, p.archived_at AS projec
   LEFT JOIN runtime_chats AS c ON c.id = s.chat_id AND c.agent_id = s.agent_id
   LEFT JOIN schedule_chains AS ch ON ch.id = s.chain_id`;
 
+/** A run that has not happened: waiting, or claimed by the scheduler but
+ *  not yet shown or handed to the agent (a cancel or stop still wins). */
+const unstarted = `(state = 'pending' OR (state = 'started' AND turn_id IS NULL))`;
+const unstartedRun = unstarted.replace(/state|turn_id/g, (name) => `r.${name}`);
+
 /** Schedules that may run now: active, not paused, in an active project,
  *  and (for chain checks) in an active chain. */
 const eligible = `s.paused_at IS NULL AND p.archived_at IS NULL
@@ -247,8 +252,9 @@ export function scheduleRepository(db: DatabaseSync) {
         db
           .prepare(
             `UPDATE schedule_runs SET state = ?, reason = ?, ended_at = ?,
-              chat_id = coalesce(chat_id, ?), after_row = coalesce(after_row, ?)
-            WHERE id = ? AND state = 'pending'`,
+              chat_id = coalesce(chat_id, ?), after_row = coalesce(after_row, ?),
+              started_at = NULL, rate = NULL
+            WHERE id = ? AND ${unstarted}`,
           )
           .run(state, reason, now, target.chatId, target.afterRow, runId)
           .changes,
@@ -280,7 +286,7 @@ export function scheduleRepository(db: DatabaseSync) {
       .prepare(
         `SELECT r.id, r.schedule_id FROM schedule_runs AS r
         JOIN schedule_items AS s ON s.id = r.schedule_id
-        WHERE s.chain_id = ? AND r.state = 'pending'`,
+        WHERE s.chain_id = ? AND ${unstartedRun}`,
       )
       .all(chainId))
       endPending(
@@ -675,7 +681,7 @@ export function scheduleRepository(db: DatabaseSync) {
           .prepare(
             `SELECT r.id, r.schedule_id FROM schedule_runs AS r
             JOIN schedule_items AS s ON s.id = r.schedule_id
-            WHERE s.chain_id = ? AND r.state = 'pending'`,
+            WHERE s.chain_id = ? AND ${unstartedRun}`,
           )
           .all(chain))
           endPending(
@@ -695,7 +701,7 @@ export function scheduleRepository(db: DatabaseSync) {
       let pending = 0;
       for (const run of db
         .prepare(
-          "SELECT id FROM schedule_runs WHERE schedule_id = ? AND state = 'pending'",
+          `SELECT id FROM schedule_runs WHERE schedule_id = ? AND ${unstarted}`,
         )
         .all(found.id))
         if (endPending(String(run.id), found.id, "cancelled", "cancelled", now))
@@ -1229,7 +1235,7 @@ export function scheduleRepository(db: DatabaseSync) {
         .prepare(
           `SELECT r.schedule_id, r.expires_at, s.action, s.state AS schedule_state,
             s.paused_at, s.repeat_until, p.archived_at, s.chain_id,
-            ch.state AS chain_state
+            ch.state AS chain_state, ch.deadline AS chain_deadline
           FROM schedule_runs AS r
           JOIN schedule_items AS s ON s.id = r.schedule_id
           JOIN projects AS p ON p.id = s.project_id
@@ -1243,6 +1249,16 @@ export function scheduleRepository(db: DatabaseSync) {
       // was cancelled, paused or archived, or whose expiry passed while the
       // agent was being opened, does not happen.
       const scheduleId = String(run.schedule_id);
+      // A chain whose deadline passed while the agent was being opened stops
+      // here, with its notice (this run is cancelled with it).
+      if (
+        run.chain_id !== null &&
+        run.chain_state === "active" &&
+        Number(run.chain_deadline) <= now
+      ) {
+        stopChain(String(run.chain_id), "deadline", now);
+        return false;
+      }
       const stopped =
         run.schedule_state === "cancelled" ||
         (run.chain_id !== null && run.chain_state !== "active");
@@ -1251,7 +1267,8 @@ export function scheduleRepository(db: DatabaseSync) {
         const target = noticeTarget(scheduleId);
         db.prepare(
           `UPDATE schedule_runs SET state = ?, reason = ?, ended_at = ?,
-            chat_id = coalesce(chat_id, ?), after_row = coalesce(after_row, ?)
+            chat_id = coalesce(chat_id, ?), after_row = coalesce(after_row, ?),
+            started_at = NULL, rate = NULL
           WHERE id = ?`,
         ).run(
           stopped ? "cancelled" : "skipped",
