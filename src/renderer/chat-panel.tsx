@@ -19,11 +19,12 @@ import {
 import { AnimatePresence, motion } from "motion/react";
 import { markdownStyles, SafeMarkdown } from "./safe-markdown";
 import type { ChatAgent } from "../shared/shell";
-import type { RecallEntry } from "../shared/memory";
+import type { RecallEntry, ShareReview } from "../shared/memory";
 import { Button } from "./components/ui/button";
 import type { DisplayTurn } from "./chat-state";
 import { useMemoryActivity } from "./memory/api";
 import { ReplyTrace } from "./memory/reply-trace";
+import { ShareReviewCard } from "./memory/share-review";
 import {
   Fold,
   instant,
@@ -119,6 +120,7 @@ const ChatTurn = memo(function ChatTurn({
   traceOpen,
   toggleTrace,
   openRecall,
+  reviews,
 }: {
   turn: DisplayTurn;
   newDay: boolean;
@@ -131,6 +133,8 @@ const ChatTurn = memo(function ChatTurn({
   traceOpen: boolean;
   toggleTrace: (turnId: string, open: boolean) => void;
   openRecall?: (turnId: string) => void;
+  /** Memories this turn asked to share, with the user's decisions. */
+  reviews?: ShareReview[];
 }) {
   return (
     <motion.div
@@ -185,6 +189,11 @@ const ChatTurn = memo(function ChatTurn({
               </div>
             </Grow>
           )}
+          {reviews?.map((review) => (
+            <div key={review.id} className="mt-2 w-full">
+              <ShareReviewCard review={review} />
+            </div>
+          ))}
           <Reveal show={turn.state === "streaming"}>
             <p
               role="status"
@@ -262,6 +271,9 @@ export function ChatPanel({
   const [recallByTurn, setRecallByTurn] = useState<
     ReadonlyMap<string, RecallEntry>
   >(new Map());
+  const [reviewsByTurn, setReviewsByTurn] = useState<
+    ReadonlyMap<string, ShareReview[]>
+  >(new Map());
   useEffect(() => {
     const ids = phases
       ? phases.split(",").map((key) => key.split(":")[0]!)
@@ -284,6 +296,29 @@ export function ChatPanel({
           setRecallByTurn(
             new Map(results.flat().map((entry) => [entry.turnId, entry])),
           );
+      },
+      () => undefined,
+    );
+    // Share requests the agent made in these turns: the approval cards.
+    Promise.all(
+      batches.map((turnIds) =>
+        window.shell.memoryView({
+          kind: "reviews",
+          agentId: agent.id,
+          turnIds,
+        }),
+      ),
+    ).then(
+      (results) => {
+        if (!live) return;
+        const byTurn = new Map<string, ShareReview[]>();
+        for (const review of results.flat())
+          if (review.turnId)
+            byTurn.set(review.turnId, [
+              ...(byTurn.get(review.turnId) ?? []),
+              review,
+            ]);
+        setReviewsByTurn(byTurn);
       },
       () => undefined,
     );
@@ -512,6 +547,7 @@ export function ChatPanel({
                         traceOpen={openTraces.has(turn.turnId)}
                         toggleTrace={toggleTrace}
                         openRecall={openRecall}
+                        reviews={reviewsByTurn.get(turn.turnId)}
                       />
                     );
                   })}

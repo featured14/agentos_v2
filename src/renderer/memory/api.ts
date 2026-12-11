@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
+  memoryReviewResult,
   memoryWriteResult,
   type MemoryActivity,
   type MemoryKind,
   type MemoryRecord,
   type MemoryViewRequest,
+  type ShareReview,
   type MemoryViewResponse,
 } from "../../shared/memory";
 
@@ -104,11 +106,55 @@ const refusals: Record<string, string> = {
   task_state: "Task status belongs on the task board, not in memory.",
   rate_limited: "Too many saves for now. Try again later.",
   invalid_replacement: "Pick an active replacement from the same store.",
+  not_active: "Only active memories can move.",
+  duplicate: "The target already has a memory with the same content.",
+  approval_required: "Agents change shared memories only with your approval.",
+  user_only: "Only you can pin or weight a shared memory.",
 };
+
+/** Records the user's decision on a share request. */
+export async function reviewShare(
+  review: Pick<ShareReview, "agentId" | "id" | "rev">,
+  decision: "approve" | "reject",
+): Promise<
+  { ok: true; state: ShareReview["state"] } | { ok: false; message: string }
+> {
+  try {
+    const result = memoryReviewResult.parse(
+      await window.shell.memory({
+        kind: "review",
+        agentId: review.agentId,
+        id: review.id,
+        rev: review.rev,
+        decision,
+      }),
+    );
+    if (result.refused === "decided" && result.state)
+      return { ok: true, state: result.state };
+    if (result.refused || !result.state)
+      return {
+        ok: false,
+        message:
+          result.refused === "stale_revision"
+            ? "The agent changed this memory since you looked. Review the new text."
+            : result.refused === "stale_replacement"
+              ? "The memory this would replace changed since the agent asked. Reject it; the agent can ask again."
+              : result.refused === "secret" || result.refused === "private_span"
+                ? "This memory now looks like it holds a secret or private text. Reject it."
+                : "This share request is no longer open.",
+      };
+    return { ok: true, state: result.state };
+  } catch {
+    return {
+      ok: false,
+      message: "The memory engine could not record the decision.",
+    };
+  }
+}
 
 async function write(
   agentId: string,
-  name: "memory_save" | "memory_update" | "memory_forget",
+  name: "memory_save" | "memory_update" | "memory_forget" | "memory_move",
   args: unknown,
 ): Promise<WriteOutcome> {
   try {
@@ -120,6 +166,8 @@ async function write(
         ok: false,
         message: refusals[result.refused] ?? "Memory refused the change.",
       };
+    if (name === "memory_move" && !result.moved)
+      return { ok: false, message: "Memory refused the change." };
     if (name === "memory_save" && !result.saved)
       return {
         ok: false,
@@ -127,7 +175,8 @@ async function write(
           ? `A similar memory exists: “${result.similar[0]!.title}”.`
           : "Memory refused the change.",
       };
-    return { ok: true, ...(result.saved && { id: result.saved.id }) };
+    const written = result.saved ?? result.moved;
+    return { ok: true, ...(written && { id: written.id }) };
   } catch {
     return {
       ok: false,
@@ -154,6 +203,23 @@ export function retireMemory(memory: MemoryRecord, reason: string) {
     id: memory.id,
     reason,
     mode: "obsolete",
+  });
+}
+
+/** Moves a memory to another scope as the operator, acting through `agentId`
+ *  (an agent that may write both the memory's store and the target). */
+export function moveMemory(
+  agentId: string,
+  memory: MemoryRecord,
+  to: string,
+  reason: string,
+) {
+  return write(agentId, "memory_move", {
+    id: memory.id,
+    to,
+    // The operator has no project: a private target holds everywhere.
+    ...(to === "private" && { global: true }),
+    reason,
   });
 }
 

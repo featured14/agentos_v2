@@ -19,6 +19,13 @@ const preferOver: Partial<Record<Tool, readonly string[]>> = {
   history_search: ["searching transcript or log files"],
 };
 
+/** Standing guidance a memory tool adds to the tool-use preamble. */
+const guidance: Partial<Record<Tool, readonly string[]>> = {
+  memory_save: [
+    'Saving a memory: choose the scope each time. "everyone" (shared): facts about the user, their preferences, how AgentOS works, conventions all agents need. "private": your own project work. Don\'t default to private; when unsure about something general, propose shared (the user approves it).',
+  ],
+};
+
 /** The most used memory tools load up front; the rest may be deferred. */
 const hot = new Set<Tool>(["memory_search", "memory_get"]);
 
@@ -109,6 +116,7 @@ export function memoryTools(
     family: "memory",
     description: descriptions[name],
     preferOver: preferOver[name],
+    guidance: guidance[name],
     kind: "system" as const,
     core: false,
     hot: hot.has(name),
@@ -127,6 +135,7 @@ export function memoryTools(
     viaEngine("memory_save"),
     viaEngine("memory_update"),
     viaEngine("memory_forget"),
+    viaEngine("memory_move"),
     defineTool({
       ...base("memory_proposals"),
       // A scheduled (system) turn may list proposals, never act on them.

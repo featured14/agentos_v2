@@ -12,16 +12,19 @@ import {
   shapeHealth,
   shapeLibrary,
   shapeRecall,
+  shapeReviews,
   type LogRow,
 } from "../src/memory/view";
 import { memoryService, type MemoryService } from "../src/memory/service";
 import { Store, type Memory, type Recall } from "../src/memory/store";
 import type { Identity } from "../src/memory/protocol";
-import type {
-  MemoryActivity,
-  MemoryAgentSummary,
-  MemoryLibrary,
-  RecallEntry,
+import {
+  memoryGrants,
+  type MemoryActivity,
+  type MemoryAgentSummary,
+  type MemoryLibrary,
+  type RecallEntry,
+  type ShareReview,
 } from "../src/shared/memory";
 import { channels } from "../src/shared/shell";
 
@@ -202,6 +205,88 @@ describe("recall shaping", () => {
     );
     expect(usage.get("m1")).toEqual({ count: 2, last: 20 });
     expect(usage.get("m2")).toEqual({ count: 2, last: 20 });
+  });
+});
+
+describe("share review shaping", () => {
+  it("shapes one agent's requests with their state, oldest first", () => {
+    const agent = { id: randomUUID(), name: "Mira" };
+    const by = (turn: string) => ({
+      ...memory({ id: "x" }).provenance,
+      author: agent.id,
+      turn,
+    });
+    const requested = (day: number) => `2026-12-0${day}T00:00:00.000Z`;
+    const stored = [
+      memory({
+        id: "mem-00000002",
+        scope: "everyone",
+        status: "pending",
+        provenance: by("t2"),
+        review: {
+          request: "save",
+          supersedes: "mem-00000009",
+          requested: requested(2),
+        },
+      }),
+      memory({
+        id: "mem-00000001",
+        scope: "everyone",
+        status: "forgotten",
+        rev: 2,
+        provenance: by("t1"),
+        review: {
+          request: "move",
+          source: { id: "mem-00000005", rev: 1 },
+          requested: requested(1),
+          decision: "rejected",
+          decided: requested(3),
+        },
+      }),
+      memory({
+        id: "mem-00000003",
+        scope: "everyone",
+        status: "obsolete",
+        provenance: by("t1"),
+        review: { request: "copy", requested: requested(4) },
+      }),
+      // Another agent's request, and an entry with no request.
+      memory({
+        id: "mem-00000004",
+        scope: "everyone",
+        status: "pending",
+        provenance: { ...by("t1"), author: randomUUID() },
+        review: { request: "save", requested: requested(1) },
+      }),
+      memory({ id: "mem-00000009", scope: "everyone", title: "Old rule" }),
+    ];
+    expect(
+      shapeReviews(agent, stored, {}).map(({ id, state }) => [id, state]),
+    ).toEqual([
+      ["mem-00000001", "rejected"],
+      ["mem-00000002", "pending"],
+      ["mem-00000003", "withdrawn"],
+    ]);
+    expect(shapeReviews(agent, stored, { pendingOnly: true })).toEqual([
+      {
+        id: "mem-00000002",
+        rev: 1,
+        title: "Title mem-00000002",
+        content: "Content",
+        kind: "fact",
+        scope: "everyone",
+        request: "save",
+        state: "pending",
+        agentId: agent.id,
+        author: "Mira",
+        turnId: "t2",
+        requested: requested(2),
+        replaces: { id: "mem-00000009", title: "Old rule", by: "user" },
+      } satisfies ShareReview,
+    ]);
+    expect(
+      shapeReviews(agent, stored, { turnIds: ["t1"] }).map(({ id }) => id),
+    ).toEqual(["mem-00000001", "mem-00000003"]);
   });
 });
 
@@ -605,6 +690,36 @@ describe("memory IPC", () => {
       recall: { turns: 1 },
     });
 
+    // Every main agent writes the common scope, so the operator can move a
+    // private memory there; every agent then sees it, writable.
+    expect(all.agents[0]!.grants).toEqual([
+      { scope: "team", write: false },
+      { scope: "everyone", write: true },
+    ]);
+    const moved = (await tool(event, {
+      kind: "tool",
+      agentId: mira,
+      name: "memory_move",
+      args: { id: own.saved.id, to: "everyone", reason: "Share with all" },
+    })) as { moved: { id: string } };
+    await expect
+      .poll(() =>
+        sent
+          .filter((activity) => activity.operation === "move")
+          .map((activity) => activity.phase),
+      )
+      .toEqual(["started", "completed"]);
+    const nicos = (await view(event, {
+      kind: "library",
+      agentId: nico,
+    })) as MemoryLibrary;
+    expect(
+      nicos.memories.find((entry) => entry.id === moved.moved.id),
+    ).toMatchObject({
+      owner: { type: "shared", scope: "everyone" },
+      writable: true,
+    });
+
     await expect(
       view(event, { kind: "library", agentId: off }),
     ).rejects.toThrow("Unknown memory owner");
@@ -622,5 +737,110 @@ describe("memory IPC", () => {
     await expect(view(stranger, { kind: "health" })).rejects.toThrow(
       "Unauthorized",
     );
+  });
+
+  it("serves an agent's share requests and records only the user's decision", async () => {
+    const mira = randomUUID();
+    const registry = {
+      list: vi.fn(async () => [{ id: mira, enabled: true }]),
+      get: vi.fn(async (id: string) =>
+        id === mira
+          ? {
+              agent: { enabled: true },
+              revision: {
+                definition: { kind: "main", name: "Mira", config: {} },
+              },
+            }
+          : null,
+      ),
+    } as unknown as Parameters<typeof installMemoryIpc>[1];
+    const frame = { url: "file:///test/index.html" };
+    const sender = { mainFrame: frame, isDestroyed: () => false };
+    const event = {
+      senderFrame: frame,
+      sender,
+    } as unknown as IpcMainInvokeEvent;
+    installMemoryIpc(
+      shellAuthorization(
+        { webContents: sender } as unknown as BrowserWindow,
+        frame.url,
+      ),
+      registry,
+      service,
+      async () => [],
+    );
+    const tool = handlers.get(channels.memory)!;
+    const view = handlers.get(channels.memoryView)!;
+    const turnId = randomUUID();
+    // The agent asks from a chat turn, through the engine as its host would.
+    const asked = await service.call<{ saved: { id: string }; pending: true }>({
+      kind: "tool",
+      who: {
+        agentId: mira,
+        turnId,
+        session: randomUUID(),
+        origin: "user",
+        runtime: "codex",
+        model: "fixture",
+        grants: memoryGrants(),
+      },
+      name: "memory_save",
+      args: {
+        title: "Board numbering",
+        content: "Each agent's board numbers its tasks from one.",
+        kind: "convention",
+        scope: "everyone",
+        global: true,
+      },
+    });
+    expect(asked.pending).toBe(true);
+    const id = asked.saved.id;
+    expect(
+      await view(event, { kind: "reviews", agentId: mira, turnIds: [turnId] }),
+    ).toEqual([
+      expect.objectContaining({
+        id,
+        rev: 1,
+        state: "pending",
+        request: "save",
+        author: "Mira",
+        agentId: mira,
+        turnId,
+      }),
+    ]);
+    expect(await view(event, { kind: "reviews", pendingOnly: true })).toEqual([
+      expect.objectContaining({ id }),
+    ]);
+    // Only a well-formed decision passes.
+    for (const bad of [
+      { kind: "review", agentId: mira, id, rev: 0, decision: "approve" },
+      { kind: "review", agentId: mira, id, rev: 1, decision: "publish" },
+      { kind: "review", agentId: mira, id: "x", rev: 1, decision: "approve" },
+    ])
+      await expect(tool(event, bad)).rejects.toThrow();
+    await expect(
+      tool(event, {
+        kind: "review",
+        agentId: randomUUID(),
+        id,
+        rev: 1,
+        decision: "approve",
+      }),
+    ).rejects.toThrow("Unknown memory owner");
+    expect(
+      await tool(event, {
+        kind: "review",
+        agentId: mira,
+        id,
+        rev: 1,
+        decision: "approve",
+      }),
+    ).toEqual({ state: "approved" });
+    expect(await view(event, { kind: "reviews", pendingOnly: true })).toEqual(
+      [],
+    );
+    expect(await view(event, { kind: "reviews", agentId: mira })).toEqual([
+      expect.objectContaining({ id, rev: 2, state: "approved" }),
+    ]);
   });
 });

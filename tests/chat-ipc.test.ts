@@ -742,7 +742,11 @@ it("binds kernel services to the calling agent", async () => {
   expect(memory.call).toHaveBeenLastCalledWith(
     expect.objectContaining({
       who: expect.objectContaining({
-        grants: [{ scope: "team", write: false }],
+        // Every main agent also writes the common scope.
+        grants: [
+          { scope: "team", write: false },
+          { scope: "everyone", write: true },
+        ],
         // The project comes from the chat, never from the host.
         project: projectId,
       }),

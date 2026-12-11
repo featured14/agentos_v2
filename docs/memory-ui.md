@@ -5,9 +5,19 @@ typed shell IPC and never opens a memory database.
 
 - **Memory** in the sidebar: Memories (search, agent, scope, kind and status
   filters, a list and detail with provenance, connections, revisions and recall
-  usage, plus edit, pin and mark obsolete), Inbox, Recall log and Health.
-  The Inbox lists proposals from `memory_proposals`, which stays empty until
-  distillation lands.
+  usage, plus edit, pin, move and mark obsolete), Inbox, Recall log and
+  Health. Move sends a private entry to every project or to a shared scope its
+  agent writes, or a shared entry to a writer's private store; the original
+  stays in history as obsolete, with a pointer to the moved entry.
+  The Inbox lists share requests waiting for approval (its tab shows the
+  count), each with Approve and Reject, then proposals from
+  `memory_proposals`, which stays empty until distillation lands. Pending
+  entries also appear in Memories under the "Waiting for approval" status.
+- The chat: when an agent asks to share a memory (a shared save, move or
+  copy), an approval card follows that reply, with the memory's text, why,
+  tags and what it would replace (and whose that is), the asking agent and
+  Approve and Reject. The card keeps its outcome (approved,
+  rejected or withdrawn) across restarts; the text shows as plain text.
 - The agent page: **Projects**, **Tasks**, **Memory** and **Overview** tabs
   under the agent's name, with no breadcrumbs. The Memory tab shows the agent's
   private store and the shared scopes it was granted. A scope is read-only
@@ -59,11 +69,11 @@ writer has created and migrated a store, its views are read by the writer. Witho
 covers that agent's private store and granted scopes only. Records name other
 agents only in the global view. Shared entries appear once, edited through an
 agent that has write access to the scope. Writes reuse `shell:memory`
-(`memory_save`, `memory_update`, `memory_forget` and `profile`) as the
-operator.
+(`memory_save`, `memory_update`, `memory_forget`, `memory_move` and
+`profile`) as the operator.
 
 `shell:memory-activity` pushes one event when an engine operation starts and
-one when it ends (`recall`, `save`, `update`, `forget`). Each event has the
+one when it ends (`recall`, `save`, `update`, `forget`, `move`). Each event has the
 agent, outcome, latency and injected count. The activity strip animates only
 between those two events. It shows the outcome for 2.5 seconds, then returns
 to "Memory is quiet". The views reload after each finished operation.
@@ -72,7 +82,7 @@ For these views the engine adds three read-only worker operations: `list`
 (an operator's visible entries, without soft-deleted ones), `logs` (the newest
 recall log rows, capped at 500 per agent) and `engine` (the embedder id and its
 last reported RSS). The memory service reports activity for recall and the
-three write tools.
+four write tools.
 
 ## Graph
 

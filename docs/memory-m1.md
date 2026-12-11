@@ -4,7 +4,66 @@ The app starts a dedicated SQLite worker on demand. It keeps private stores
 under `userData/memory/<agent-id>.sqlite` and explicitly granted stores under
 `userData/memory/shared-<scope>.sqlite`. The app chooses both files and
 provenance from the active definition and turn, never from MCP claims.
-Shared grants default to none. Only the operator can mark a shared entry
+Every main agent reads and writes the common shared scope `everyone`, unless
+its definition grants that scope differently; other shared scopes need an
+explicit grant. Only user turns (and the operator) write to a shared scope:
+scheduled and report turns keep to the private store. A shared memory holds
+in every project, so a save from a project chat needs `global`, and a
+project-limited memory is made global before it moves to a shared scope. In a
+shared store an agent retires only the entries it wrote; the operator may
+change any. Recalled shared entries say who wrote them (`by`: user, you or
+another agent). Any text change clears an entry's shareable approval.
+
+**Approval.** Every main agent reads `everyone`, but an agent's write to a
+shared store waits for the user (the operator's own writes from the Memory
+page do not). `memory_save` to a shared scope and `memory_move` (or a copy)
+into one write the entry with status `pending` and a `review` record (request
+`save`, `move` or `copy`, the private source and its revision, or the entry it
+`supersedes`). A pending entry is hidden from every other agent (search, get,
+recall, links and duplicate hints) and never recalled; the asking agent can
+read it, edit it (each edit bumps the revision) or retire it (withdrawn). The
+tool result says `pending: true`. The user decides with the `review` memory
+request (`agentId` of the asking agent, `id`, the `rev` they saw, `approve` or
+`reject`); a revision that changed since then is refused as
+`stale_revision`, so an edited entry needs a fresh decision. Approve makes it
+active, retires the entry it supersedes, and for a move retires the private
+original with a pointer (unless the original changed after the request: it
+then stays, and the card says so). Reject soft-deletes the shared entry; the
+original is untouched. Approving again, or the agent's next recall, finishes
+a move whose original was not retired yet. A replacement is approved only
+while the entry it supersedes is still active at the revision the agent saw
+(`stale_replacement` otherwise), so two corrections never both go live. A
+withdrawn or rejected request stays hidden from other agents. Moving a memory
+whose exact revision the user already approved as a copy only retires the
+original, with no new request. Only the user pins or weights a shared entry (`user_only`
+for an agent's patch to its request), and the approval card shows the tags, so
+nothing the user did not see goes live. An agent
+cannot edit a shared entry other agents already read
+(`approval_required`): it saves a replacement with `supersedes`, which may
+name any active entry of that store, for the user to approve. On the agent's
+next turn with recall, `<agentos_memories>` carries `share_decisions` for
+decisions of the last 14 days it was not yet told (recorded as `reviews` in
+the turn's recall log), so each outcome is told once.
+
+The tool descriptions and the tool-use preamble ask agents to choose the scope
+on every save: shared for facts about the user, their preferences, how
+AgentOS works and conventions every agent needs; private for their own project
+work; and to propose shared when something general is in doubt.
+
+`memory_move` changes where a memory lives. An agent moves only its own
+private memories: to a shared scope it may write (a new entry in that store;
+the original is retired as obsolete with a pointer to it, or kept with `copy`),
+or between the chat's project and every project (`to: "private"` with
+`global`; the same entry gets a new revision). Moves to a shared store count
+against the save quota and refuse an identical active entry there. The
+operator may also move a shared entry into a private store; the retired
+shared original stays readable, as obsolete, to agents with access to its
+scope. A retry after an interrupted move finishes from the copy already
+written (its provenance names the original), and an identical entry blocks a
+move only where it is visible. A moved entry
+starts unshareable and without links, and its provenance names the original.
+
+Only the operator can mark a shared entry
 shareable for untrusted reads. Editing the content clears that approval. Revision snapshots are immutable. Retirement
 and soft deletion keep the revision trail. Removing an agent removes its
 private store and snapshots but does not touch shared stores.

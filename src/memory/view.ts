@@ -9,6 +9,7 @@ import type {
   MemoryViewResponse,
   RecallEntry,
   RecallItem,
+  ShareReview,
 } from "../shared/memory";
 import { queryTerms, type Identity } from "./protocol";
 import type { Memory, Recall, Store } from "./store";
@@ -166,6 +167,7 @@ export function shapeLibrary(
         ...(memory.why && { why: memory.why }),
         kind: memory.kind,
         scope: memory.scope,
+        ...(memory.project && { project: memory.project }),
         status: memory.status,
         pinned: memory.pinned,
         tags: memory.tags ?? [],
@@ -236,7 +238,7 @@ export function shapeHealth(
       .map(([kind, count]) => ({ kind, count }))
       .sort((a, b) => b.count - a.count),
     total: active.length,
-    obsolete: memories.length - active.length,
+    obsolete: memories.filter((memory) => memory.status === "obsolete").length,
     recall: {
       turns: rows.length,
       injected: rows.reduce((sum, row) => sum + row.recall.injected.length, 0),
@@ -278,6 +280,74 @@ export function shapeRevisions(
   }));
 }
 
+/** One agent's share requests for its approval cards, oldest first. A
+ *  request the agent withdrew before the user decided shows as withdrawn. */
+export function shapeReviews(
+  agent: Pick<MemoryAgentSummary, "id" | "name">,
+  memories: Memory[],
+  { turnIds, pendingOnly }: { turnIds?: string[]; pendingOnly?: boolean },
+): ShareReview[] {
+  const turns = turnIds && new Set(turnIds);
+  const byId = new Map(memories.map((memory) => [memory.id, memory]));
+  return memories
+    .flatMap((memory): ShareReview[] => {
+      const { review, provenance: source } = memory;
+      if (!review || source.author !== agent.id) return [];
+      const state =
+        memory.status === "pending"
+          ? "pending"
+          : (review.decision ?? "withdrawn");
+      if (pendingOnly && state !== "pending") return [];
+      if (turns && !(source.turn && turns.has(source.turn))) return [];
+      const replaced = review.supersedes
+        ? byId.get(review.supersedes)
+        : undefined;
+      const moved =
+        state === "approved" && review.request === "move" && review.source
+          ? byId.get(review.source.id)
+          : undefined;
+      const original =
+        moved?.status === "obsolete" && moved.superseded_by === memory.id
+          ? "retired"
+          : moved?.status === "active" && moved.rev !== review.source?.rev
+            ? "kept"
+            : undefined;
+      return [
+        {
+          id: memory.id,
+          rev: memory.rev,
+          title: memory.title,
+          content: memory.content,
+          ...(memory.why && { why: memory.why }),
+          ...(memory.tags?.length && { tags: memory.tags }),
+          kind: memory.kind,
+          scope: memory.scope,
+          request: review.request,
+          state,
+          agentId: agent.id,
+          author: agent.name,
+          ...(source.turn && { turnId: source.turn }),
+          requested: review.requested,
+          ...(review.decided && { decided: review.decided }),
+          ...(review.supersedes && {
+            replaces: {
+              id: review.supersedes,
+              title: replaced?.title ?? review.supersedes,
+              by:
+                replaced?.provenance.author === "user"
+                  ? "user"
+                  : replaced?.provenance.author === agent.id
+                    ? "self"
+                    : "other",
+            },
+          }),
+          ...(original && { original }),
+        },
+      ];
+    })
+    .sort((a, b) => a.requested.localeCompare(b.requested));
+}
+
 /** The Memory UI's identity for an agent: an operator, never a chat turn. */
 export function operator(
   agentId: string,
@@ -310,7 +380,10 @@ export type ViewInput = {
 };
 
 export function memoryView(
-  store: Pick<Store, "list" | "logs" | "profile" | "engine" | "revisions">,
+  store: Pick<
+    Store,
+    "list" | "logs" | "profile" | "engine" | "revisions" | "reviews"
+  >,
   { request, agents, times: pairs }: ViewInput,
 ): MemoryViewResponse[keyof MemoryViewResponse] {
   const times = new Map(pairs);
@@ -359,6 +432,17 @@ export function memoryView(
         store.engine(),
       );
     }
+    case "reviews":
+      return agents.flatMap((agent) => {
+        const who = operator(agent.id, agent.grants);
+        // The memories a replacement may name come from the same stores.
+        const memories = [...store.reviews(who), ...store.list(who)];
+        return shapeReviews(
+          agent,
+          [...new Map(memories.map((m) => [m.id, m])).values()],
+          request,
+        );
+      });
     case "revisions": {
       const [agent] = agents;
       return shapeRevisions(

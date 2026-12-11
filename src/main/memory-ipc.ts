@@ -1,6 +1,7 @@
 import { ipcMain, type WebContents } from "electron";
 import { channels } from "../shared/shell";
 import {
+  memoryGrants,
   memoryRequest,
   memoryViewRequest,
   type MemoryAgentSummary,
@@ -24,7 +25,7 @@ async function memoryAgents(registry: Registry, only?: string) {
         id,
         name: definition.name,
         ...(definition.config?.color && { color: definition.config.color }),
-        grants: definition.config?.memoryGrants ?? [],
+        grants: memoryGrants(definition.config?.memoryGrants),
       });
   };
   if (only) {
@@ -60,7 +61,7 @@ export function installMemoryIpc(
       throw new Error("Unknown memory owner");
     const who = operator(
       input.agentId,
-      entry.revision.definition.config?.memoryGrants ?? [],
+      memoryGrants(entry.revision.definition.config?.memoryGrants),
       input.kind === "recallLog" ? input.turnId : undefined,
     );
     switch (input.kind) {
@@ -84,6 +85,16 @@ export function installMemoryIpc(
           id: input.id,
           value: input.value,
         });
+      // Only the user decides, from the app's own window: agents have no
+      // path to this request.
+      case "review":
+        return memory.call({
+          kind: "review",
+          who,
+          id: input.id,
+          rev: input.rev,
+          decision: input.decision,
+        });
     }
   });
 
@@ -102,7 +113,7 @@ export function installMemoryIpc(
         request.kind === "health" ? undefined : request.agentId,
       );
       const times: [string, number][] = [];
-      if (request.kind !== "revisions")
+      if (request.kind !== "revisions" && request.kind !== "reviews")
         for (const agent of agents)
           times.push(
             ...(await chatTimes(

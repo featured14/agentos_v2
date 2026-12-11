@@ -22,7 +22,9 @@ const prompt = fullPrompt
   .replace("You may use emojis (Unicode or :shortcodes:) sparingly.\n\n", "")
   // A new chat's project note.
   .replace(/^This chat belongs to your project "[^"\n]*"\. [^\n]*\n\n/, "")
-  .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "");
+  .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "")
+  // Recalled memories (and share decisions) come next.
+  .replace(/^<agentos_memories>\n[\s\S]*?\n<\/agentos_memories>\n\n/, "");
 // Runs without ever producing output, e.g. to crash its host meanwhile.
 if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));
 // Replies after a pause: a reply that is still running, or one that ends

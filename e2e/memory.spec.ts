@@ -647,6 +647,63 @@ test(
         expect(first).toBeLessThan(10);
       });
 
+      await test.step("moves a private memory to the scope every agent reads", async () => {
+        await page.getByRole("button", { name: "List", exact: true }).click();
+        await page
+          .getByRole("searchbox", { name: "Search memories" })
+          .fill("Keep motion brief");
+        await page
+          .getByRole("list", { name: "Memories across agents" })
+          .getByRole("button", { name: /Keep motion brief and optional/ })
+          .click();
+        const detail = page.getByRole("article", { name: "Memory detail" });
+        await expect(detail).toContainText("Mira · Private");
+        await detail.getByRole("button", { name: "Move", exact: true }).click();
+        const form = detail.getByRole("form", { name: "Move memory" });
+        await expect(
+          form.getByRole("combobox", { name: "Move to" }),
+        ).toHaveText("Shared · Everyone");
+        await expect(form).toContainText(
+          "Every agent with access to “Everyone” will see it.",
+        );
+        await form
+          .getByRole("textbox", { name: "Why move it?" })
+          .fill("Every agent should know this");
+        await form.getByRole("button", { name: "Move memory" }).click();
+        await expect(detail).toContainText("Shared · Everyone");
+        await expect(
+          detail.getByRole("heading", {
+            name: "Keep motion brief and optional",
+          }),
+        ).toBeVisible();
+        await capture(app!, info, "11-moved-to-everyone");
+        // The operator's own move needs no approval: no pending state, no
+        // share-request card, and the Inbox stays empty.
+        await expect(detail).not.toContainText(/waiting for approval/i);
+        await expect(
+          page.getByRole("group", { name: /^Share request:/ }),
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole("tab", { name: "Inbox", exact: true }),
+        ).toBeVisible();
+        // The original stays in history as obsolete, pointing at the move.
+        const moved = await (
+          await shell(page)
+        ).evaluate(
+          (shell, id) =>
+            shell.memory({
+              kind: "tool",
+              agentId: id.mira,
+              name: "memory_get",
+              args: { ids: [id.motion] },
+            }),
+          ids,
+        );
+        expect(moved).toMatchObject({
+          memories: [{ status: "obsolete", superseded_by: expect.any(String) }],
+        });
+      });
+
       expect(cspErrors).toEqual([]);
       await expect(page.locator("style")).toHaveCount(0);
     } finally {

@@ -12,16 +12,22 @@ import {
 } from "../components/ui/collapsible";
 import { Label } from "../components/ui/label";
 import { Button, IconButton, Input, Textarea } from "../ui/controls";
-import { retireMemory, updateMemory, type WriteOutcome } from "./api";
+import {
+  moveMemory,
+  retireMemory,
+  updateMemory,
+  type WriteOutcome,
+} from "./api";
 import {
   dateTime,
   kindLabel,
+  moveTargets,
   ownerLabel,
   provenanceLabel,
   scopeLabel,
   shortDate,
 } from "./format";
-import { Dot, Tag } from "./parts";
+import { Dot, Picker, Tag } from "./parts";
 
 const section = "flex flex-col gap-2 border-t pt-4";
 const collapsibleTrigger =
@@ -182,6 +188,86 @@ function EditForm({
   );
 }
 
+function MoveForm({
+  memory,
+  agents,
+  moved,
+  cancel,
+}: {
+  memory: MemoryRecord;
+  agents: MemoryAgentSummary[];
+  moved(id: string | undefined): void;
+  cancel(): void;
+}) {
+  const options = moveTargets(memory, agents);
+  const [target, setTarget] = useState(options[0]?.value ?? "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const chosen = options.find((option) => option.value === target);
+  return (
+    <form
+      className="flex flex-col gap-2 rounded-lg border p-3"
+      aria-label="Move memory"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!chosen || !reason.trim() || busy) return;
+        setBusy(true);
+        setError(undefined);
+        const outcome = await moveMemory(
+          chosen.agentId,
+          memory,
+          chosen.to,
+          reason.trim(),
+        );
+        setBusy(false);
+        if (outcome.ok) moved(outcome.id);
+        else setError(outcome.message);
+      }}
+    >
+      <Label>Move to</Label>
+      <Picker
+        label="Move to"
+        value={target}
+        onChange={setTarget}
+        options={options}
+      />
+      <p className="text-sm text-muted-foreground">
+        {chosen?.to === "private"
+          ? memory.owner.type === "agent"
+            ? "It will hold in every project, not only the one it was saved in."
+            : "This agent gets a private copy. The shared entry is marked obsolete and leaves recall, but agents with access to this scope can still open it in history."
+          : `Every agent with access to “${scopeLabel(chosen?.to ?? "")}” will see it. The original stays in history as obsolete, with a pointer to the moved entry.`}
+      </p>
+      <Label htmlFor="move-reason">Why move it?</Label>
+      <Input
+        id="move-reason"
+        autoFocus
+        maxLength={240}
+        value={reason}
+        onChange={(event) => setReason(event.target.value)}
+      />
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      )}
+      <div className="flex gap-2">
+        <Button
+          type="submit"
+          size="sm"
+          disabled={!chosen || !reason.trim() || busy}
+        >
+          {busy ? "Moving…" : "Move memory"}
+        </Button>
+        <Button variant="outline" size="sm" onClick={cancel}>
+          Cancel
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 export function MemoryDetail({
   memory,
   memories,
@@ -197,7 +283,7 @@ export function MemoryDetail({
   open(id: string): void;
   openSource?: (agentId: string, turnId: string) => void;
 }) {
-  const [mode, setMode] = useState<"view" | "edit" | "retire">("view");
+  const [mode, setMode] = useState<"view" | "edit" | "retire" | "move">("view");
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
@@ -216,6 +302,7 @@ export function MemoryDetail({
         )
       : undefined;
   const editable = memory.writable && memory.status === "active";
+  const movable = editable && moveTargets(memory, agents).length > 0;
   const finish = (message: string) => (outcome?: WriteOutcome) => {
     setMode("view");
     if (outcome?.ok) setNotice(message);
@@ -239,7 +326,11 @@ export function MemoryDetail({
           <div className="flex flex-wrap gap-1.5">
             <Tag>{kindLabel(memory.kind)}</Tag>
             <Tag>{scopeLabel(memory.scope)}</Tag>
+            {memory.project && <Tag>One project</Tag>}
             {memory.status === "obsolete" && <Tag tone="warn">Obsolete</Tag>}
+            {memory.status === "pending" && (
+              <Tag tone="warn">Waiting for approval</Tag>
+            )}
             {memory.pinned && <Tag tone="solid">Pinned</Tag>}
             {!memory.writable && <Tag tone="solid">Read-only</Tag>}
           </div>
@@ -273,6 +364,13 @@ export function MemoryDetail({
           <Lock aria-hidden="true" className="size-4!" /> This store is
           read-only here. An agent with write access to “
           {scopeLabel(memory.scope)}” can change it.
+        </p>
+      )}
+      {memory.status === "pending" && (
+        <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+          {memory.provenance.author} asked to share this. Other agents see it
+          only after you approve it: open the Inbox, or the agent's chat, to
+          approve or reject it.
         </p>
       )}
       {memory.status === "obsolete" && (
@@ -335,6 +433,15 @@ export function MemoryDetail({
               >
                 {memory.pinned ? "Unpin" : "Pin"}
               </Button>
+              {movable && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setMode("move")}
+                >
+                  Move
+                </Button>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -343,6 +450,17 @@ export function MemoryDetail({
                 Mark obsolete
               </Button>
             </div>
+          )}
+          {mode === "move" && (
+            <MoveForm
+              memory={memory}
+              agents={agents}
+              cancel={() => setMode("view")}
+              moved={(id) => {
+                if (id && id !== memory.id) open(id);
+                else finish("Moved.")({ ok: true });
+              }}
+            />
           )}
           {mode === "retire" && (
             <form

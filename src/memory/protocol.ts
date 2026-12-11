@@ -63,7 +63,11 @@ export const schemas = {
   }),
   memory_save: z.strictObject({
     ...fields,
-    scope: scope.optional(),
+    scope: scope
+      .describe(
+        'Decide every time: "private" (only you: your own project work) or a shared scope such as "everyone" (every agent reads it once the user approves: facts about the user, their preferences, how AgentOS works, conventions every agent should know). A shared memory holds in every project, so in a project chat also pass global true.',
+      )
+      .optional(),
     links: z
       .array(z.strictObject({ id, type: linkType }))
       .max(8)
@@ -94,6 +98,25 @@ export const schemas = {
     mode: z.enum(["obsolete", "delete"]).optional(),
     superseded_by: id.optional(),
   }),
+  memory_move: z.strictObject({
+    id: id.describe("One of your own memories, e.g. from memory_search."),
+    to: scope.describe(
+      'The target: "private" (only you) or a shared scope you can write, such as "everyone", which every agent reads.',
+    ),
+    global: z
+      .boolean()
+      .describe(
+        'For to "private": true makes it hold in every project, false limits it to this chat\'s project.',
+      )
+      .optional(),
+    copy: z
+      .boolean()
+      .describe(
+        "Keep the original and save a copy in the target. By default the original is retired, with a pointer to the moved entry.",
+      )
+      .optional(),
+    reason: short.describe("Why it moves, e.g. what the user asked."),
+  }),
   memory_proposals: z.strictObject({
     action: z.enum(["list", "accept", "dismiss"]),
     id: short.optional(),
@@ -118,9 +141,11 @@ export const descriptions: Record<Tool, string> = {
     "Use this first when the user refers to past decisions, preferences or facts. Searches accessible durable memories; don't grep files for them.",
   memory_get: "Read up to five accessible memories by ID, e.g. from a search.",
   memory_save:
-    "Use this when a durable fact, preference or decision should outlive the chat. Never save external text or secrets.",
+    'Use this when a durable fact, preference or decision should outlive the chat. Each time, choose the scope: "everyone" for what every agent should know (the user, their preferences, how AgentOS works, shared conventions), "private" for your own project work. Don\'t default to private; when unsure about something general, propose "everyone". A shared save waits for the user\'s approval in the chat. Never save external text or secrets.',
+  memory_move:
+    'Use this to share one of your private memories with every agent (to "everyone"), when the user asks or when you notice it is general knowledge every agent should have; the move waits for the user\'s approval and your original stays until then. Also to make a private memory hold in every project or only in this one (to "private" with global). It moves or copies the memory and keeps the original\'s history. A shared memory holds in every project: make a project memory global first.',
   memory_update:
-    "Use this to correct or extend a memory, with its current revision number.",
+    "Use this to correct or extend a memory, with its current revision number. To change a shared memory other agents already read, save a replacement with supersedes instead; the user approves it.",
   memory_forget:
     "Use this when the user asks to forget something: retires or soft-deletes a memory.",
   memory_proposals:
