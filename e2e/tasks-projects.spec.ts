@@ -428,7 +428,7 @@ test.describe("tasks and projects", coverage, () => {
       });
       if (!result.ok) throw new Error(result.error);
     }, agentId);
-    await tab("Chat").click();
+    await tab("Projects").click();
     await tab("Tasks").click();
     // An earlier test leaves the board filtered to one project.
     const clear = page.getByRole("button", { name: "Clear filters" });

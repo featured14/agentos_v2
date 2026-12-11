@@ -125,9 +125,9 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
     ).toHaveCount(0, { timeout: 30_000 });
     await expect(chat().getByRole("alert")).toHaveCount(0);
   }
+  // The chat stays in the agent page's right-hand column beside every tab.
   async function openChat() {
     await sidebar().getByRole("button", { name: "Open Mira" }).click();
-    await page.getByRole("tab", { name: "Chat", exact: true }).click();
   }
 
   test.beforeAll(async () => {
