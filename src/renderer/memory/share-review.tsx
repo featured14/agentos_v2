@@ -83,11 +83,11 @@ export function ShareReviewCard({
       </p>
       <div className="flex flex-col gap-1">
         <p className="font-semibold [overflow-wrap:anywhere]">{review.title}</p>
-        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+        <p className="font-read whitespace-pre-wrap [overflow-wrap:anywhere]">
           {review.content}
         </p>
         {review.why && (
-          <p className="text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+          <p className="font-read text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
             Why: {review.why}
           </p>
         )}

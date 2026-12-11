@@ -77,7 +77,7 @@ export function AppSidebar({
           />
           <span
             aria-hidden="true"
-            className={`text-lg font-bold tracking-[2px] ${label}`}
+            className={`text-[17px] font-bold tracking-[0.14em] ${label}`}
           >
             AGENT<span className="text-sidebar-primary">OS</span>
           </span>

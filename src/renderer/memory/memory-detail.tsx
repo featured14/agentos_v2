@@ -397,13 +397,15 @@ export function MemoryDetail({
         <EditForm memory={memory} done={finish("Saved a new revision.")} />
       ) : (
         <>
-          <p className="text-sm leading-6 whitespace-pre-wrap">
+          <p className="font-read text-sm leading-6 whitespace-pre-wrap">
             {memory.content}
           </p>
           {memory.why && (
             <div className="rounded-lg border px-3 py-2">
               <h3 className="text-sm">Why it matters</h3>
-              <p className="text-sm text-muted-foreground">{memory.why}</p>
+              <p className="font-read text-sm text-muted-foreground">
+                {memory.why}
+              </p>
             </div>
           )}
           {editable && mode === "view" && (

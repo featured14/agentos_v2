@@ -64,7 +64,7 @@ function Row({
             {memory.title}
           </span>
           <time
-            className="shrink-0 text-xs text-muted-foreground"
+            className="shrink-0 text-xs text-muted-foreground tabular-nums"
             dateTime={memory.updated}
           >
             {shortDate(memory.updated)}

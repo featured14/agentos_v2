@@ -642,7 +642,7 @@ export function ProjectsOverview({
                         >
                           <MessageSquare aria-hidden="true" />
                           <span className="truncate">{chatName(chat)}</span>
-                          <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                          <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                             {dateText.format(chat.lastAt)}
                           </span>
                           <UnreadCount className="ml-0" count={chat.unread} />

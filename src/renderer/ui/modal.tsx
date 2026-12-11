@@ -84,14 +84,14 @@ export function Modal({
         <header className="flex items-start gap-3 border-b px-5 pt-4 pb-3">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             {kicker && (
-              <p className="flex items-center gap-1.5 text-xs text-muted-foreground [&>svg]:size-3.5">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold tracking-[0.06em] text-muted-foreground uppercase [&>svg]:size-3.5">
                 {kicker}
               </p>
             )}
             <h2
               id={titleId}
               tabIndex={-1}
-              className="text-base font-semibold break-words outline-none"
+              className="text-base font-semibold tracking-[-0.01em] break-words outline-none"
             >
               {title}
             </h2>

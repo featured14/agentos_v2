@@ -58,13 +58,13 @@ const date = new Intl.DateTimeFormat(undefined, {
   day: "numeric",
 });
 const bubble =
-  "w-fit max-w-full rounded-xl border bg-card px-3.5 py-[11px] text-sm leading-[21px] [overflow-wrap:anywhere]";
+  "w-fit max-w-full rounded-xl border bg-card px-3.5 py-[11px] font-read text-sm leading-[21px] [overflow-wrap:anywhere]";
 
 function Stamp({ name, at }: { name: string; at: number }) {
   const instant = new Date(at);
   return (
     <div className="mx-0.5 mb-[5px] flex items-baseline gap-2 text-xs text-muted-foreground">
-      <strong className="min-w-0 font-semibold text-foreground [overflow-wrap:anywhere]">
+      <strong className="min-w-0 text-[13px] font-semibold text-foreground [overflow-wrap:anywhere]">
         {name}
       </strong>
       <Tooltip>
@@ -73,7 +73,7 @@ function Stamp({ name, at }: { name: string; at: number }) {
             dateTime={instant.toISOString()}
             tabIndex={-1}
             aria-label={instant.toLocaleString()}
-            className="shrink-0"
+            className="shrink-0 tabular-nums"
           >
             {clock.format(at)}
           </time>
@@ -143,7 +143,7 @@ const ChatTurn = memo(function ChatTurn({
       animate={{ opacity: 1, y: 0 }}
     >
       {newDay && (
-        <div className="mb-1.5 flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
+        <div className="mb-1.5 flex items-center gap-3 text-xs text-muted-foreground tabular-nums before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border">
           {date.format(turn.sentAt)}
         </div>
       )}
