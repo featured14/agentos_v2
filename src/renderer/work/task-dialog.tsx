@@ -655,7 +655,7 @@ export function NewIdeaDialog({
   return (
     <Modal
       title="New idea"
-      description={`New work starts as an Idea on ${agent.name}’s board. It moves to To Do once ${agent.name} confirms the scope.`}
+      description={`New work starts as an Idea on ${agent.name}’s board. ${agent.name} moves it to To Do once the scope is confirmed, or you can move it yourself.`}
       close={close}
     >
       <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)}>
