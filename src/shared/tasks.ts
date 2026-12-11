@@ -139,6 +139,9 @@ export type TaskDetail = z.infer<typeof taskDetail>;
 export const taskFeed = z.strictObject({
   projects: z.array(z.strictObject({ id: projectId, archived: z.boolean() })),
   tasks: z.array(taskDetail),
+  /** The change number of the page's last task, where the next page
+   *  starts; the request's own when the page is empty. */
+  cursor: z.number().int().nonnegative(),
 });
 export type TaskFeed = z.infer<typeof taskFeed>;
 

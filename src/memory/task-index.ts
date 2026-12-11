@@ -25,7 +25,7 @@ export const taskIndexMigration = `
   ) STRICT;
   CREATE TABLE memory_task_projects (project_id TEXT PRIMARY KEY, archived INTEGER NOT NULL) STRICT;
   CREATE TABLE memory_task_sync (
-    singleton INTEGER PRIMARY KEY CHECK(singleton=1), since INTEGER NOT NULL, after TEXT NOT NULL
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), cursor INTEGER NOT NULL
   ) STRICT;
 `;
 
@@ -42,12 +42,11 @@ export type TaskEntry = {
   updated: number;
 };
 
-/** Where the kernel's next feed request starts. */
+/** The board change number the kernel's next feed request starts after. */
 export function taskCursor(db: DatabaseSync) {
-  const row = db.prepare("SELECT since,after FROM memory_task_sync").get();
-  return row
-    ? { since: Number(row.since), after: String(row.after) || undefined }
-    : { since: 0 };
+  return Number(
+    db.prepare("SELECT cursor FROM memory_task_sync").get()?.cursor ?? 0,
+  );
 }
 
 const words = (text: string, count: number) =>
@@ -60,13 +59,11 @@ const embedText = (entry: TaskEntry) =>
 
 /** Stores one feed page: changed tasks replace their entries, and the
  *  project states replace the old ones. Text is redacted before it is
- *  stored, so no secret reaches the index or a prompt. */
-export async function indexTasks(
-  db: DatabaseSync,
-  feed: TaskFeed,
-  embed?: Embed,
-) {
-  const changed: { id: string; hash: string; entry: TaskEntry }[] = [];
+ *  stored, so no secret reaches the index or a prompt. Lexical only: it
+ *  never waits for the embedder, so it cannot hold up a turn's recall on
+ *  the writer's queue; recall embeds missing entries within its budget. */
+export function indexTasks(db: DatabaseSync, feed: TaskFeed) {
+  let indexed = 0;
   transaction(db, () => {
     db.prepare("DELETE FROM memory_task_projects").run();
     for (const project of feed.projects)
@@ -117,19 +114,13 @@ export async function indexTasks(
           ...entry.comments,
         ].join("\n"),
       );
-      changed.push({ id: task.id, hash, entry });
+      indexed++;
     }
-    const last = feed.tasks.at(-1);
-    if (last)
-      db.prepare("INSERT OR REPLACE INTO memory_task_sync VALUES(1,?,?)").run(
-        last.updatedAt,
-        last.id,
-      );
+    db.prepare("INSERT OR REPLACE INTO memory_task_sync VALUES(1,?)").run(
+      feed.cursor,
+    );
   });
-  // Vectors for what changed, a few at a time; recall embeds the rest.
-  if (embed && changed.length)
-    await storeVectors(db, embed, changed.slice(0, 16));
-  return { indexed: changed.length };
+  return { indexed };
 }
 
 async function storeVectors(
@@ -291,19 +282,23 @@ export async function searchTasks(
   );
 }
 
-/** A task as recall injects it: short, with a Won't Do reason in full. */
-export function taskItem({ entry }: TaskCandidate) {
+/** A task as recall injects it, from the fullest form (`level` 0) to the
+ *  shortest (3): the latest comment and the description go first, and the
+ *  Won't Do reason is kept longest. */
+export function taskItem({ entry }: TaskCandidate, level = 0) {
+  const reason = entry.status === "wont_do" ? entry.wontDo.at(-1) : undefined;
+  const excerpt = words(entry.description, [60, 60, 15, 0][level] ?? 0);
   return {
     task: entry.number,
     title: entry.title,
     status: entry.status,
-    excerpt: words(entry.description, 60),
-    ...(entry.status === "wont_do" &&
-      entry.wontDo.length && {
-        wont_do_reason: words(entry.wontDo.at(-1)!, 120),
-      }),
-    ...(entry.comments.length && {
-      latest_comment: words(entry.comments.at(-1)!, 40),
+    ...(excerpt && { excerpt }),
+    ...(reason && {
+      wont_do_reason: words(reason, level < 3 ? 120 : 40),
     }),
+    ...(level === 0 &&
+      entry.comments.length && {
+        latest_comment: words(entry.comments.at(-1)!, 40),
+      }),
   };
 }

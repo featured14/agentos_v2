@@ -537,14 +537,14 @@ export function taskRepository(db: DatabaseSync) {
             .run(request.now).changes,
         );
       case "task.feed": {
-        const { agentId, since, after, limit } = request;
-        const ids = db
+        const { agentId, after, limit } = request;
+        const rows = db
           .prepare(
-            `SELECT id FROM task_items WHERE agent_id = ?
-            AND (updated_at > ? OR (updated_at = ? AND id > ?))
-            ORDER BY updated_at, id LIMIT ?`,
+            `SELECT id, change_seq FROM task_items
+            WHERE agent_id = ? AND change_seq > ?
+            ORDER BY change_seq LIMIT ?`,
           )
-          .all(agentId, since, since, after ?? "", limit);
+          .all(agentId, after, limit);
         return {
           projects: db
             .prepare("SELECT id, archived_at FROM projects WHERE agent_id = ?")
@@ -553,7 +553,8 @@ export function taskRepository(db: DatabaseSync) {
               id: String(row.id),
               archived: row.archived_at !== null,
             })),
-          tasks: ids.map((row) => detail(agentId, String(row.id))!),
+          tasks: rows.map((row) => detail(agentId, String(row.id))!),
+          cursor: Number(rows.at(-1)?.change_seq ?? after),
         };
       }
     }

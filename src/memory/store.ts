@@ -1462,15 +1462,13 @@ export class Store {
   taskCursor(agentId: string) {
     // A removed agent's store is not created again.
     const key = z.uuid().parse(agentId);
-    return existsSync(this.path(key))
-      ? taskCursor(this.open(key))
-      : { since: 0 };
+    return existsSync(this.path(key)) ? taskCursor(this.open(key)) : 0;
   }
 
   /** Indexes a page of the agent's changed tasks in its private store. */
   indexTasks(agentId: string, feed: TaskFeed) {
     if (this.readOnly) throw new Error("Read-only memory store");
-    return indexTasks(this.open(z.uuid().parse(agentId)), feed, this.embed);
+    return indexTasks(this.open(z.uuid().parse(agentId)), feed);
   }
 
   log(who: Identity, value?: Recall) {
@@ -1567,8 +1565,11 @@ export class Store {
         !relevant(candidate, count)
       )
         continue;
-      const item = taskItem(candidate);
-      if (estimatedTokens(reference([...tasks, item])) > 350) continue;
+      // Shortened until it fits, rather than dropped.
+      const item = [0, 1, 2, 3]
+        .map((level) => taskItem(candidate, level))
+        .find((form) => estimatedTokens(reference([...tasks, form])) <= 350);
+      if (!item) continue;
       tasks.push(item);
       (result.tasks ??= []).push({ id: candidate.id, rev: candidate.hash });
     }
