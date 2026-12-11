@@ -58,7 +58,7 @@ export type SandboxPrepare = ReturnType<typeof seatbeltLauncher>;
 /** Tells a new chat where it is. Nothing else is carried over: no earlier
  *  conversation, brief or preloaded facts. */
 export const projectNote = (name: string) =>
-  `This chat belongs to your project "${name.replace(/["\n\r]/g, " ")}". Your task tools and chat history search cover this project only. Tasks you create here belong to it.\n\n`;
+  `This chat belongs to your project "${name.replace(/["\n\r]/g, " ")}". Your task tools, chat history and memories cover this project (plus memories saved as global). Tasks you create here belong to it.\n\n`;
 
 /**
  * Runs one chat turn for `agentId`: resolves the agent's definition, session

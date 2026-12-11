@@ -15,6 +15,7 @@ export function agentServices({
   runtimes,
   memory,
   tasksChanged,
+  turnChat,
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
@@ -31,6 +32,9 @@ export function agentServices({
   memory?: Pick<MemoryService, "recall" | "call">;
   /** Called after an agent changed its board, so open views refresh. */
   tasksChanged?: (agentId: string) => void;
+  /** The chat of the agent's running turn. When given, a host may only use
+   *  that chat, so a faulty host cannot reach another project's chats. */
+  turnChat?: (agentId: string) => string | undefined;
 }) {
   return async (agentId: string, request: HostRequest): Promise<unknown> => {
     /** The agent's board, limited to one project; the agent is the actor. */
@@ -132,6 +136,8 @@ export function agentServices({
     // The turn's chat, which must be this agent's, and its project: the only
     // scope the agent's history and board tools see.
     const scope = async (chatId: string) => {
+      if (turnChat && turnChat(agentId) !== chatId)
+        throw new Error("Not the running turn's chat");
       const found = await storage.chats.info(agentId, chatId);
       if (!found) throw new Error("Chat not found");
       return found;
@@ -146,10 +152,12 @@ export function agentServices({
       case "chat.info":
         return scope(request.chatId);
       case "chat.session":
+        await scope(request.chatId);
         return storage.chatSession(agentId, request.chatId, request.binding);
       // The agent's own history tools see only turns with memory on, of the
       // chat (follow-ups) or of the chat's project (history tools).
       case "chat.last":
+        await scope(request.chatId);
         return (
           (
             await storage.chatPage(agentId, request.chatId, {
@@ -186,7 +194,10 @@ export function agentServices({
           tasksChanged?.(agentId);
         return result;
       }
+      // A turn is saved in its own chat, even if the project was archived
+      // while it ran.
       case "chat.save":
+        await scope(request.chatId);
         return storage.runtimes.write({
           type: "runtime.chat.save",
           agentId,
@@ -197,6 +208,7 @@ export function agentServices({
           ...(request.retryId && { retryId: request.retryId }),
         });
       case "chat.record":
+        await scope(request.chatId);
         return storage.runtimes.write({
           type: "runtime.chat.record",
           agentId,

@@ -698,6 +698,8 @@ it("binds kernel services to the calling agent", async () => {
     } as unknown as Parameters<typeof agentServices>[0]["storage"],
     runtimes: { chatLaunch },
     memory: memory as unknown as Pick<MemoryService, "recall" | "call">,
+    // Only the chat of the running turn.
+    turnChat: () => projectChat,
   });
   const projectChat = randomUUID();
   const projectId = randomUUID();
@@ -738,7 +740,7 @@ it("binds kernel services to the calling agent", async () => {
       }),
     }),
   );
-  // A chat of another agent is refused.
+  // Any other chat (another project's, or another agent's) is refused.
   await expect(
     serve(agentId, {
       type: "memory.tool",
@@ -747,7 +749,7 @@ it("binds kernel services to the calling agent", async () => {
       name: "memory_search",
       args: {},
     }),
-  ).rejects.toThrow("Chat not found");
+  ).rejects.toThrow("Not the running turn's chat");
   await expect(
     serve(agentId, {
       type: "runtime.launch",
@@ -800,12 +802,15 @@ it("binds kernel services to the calling agent", async () => {
       value: { query: "q", injected: "everything" },
     }).success,
   ).toBe(false);
-  const chatId = randomUUID();
-  await serve(agentId, { type: "chat.record", chatId, turn });
+  // Turns are written to the running turn's chat only.
+  await expect(
+    serve(agentId, { type: "chat.record", chatId: randomUUID(), turn }),
+  ).rejects.toThrow("Not the running turn's chat");
+  await serve(agentId, { type: "chat.record", chatId: projectChat, turn });
   expect(write).toHaveBeenCalledWith({
     type: "runtime.chat.record",
     agentId,
-    chatId,
+    chatId: projectChat,
     turn,
   });
 });

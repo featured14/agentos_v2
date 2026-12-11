@@ -281,6 +281,8 @@ export function installChatIpc(
   });
   return {
     sync,
+    /** The chat of the agent's running turn, if one runs. */
+    turnChat: (agentId: string) => active.get(agentId)?.chatId,
     async stop() {
       for (const turn of active.values()) cancel(turn);
       await Promise.all([...active.values()].map(({ work }) => work));

@@ -64,6 +64,8 @@ export function startApp(
   // Set once the window exists: refreshes open task views after an agent's
   // tools changed its board.
   let tasksChanged: (agentId: string) => void = () => {};
+  // Set once chat IPC exists; until then no turn runs, so no chat is valid.
+  let turnChat: (agentId: string) => string | undefined = () => undefined;
   // One agent host process per enabled main agent. Chat turns, the runtime
   // CLI and the `agentos` tool bridge run there; storage, credentials and the
   // memory engine stay here and are reached through agentServices.
@@ -85,6 +87,7 @@ export function startApp(
       runtimes,
       memory,
       tasksChanged: (agentId) => tasksChanged(agentId),
+      turnChat: (agentId) => turnChat(agentId),
     }),
   });
   let storageStart: Promise<void> = Promise.resolve();
@@ -286,6 +289,7 @@ export function startApp(
         window.webContents,
       );
       chatControl = chat;
+      turnChat = chat.turnChat;
       const work = installWorkIpc(
         authorize,
         storage,

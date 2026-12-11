@@ -74,7 +74,12 @@ export const schemas = {
     allow_duplicate: z.boolean().optional(),
     /** In a project chat: true for a fact that holds in every project (for
      *  example about the user). Otherwise the memory stays in the project. */
-    global: z.boolean().optional(),
+    global: z
+      .boolean()
+      .describe(
+        "In a project chat: true for a fact that holds in every project, such as a user preference. Otherwise the memory stays in this project.",
+      )
+      .optional(),
   }),
   memory_update: z.strictObject({
     id,
