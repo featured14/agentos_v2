@@ -338,7 +338,7 @@ test.describe("tasks and projects", coverage, () => {
     const done = (await board()).find((task) =>
       task.title.startsWith("Collect December"),
     )!;
-    // The sweep started a fresh 24-hour timer that paused while archived.
+    // The 24-hour timer paused while archived and restarts on restore.
     expect(done.dueAt! - Date.now()).toBeGreaterThan(23 * 3_600_000);
     await capture(app, "13-restored-board");
   });
@@ -361,5 +361,100 @@ test.describe("tasks and projects", coverage, () => {
     await expect(lane(/^Idea/)).toBeVisible();
     await capture(app, "15-board-narrow");
     await resize(app, 1400);
+  });
+  test("the archive pages by 20, its Status menu defaults to open statuses, and an archived task is read-only", async () => {
+    // Archive a project of 22 ideas so the open-status archive spans two pages.
+    await page.evaluate(async (agentId) => {
+      const work = (window as unknown as { shell: Shell }).shell.work;
+      const made = await work({
+        kind: "projectCreate",
+        agentId,
+        name: "Paging",
+      });
+      if (!made.ok) throw new Error(made.error);
+      for (let i = 1; i <= 22; i++) {
+        const result = await work({
+          kind: "taskCreate",
+          agentId,
+          draft: {
+            projectId: made.value.id,
+            title: `Paging idea ${String(i).padStart(2, "0")}`,
+            description: "",
+            priority: "medium",
+            links: {},
+          },
+        });
+        if (!result.ok) throw new Error(result.error);
+      }
+      const archived = await work({
+        kind: "projectArchive",
+        agentId,
+        projectId: made.value.id,
+        changes: [],
+      });
+      if (!archived.ok) throw new Error(archived.error);
+    }, agentId);
+    await tab("Chat").click();
+    await tab("Tasks").click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+
+    // Status menu: all five statuses, Idea, To Do and In Progress checked.
+    await page.getByRole("button", { name: "Filter by status" }).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitemcheckbox")).toHaveText([
+      "Idea",
+      "To Do",
+      "In Progress",
+      "Done",
+      "Won’t Do",
+    ]);
+    for (const name of ["Idea", "To Do", "In Progress"])
+      await expect(menu.getByRole("menuitemcheckbox", { name })).toBeChecked();
+    for (const name of ["Done", "Won’t Do"])
+      await expect(
+        menu.getByRole("menuitemcheckbox", { name }),
+      ).not.toBeChecked();
+    await capture(app, "16-status-menu");
+    await page.keyboard.press("Escape");
+    await expect(page.getByLabel("Show archived projects")).toBeChecked();
+
+    // Twenty per page, then the rest.
+    const paging = page.getByRole("navigation", { name: "Archive pages" });
+    await expect(paging.getByRole("status")).toHaveText(/^1–20 of \d+ tasks$/);
+    await expect(page.locator("[data-task]")).toHaveCount(20);
+    await expect(
+      paging.getByRole("button", { name: "Previous" }),
+    ).toBeDisabled();
+    await paging.getByRole("button", { name: "Next" }).click();
+    await expect(paging.getByRole("status")).toHaveText(
+      /^21–\d+ of \d+ tasks$/,
+    );
+    await expect(page.locator("[data-task]").first()).toBeVisible();
+    await capture(app, "17-archive-page-2");
+    await expect(paging.getByRole("button", { name: "Next" })).toBeDisabled();
+    // A new filter returns to the first page.
+    await page
+      .getByRole("searchbox", { name: "Search tasks and comments" })
+      .fill("Paging idea 07");
+    await expect(paging.getByRole("status")).toHaveText("1–1 of 1 tasks");
+
+    // The task of an archived project opens read-only; closing returns focus.
+    const row = page.getByRole("button", { name: /Paging idea 07/ });
+    await row.click();
+    const detail = page.getByRole("dialog", { name: /Paging idea 07/ });
+    await expect(detail).toContainText("archived", { ignoreCase: true });
+    await expect(detail.getByLabel("Title")).toBeDisabled();
+    await expect(
+      detail.getByRole("button", { name: "Save changes" }),
+    ).toHaveCount(0);
+    await capture(app, "18-archived-task");
+    await page.keyboard.press("Escape");
+    await expect(detail).toHaveCount(0);
+    await expect(row).toBeFocused();
+
+    // Leave the search empty.
+    await page
+      .getByRole("searchbox", { name: "Search tasks and comments" })
+      .fill("");
   });
 });
