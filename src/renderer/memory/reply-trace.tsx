@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { ArrowRight, Brain, Check, ChevronRight, Wrench } from "lucide-react";
 import type { RecallEntry } from "../../shared/memory";
 import {
@@ -13,8 +14,21 @@ const chevron =
   "[&>svg:first-child]:transition-transform [&>svg:first-child]:duration-200 [&[data-state=open]>svg:first-child]:rotate-90";
 const entry = "flex min-h-[34px] items-center gap-2 px-3 py-1.5 text-xs";
 
+/** Whole seconds since `since`, ticking while `running`. */
+function useElapsed(since: number, running: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+  return Math.max(0, Math.floor((now - since) / 1000));
+}
+
 /** The collapsed trace before a reply: what the agent did for this turn.
- *  Recall is one step; tool calls follow as their own entries. */
+ *  Recall is one step (collapsed until opened); tool calls follow as their
+ *  own entries. While the reply runs it counts the seconds. */
 export function ReplyTrace({
   turn,
   recall,
@@ -30,7 +44,9 @@ export function ReplyTrace({
 }) {
   const injected = recall?.items.filter((item) => item.injected) ?? [];
   const tools = turn.activities;
-  if (!recall && !tools.length) return null;
+  const running = turn.state === "streaming";
+  const elapsed = useElapsed(turn.sentAt, running);
+  if (!recall && !tools.length && !running) return null;
   const parts = [
     recall && `${injected.length} recalled`,
     tools.length &&
@@ -54,6 +70,14 @@ export function ReplyTrace({
           <ChevronRight className="text-muted-foreground" />
           <strong className="font-semibold">Trace</strong>
           <span className="text-muted-foreground">{parts.join(" · ")}</span>
+          {running && (
+            <span
+              data-elapsed={elapsed}
+              className="ml-auto text-muted-foreground tabular-nums"
+            >
+              Running · {elapsed} s
+            </span>
+          )}
         </Button>
       </CollapsibleTrigger>
       <CollapsibleContent className="overflow-hidden data-[state=closed]:animate-collapsible-up data-[state=open]:animate-collapsible-down">
@@ -63,7 +87,7 @@ export function ReplyTrace({
         >
           {recall && (
             <li>
-              <Collapsible defaultOpen>
+              <Collapsible>
                 <CollapsibleTrigger asChild>
                   <Button
                     variant="ghost"

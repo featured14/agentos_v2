@@ -1,12 +1,15 @@
 import { useEffect, useState, type FormEvent } from "react";
 import {
   Archive,
+  Check,
+  ChevronDown,
   ChevronRight,
   Folder,
   FolderArchive,
   ListTodo,
   MessageSquare,
   MoreHorizontal,
+  Pencil,
   Pin,
   Plus,
   Search,
@@ -33,6 +36,8 @@ import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import {
@@ -41,6 +46,7 @@ import {
   SidebarGroupLabel,
   SidebarMenu,
   SidebarMenuAction,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSub,
@@ -53,6 +59,34 @@ import { Choice } from "./parts";
 
 const hiddenInRail = "group-data-[collapsible=icon]:hidden";
 export const chatName = (chat: ChatSummary) => chat.title || "New chat";
+const unreadText = (count: number) =>
+  `${count} unread ${count === 1 ? "reply" : "replies"}`;
+/** Unread replies of a project's chats. */
+const projectUnread = (chats: ChatSummary[], projectId: string) =>
+  chats.reduce(
+    (sum, chat) => sum + (chat.projectId === projectId ? chat.unread : 0),
+    0,
+  );
+
+/** A chat's unread count: shown as a number, read as words. */
+export function UnreadCount({
+  count,
+  className,
+}: {
+  count: number;
+  className?: string;
+}) {
+  if (!count) return null;
+  return (
+    <span
+      data-unread={count}
+      className={`ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-success px-1.5 text-[11px] font-semibold text-background tabular-nums ${className ?? ""}`}
+    >
+      <span aria-hidden="true">{count}</span>
+      <span className="sr-only">, {unreadText(count)}</span>
+    </span>
+  );
+}
 
 /** The selected agent's project folders and their chats, in the sidebar
  *  under the agents (system items stay at the top). */
@@ -142,6 +176,7 @@ export function SidebarProjects({
         {active.map((project) => {
           const own = chats.filter((chat) => chat.projectId === project.id);
           const expanded = open.has(project.id);
+          const unread = expanded ? 0 : projectUnread(chats, project.id);
           return (
             <Collapsible
               key={project.id}
@@ -172,8 +207,20 @@ export function SidebarProjects({
                         className="ml-auto size-3 opacity-60"
                       />
                     )}
+                    {unread > 0 && (
+                      <span className="sr-only">, {unreadText(unread)}</span>
+                    )}
                   </SidebarMenuButton>
                 </CollapsibleTrigger>
+                {unread > 0 && (
+                  <SidebarMenuBadge
+                    aria-hidden="true"
+                    data-unread={unread}
+                    className="right-8 rounded-full bg-success px-1.5 text-[11px] font-semibold text-background peer-hover/menu-button:text-background peer-data-[active=true]/menu-button:text-background"
+                  >
+                    {unread}
+                  </SidebarMenuBadge>
+                )}
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <SidebarMenuAction
@@ -223,6 +270,7 @@ export function SidebarProjects({
                             >
                               <MessageSquare aria-hidden="true" />
                               <span className="truncate">{chatName(chat)}</span>
+                              <UnreadCount count={chat.unread} />
                             </Button>
                           </SidebarMenuSubButton>
                         </SidebarMenuSubItem>
@@ -254,37 +302,362 @@ export function SidebarProjects({
   );
 }
 
-/** The chat's project and title above the transcript. */
-export function ChatScope({
+/**
+ * The chat's project and title above the transcript, as switchers: pick a
+ * project (its newest chat opens), or another chat of this project. The
+ * chat menu also renames the chat. Works with the sidebar collapsed.
+ */
+export function ChatSwitcher({
   project,
   chat,
+  projects,
+  chats,
+  disabled,
+  openChat,
+  openProject,
   newChat,
+  rename,
 }: {
   project: Project;
   chat: ChatSummary;
+  projects: Project[];
+  chats: ChatSummary[];
+  disabled: boolean;
+  openChat(chat: ChatSummary): void;
+  openProject(project: Project): void;
   newChat(): void;
+  rename(): void;
 }) {
+  const choices = projects.filter(
+    (entry) => !entry.archivedAt || entry.id === project.id,
+  );
+  const own = chats.filter((entry) => entry.projectId === project.id);
+  const elsewhere = chats.reduce(
+    (sum, entry) => sum + (entry.projectId === project.id ? 0 : entry.unread),
+    0,
+  );
   return (
-    <div className="mx-auto flex w-full max-w-[680px] items-center gap-2 px-5 pt-3 text-sm">
-      <Folder aria-hidden="true" className="size-4 text-muted-foreground" />
-      <span className="truncate font-medium" title={project.name}>
-        {project.name}
-      </span>
+    <div className="flex w-full min-w-0 items-center gap-1 border-b px-3 py-2 text-sm">
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-w-0 shrink gap-1.5 px-2"
+            disabled={disabled}
+            aria-label={`Project: ${project.name}. Switch project`}
+          >
+            <Folder aria-hidden="true" className="text-muted-foreground" />
+            <span className="truncate font-medium">{project.name}</span>
+            {elsewhere > 0 && (
+              <span
+                aria-hidden="true"
+                data-unread-elsewhere
+                className="size-2 shrink-0 rounded-full bg-success"
+              />
+            )}
+            <ChevronDown aria-hidden="true" className="opacity-60" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-80 w-64">
+          <DropdownMenuLabel>Projects</DropdownMenuLabel>
+          {choices.map((entry) => (
+            <DropdownMenuItem
+              key={entry.id}
+              aria-current={entry.id === project.id ? "true" : undefined}
+              onSelect={() => {
+                if (entry.id !== project.id) openProject(entry);
+              }}
+            >
+              <Folder aria-hidden="true" />
+              <span className="truncate">{entry.name}</span>
+              {entry.id === project.id ? (
+                <Check aria-hidden="true" className="ml-auto" />
+              ) : (
+                <UnreadCount count={projectUnread(chats, entry.id)} />
+              )}
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
       {project.archivedAt !== null && <Badge variant="outline">Archived</Badge>}
-      <span className="truncate text-muted-foreground" title={chatName(chat)}>
-        · {chatName(chat)}
+      <span aria-hidden="true" className="text-muted-foreground">
+        /
       </span>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="min-w-0 shrink gap-1.5 px-2 font-normal"
+            disabled={disabled}
+            aria-label={`Chat: ${chatName(chat)}. Switch chat`}
+          >
+            <MessageSquare
+              aria-hidden="true"
+              className="text-muted-foreground"
+            />
+            <span className="truncate">{chatName(chat)}</span>
+            <ChevronDown aria-hidden="true" className="opacity-60" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="max-h-80 w-64">
+          <DropdownMenuLabel>Chats in {project.name}</DropdownMenuLabel>
+          {own.map((entry) => (
+            <DropdownMenuItem
+              key={entry.id}
+              aria-current={entry.id === chat.id ? "true" : undefined}
+              onSelect={() => {
+                if (entry.id !== chat.id) openChat(entry);
+              }}
+            >
+              <MessageSquare aria-hidden="true" />
+              <span className="truncate">{chatName(entry)}</span>
+              {entry.id === chat.id ? (
+                <Check aria-hidden="true" className="ml-auto" />
+              ) : (
+                <UnreadCount count={entry.unread} />
+              )}
+            </DropdownMenuItem>
+          ))}
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={rename}>
+            <Pencil aria-hidden="true" />
+            Rename chat…
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Button
         variant="ghost"
         size="sm"
-        className="ml-auto"
-        disabled={project.archivedAt !== null}
+        className="ml-auto shrink-0"
+        disabled={disabled || project.archivedAt !== null}
         aria-label={`New chat in ${project.name}`}
         onClick={newChat}
       >
         <Plus aria-hidden="true" />
         New chat
       </Button>
+    </div>
+  );
+}
+
+export function RenameChatDialog({
+  agent,
+  chat,
+  close,
+}: {
+  agent: ChatAgent;
+  chat: ChatSummary;
+  close(): void;
+}) {
+  const [title, setTitle] = useState(chat.title);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!title.trim()) return;
+    setBusy(true);
+    try {
+      await work({
+        kind: "chatRename",
+        agentId: agent.id,
+        chatId: chat.id,
+        title,
+      });
+      close();
+    } catch (failure) {
+      setError(errorText(failure));
+      setBusy(false);
+    }
+  }
+  return (
+    <Modal title="Rename chat" close={close}>
+      <form className="flex flex-col gap-3" onSubmit={(e) => void submit(e)}>
+        <Field label="Chat title">
+          {(id) => (
+            <Input
+              id={id}
+              data-autofocus
+              required
+              maxLength={120}
+              value={title}
+              onChange={(event) => setTitle(event.currentTarget.value)}
+            />
+          )}
+        </Field>
+        {error && (
+          <p role="alert" className="text-sm text-destructive">
+            {error}
+          </p>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="outline" onClick={close} disabled={busy}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={busy || !title.trim()}>
+            Rename
+          </Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** The Projects tab: the agent's active projects and their chats. */
+export function ProjectsOverview({
+  agent,
+  projects,
+  chats,
+  chatId,
+  disabled,
+  openChat,
+  newChat,
+  newProject,
+  viewTasks,
+  archiveProject,
+  openArchived,
+}: {
+  agent: ChatAgent;
+  projects: Project[] | undefined;
+  chats: ChatSummary[] | undefined;
+  chatId?: string;
+  disabled: boolean;
+  openChat(chat: ChatSummary): void;
+  newChat(projectId: string): void;
+  newProject(): void;
+  viewTasks(project: Project): void;
+  archiveProject(project: Project): void;
+  openArchived(): void;
+}) {
+  const active = (projects ?? []).filter((project) => !project.archivedAt);
+  return (
+    <div className="flex flex-col gap-4 px-6 py-5 max-[900px]:px-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <h2 className="text-lg">Projects</h2>
+          <p className="text-sm text-muted-foreground">
+            {agent.name}’s projects and their chats. Open a chat beside this
+            page.
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={disabled}
+            onClick={openArchived}
+          >
+            <FolderArchive aria-hidden="true" />
+            Archived projects
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={newProject}
+          >
+            <Plus aria-hidden="true" />
+            New project
+          </Button>
+        </div>
+      </div>
+      {!projects || !chats ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Loading projects…
+        </p>
+      ) : (
+        <ul
+          aria-label={`${agent.name}’s active projects`}
+          className="flex flex-col gap-3"
+        >
+          {active.map((project) => {
+            const own = chats.filter((chat) => chat.projectId === project.id);
+            return (
+              <li
+                key={project.id}
+                data-overview-project={project.name}
+                className="flex flex-col gap-2 rounded-xl border bg-card p-4"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <Folder
+                    aria-hidden="true"
+                    className="size-4 text-muted-foreground"
+                  />
+                  <h3 className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">
+                    {project.name}
+                    {project.general && (
+                      <Pin
+                        aria-label="Permanent project"
+                        className="ml-1.5 inline size-3 opacity-60"
+                      />
+                    )}
+                  </h3>
+                  <UnreadCount
+                    className="ml-0"
+                    count={projectUnread(chats, project.id)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled}
+                    aria-label={`New chat in ${project.name}`}
+                    onClick={() => newChat(project.id)}
+                  >
+                    <Plus aria-hidden="true" />
+                    New chat
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={`View ${project.name} tasks`}
+                    onClick={() => viewTasks(project)}
+                  >
+                    <ListTodo aria-hidden="true" />
+                    Tasks
+                  </Button>
+                  {!project.general && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled}
+                      aria-label={`Archive ${project.name}`}
+                      onClick={() => archiveProject(project)}
+                    >
+                      <Archive aria-hidden="true" />
+                    </Button>
+                  )}
+                </div>
+                {own.length ? (
+                  <ul className="flex flex-col">
+                    {own.map((chat) => (
+                      <li key={chat.id}>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="w-full justify-start font-normal"
+                          aria-current={chat.id === chatId ? "page" : undefined}
+                          disabled={disabled}
+                          onClick={() => openChat(chat)}
+                        >
+                          <MessageSquare aria-hidden="true" />
+                          <span className="truncate">{chatName(chat)}</span>
+                          <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                            {dateText.format(chat.lastAt)}
+                          </span>
+                          <UnreadCount className="ml-0" count={chat.unread} />
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted-foreground">No chats yet</p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

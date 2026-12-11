@@ -72,6 +72,46 @@ export function useWorkspace(agentId: string | undefined) {
 }
 export type Workspace = ReturnType<typeof useWorkspace>;
 
+/** The agents with unread replies in their active projects, kept current
+ *  as chats change (a reply saved, a chat read). */
+export function useUnreadAgents(agentIds: readonly string[]) {
+  const [unread, setUnread] = useState<ReadonlySet<string>>(new Set());
+  const key = agentIds.join(",");
+  const load = useCallback(
+    async (only?: string) => {
+      const ids = key ? key.split(",") : [];
+      const counts = await Promise.all(
+        ids
+          .filter((id) => !only || id === only)
+          .map((agentId) =>
+            work({ kind: "unread", agentId }).then(
+              (count) => [agentId, count] as const,
+              () => undefined,
+            ),
+          ),
+      );
+      setUnread((current) => {
+        const next = new Set(only ? current : []);
+        for (const entry of counts) {
+          if (!entry) continue;
+          if (entry[1] > 0) next.add(entry[0]);
+          else next.delete(entry[0]);
+        }
+        for (const id of next) if (!ids.includes(id)) next.delete(id);
+        return next;
+      });
+    },
+    [key],
+  );
+  useEffect(() => {
+    void load();
+    return window.shell.onTasksChanged(
+      (changed) => void load(changed ?? undefined),
+    );
+  }, [load]);
+  return unread;
+}
+
 /** How a reporter or comment author reads in the UI. */
 export function authorName(author: TaskAuthor, agentName: string) {
   if (author === "user") return "You";

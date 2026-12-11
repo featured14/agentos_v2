@@ -41,9 +41,12 @@ export function AppSidebar({
   showMemory,
   openAgent,
   working,
+  unread,
   projects,
 }: {
   agents: ChatAgent[];
+  /** Agents with replies the user has not seen. */
+  unread: ReadonlySet<string>;
   selected?: string;
   limited: boolean;
   working: boolean;
@@ -147,16 +150,29 @@ export function AppSidebar({
                   isActive={selected === agent.id}
                   aria-pressed={selected === agent.id}
                   aria-label={`Open ${agent.name}`}
+                  aria-description={
+                    unread.has(agent.id) ? "Unread replies" : undefined
+                  }
+                  data-unread={unread.has(agent.id) || undefined}
                   disabled={working}
                   tooltip={agent.name}
                   onClick={() => openAgent(agent)}
                 >
-                  <AgentAvatar
-                    name={agent.name}
-                    color={agent.color}
-                    agent={agent}
-                    className="-m-0.5 size-5 text-[10px]"
-                  />
+                  <span className="relative -m-0.5 flex shrink-0">
+                    <AgentAvatar
+                      name={agent.name}
+                      color={agent.color}
+                      agent={agent}
+                      className="size-5 text-[10px]"
+                    />
+                    {unread.has(agent.id) && (
+                      <span
+                        aria-hidden="true"
+                        data-unread-dot
+                        className="absolute -top-0.5 -right-0.5 size-2.5 rounded-full border-2 border-sidebar bg-success"
+                      />
+                    )}
+                  </span>
                   <span className={label}>{agent.name}</span>
                 </SidebarMenuButton>
               </SidebarMenuItem>

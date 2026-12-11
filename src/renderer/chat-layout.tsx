@@ -9,23 +9,22 @@ import { glide, instant, useReduceMotion } from "./lib/motion";
 
 const key = "chat_panel_width";
 
-/** "archived" is the Archived projects view, reached from the sidebar. */
-export type AgentTab = "chat" | "tasks" | "memory" | "overview" | "archived";
-/** Tabs that use the full page width, without the chat column. */
-const fullWidth = new Set<AgentTab>(["chat", "tasks", "archived"]);
+/** "archived" is the Archived projects view, reached from the sidebar and
+ *  the Projects tab. */
+export type AgentTab =
+  "projects" | "tasks" | "memory" | "overview" | "archived";
 
 const tabTrigger =
   "h-9 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:border-primary dark:data-[state=active]:bg-transparent";
 
-/** The agent page: its name with Chat, Tasks, Memory and Overview right
- *  below it. Memory and Overview keep the chat in a resizable right-hand
- *  column (hidden beside Memory in a small window); Chat, Tasks and the
- *  Archived projects view use the whole page. */
+/** The agent page: its name with Projects, Tasks, Memory and Overview
+ *  right below it, and the chat in a full-height, resizable column on the
+ *  right beside every tab. */
 export function ChatLayout({
   agent,
   tab,
   setTab,
-  small,
+  projects,
   memory,
   overview,
   tasks,
@@ -35,7 +34,7 @@ export function ChatLayout({
   agent: ChatAgent;
   tab: AgentTab;
   setTab: (tab: AgentTab) => void;
-  small: boolean;
+  projects: ReactNode;
   memory: ReactNode;
   overview: ReactNode;
   tasks: ReactNode;
@@ -97,8 +96,8 @@ export function ChatLayout({
               aria-label={`${agent.name} page`}
               className="h-auto gap-5 rounded-none bg-transparent p-0"
             >
-              <TabsTrigger value="chat" className={tabTrigger}>
-                Chat
+              <TabsTrigger value="projects" className={tabTrigger}>
+                Projects
               </TabsTrigger>
               <TabsTrigger value="tasks" className={tabTrigger}>
                 Tasks
@@ -111,12 +110,8 @@ export function ChatLayout({
               </TabsTrigger>
             </TabsList>
           </header>
-          <TabsContent value="chat" className="flex min-h-0 flex-col">
-            {tab === "chat" && (
-              <div className="mx-auto flex min-h-0 w-full max-w-[860px] flex-1 flex-col">
-                {children}
-              </div>
-            )}
+          <TabsContent value="projects" className="min-h-0 overflow-auto">
+            {tab === "projects" && projects}
           </TabsContent>
           <TabsContent value="tasks" className="min-h-0 overflow-auto">
             {tab === "tasks" && tasks}
@@ -132,95 +127,90 @@ export function ChatLayout({
           </TabsContent>
         </Tabs>
       </SidebarInset>
-      {!fullWidth.has(tab) && !(small && tab === "memory") && (
-        <>
-          {/* Keyboard steps and the double-click reset glide; a drag follows the
+      {/* Keyboard steps and the double-click reset glide; a drag follows the
           pointer directly. */}
-          <motion.div
-            className="relative flex min-h-0 shrink-0 flex-col border-l"
-            initial={false}
-            animate={{ width }}
-            transition={dragWidth === undefined && !reduce ? glide : instant}
-            id="agent-chat"
-          >
-            <div
-              role="separator"
-              aria-label="Resize chat panel"
-              aria-controls="agent-chat"
-              aria-describedby="chat-divider-help"
-              aria-orientation="vertical"
-              aria-valuemin={minChatWidth}
-              aria-valuemax={max}
-              aria-valuenow={width}
-              aria-valuetext={`${width} pixels`}
-              tabIndex={0}
-              className="chat-divider"
-              data-dragging={dragWidth !== undefined}
-              onPointerDown={(event) => {
-                if (event.button !== 0 || !event.isPrimary) return;
-                event.currentTarget.setPointerCapture(event.pointerId);
-                // Start from the width on screen: a keyboard step or a reset
-                // may still be gliding towards `width`.
-                const shown = Math.round(
-                  event.currentTarget.parentElement!.getBoundingClientRect()
-                    .width,
-                );
-                drag.current = { x: event.clientX, width: shown };
-                setDragWidth(shown);
-              }}
-              onPointerMove={(event) => {
-                if (
-                  drag.current &&
-                  event.currentTarget.hasPointerCapture(event.pointerId)
-                )
-                  setDragWidth(
-                    clampChatWidth(
-                      drag.current.width + drag.current.x - event.clientX,
-                      available,
-                    ),
-                  );
-              }}
-              onPointerUp={(event) => {
-                if (
-                  !drag.current ||
-                  !event.currentTarget.hasPointerCapture(event.pointerId)
-                )
-                  return;
-                if (drag.current.x !== event.clientX)
-                  save(
-                    clampChatWidth(
-                      drag.current.width + drag.current.x - event.clientX,
-                      available,
-                    ),
-                  );
-              }}
-              onLostPointerCapture={() => {
-                drag.current = null;
-                setDragWidth(undefined);
-              }}
-              onDoubleClick={() => save(defaultChatWidth)}
-              onKeyDown={(event) => {
-                const step = event.shiftKey ? 40 : 16;
-                const next = {
-                  ArrowLeft: width + step,
-                  ArrowRight: width - step,
-                  Home: minChatWidth,
-                  End: max,
-                }[event.key];
-                if (next === undefined) return;
-                event.preventDefault();
-                const clamped = clampChatWidth(next, available);
-                if (clamped !== width) save(clamped);
-              }}
-            />
-            <span className="sr-only" id="chat-divider-help">
-              Arrow Left widens the chat. Arrow Right narrows it. Home and End
-              go to the limits. Double-click resets the width.
-            </span>
-            {children}
-          </motion.div>
-        </>
-      )}
+      <motion.div
+        className="relative flex min-h-0 shrink-0 flex-col border-l"
+        initial={false}
+        animate={{ width }}
+        transition={dragWidth === undefined && !reduce ? glide : instant}
+        id="agent-chat"
+      >
+        <div
+          role="separator"
+          aria-label="Resize chat panel"
+          aria-controls="agent-chat"
+          aria-describedby="chat-divider-help"
+          aria-orientation="vertical"
+          aria-valuemin={minChatWidth}
+          aria-valuemax={max}
+          aria-valuenow={width}
+          aria-valuetext={`${width} pixels`}
+          tabIndex={0}
+          className="chat-divider"
+          data-dragging={dragWidth !== undefined}
+          onPointerDown={(event) => {
+            if (event.button !== 0 || !event.isPrimary) return;
+            event.currentTarget.setPointerCapture(event.pointerId);
+            // Start from the width on screen: a keyboard step or a reset
+            // may still be gliding towards `width`.
+            const shown = Math.round(
+              event.currentTarget.parentElement!.getBoundingClientRect().width,
+            );
+            drag.current = { x: event.clientX, width: shown };
+            setDragWidth(shown);
+          }}
+          onPointerMove={(event) => {
+            if (
+              drag.current &&
+              event.currentTarget.hasPointerCapture(event.pointerId)
+            )
+              setDragWidth(
+                clampChatWidth(
+                  drag.current.width + drag.current.x - event.clientX,
+                  available,
+                ),
+              );
+          }}
+          onPointerUp={(event) => {
+            if (
+              !drag.current ||
+              !event.currentTarget.hasPointerCapture(event.pointerId)
+            )
+              return;
+            if (drag.current.x !== event.clientX)
+              save(
+                clampChatWidth(
+                  drag.current.width + drag.current.x - event.clientX,
+                  available,
+                ),
+              );
+          }}
+          onLostPointerCapture={() => {
+            drag.current = null;
+            setDragWidth(undefined);
+          }}
+          onDoubleClick={() => save(defaultChatWidth)}
+          onKeyDown={(event) => {
+            const step = event.shiftKey ? 40 : 16;
+            const next = {
+              ArrowLeft: width + step,
+              ArrowRight: width - step,
+              Home: minChatWidth,
+              End: max,
+            }[event.key];
+            if (next === undefined) return;
+            event.preventDefault();
+            const clamped = clampChatWidth(next, available);
+            if (clamped !== width) save(clamped);
+          }}
+        />
+        <span className="sr-only" id="chat-divider-help">
+          Arrow Left widens the chat. Arrow Right narrows it. Home and End go to
+          the limits. Double-click resets the width.
+        </span>
+        {children}
+      </motion.div>
     </div>
   );
 }

@@ -36,6 +36,8 @@ export function useChat(agentId?: string, chatId?: string) {
   const chat = (chatId && state[chatId]) || initialConversation;
   return {
     ...chat,
+    /** Whether a chat has any message here, sent or loaded. */
+    started: (id: string) => !!state[id]?.turns.length,
     /** Loads the page before the oldest loaded turn, if there is one. */
     async loadOlder() {
       if (
