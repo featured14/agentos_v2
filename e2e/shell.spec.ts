@@ -174,6 +174,26 @@ async function sampleFrames(page: Page, action: () => Promise<void>) {
   );
 }
 
+// Opens the Agents page from the sidebar. The Agents label is hidden in the
+// collapsed rail, so a collapsed sidebar is expanded for the click and then
+// collapsed again, leaving the persisted state as it was.
+async function openAgents(page: Page) {
+  const expand = page.getByRole("button", { name: "Expand sidebar" });
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  const agents = page.getByRole("button", { name: "Agents", exact: true });
+  await expect(expand.or(collapse)).toBeVisible();
+  const wasCollapsed = await expand.isVisible();
+  if (wasCollapsed) {
+    await expand.click();
+    await expect(collapse).toBeVisible();
+  }
+  await agents.click();
+  if (wasCollapsed) {
+    await collapse.click();
+    await expect(expand).toBeVisible();
+  }
+}
+
 const coverage = {
   tag: [
     "@main",
@@ -1395,9 +1415,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           [real!, ...extra],
         );
         await reopened.reload();
-        await reopened
-          .getByRole("button", { name: "Agents", exact: true })
-          .click();
+        await openAgents(reopened);
         await expect(
           reopened.getByRole("button", { name: "Add agent" }),
         ).toBeVisible();
@@ -1495,7 +1513,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await app!.close();
       app = await launch(directory);
       const view = await app.firstWindow();
-      await view.getByRole("button", { name: "Agents", exact: true }).click();
+      await openAgents(view);
       view.on("console", (message) => {
         if (
           message.type() === "error" &&
