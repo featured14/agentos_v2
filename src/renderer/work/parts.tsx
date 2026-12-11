@@ -90,18 +90,91 @@ export function PriorityBadge({ priority }: { priority: TaskPriority }) {
   );
 }
 
+/** Each status's colour (theme tokens in shadcn.css), as full class names
+ *  so Tailwind finds them. */
+export const statusTone: Record<
+  TaskStatus,
+  { text: string; badge: string; lane: string }
+> = {
+  idea: {
+    text: "text-status-idea",
+    badge: "border-status-idea/45 bg-status-idea/12 text-status-idea",
+    lane: "border-t-status-idea",
+  },
+  todo: {
+    text: "text-status-todo",
+    badge: "border-status-todo/45 bg-status-todo/12 text-status-todo",
+    lane: "border-t-status-todo",
+  },
+  in_progress: {
+    text: "text-status-in-progress",
+    badge:
+      "border-status-in-progress/45 bg-status-in-progress/12 text-status-in-progress",
+    lane: "border-t-status-in-progress",
+  },
+  done: {
+    text: "text-status-done",
+    badge: "border-status-done/45 bg-status-done/12 text-status-done",
+    lane: "border-t-status-done",
+  },
+  wont_do: {
+    text: "text-status-wont-do",
+    badge: "border-status-wont-do/45 bg-status-wont-do/12 text-status-wont-do",
+    lane: "border-t-status-wont-do",
+  },
+};
+
 export function StatusBadge({ status }: { status: TaskStatus }) {
   return (
     <Badge
       variant="outline"
-      className={cn(
-        "gap-1 [&>svg]:size-3",
-        status === "done" && "text-success",
-        status === "wont_do" && "text-muted-foreground",
-      )}
+      data-status={status}
+      className={cn("gap-1 [&>svg]:size-3", statusTone[status].badge)}
     >
       {statusIcons[status]}
       {statusLabels[status]}
     </Badge>
+  );
+}
+
+/** A status select whose options read as the coloured status labels. */
+export function StatusChoice({
+  value,
+  options,
+  change,
+  disabled,
+}: {
+  value: TaskStatus;
+  options: readonly TaskStatus[];
+  change(value: TaskStatus): void;
+  disabled?: boolean;
+}) {
+  return (
+    <Select
+      value={value}
+      onValueChange={(next) => change(next as TaskStatus)}
+      disabled={disabled}
+    >
+      <SelectTrigger size="sm" aria-label="Status" className="min-w-0">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option} value={option}>
+            <span
+              className={cn(
+                "flex items-center gap-1.5 [&>svg]:size-3.5",
+                statusTone[option].text,
+                // The item's own icon colour rule would grey the icon.
+                "[&>svg]:!text-current",
+              )}
+            >
+              {statusIcons[option]}
+              {statusLabels[option]}
+            </span>
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
   );
 }

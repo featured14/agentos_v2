@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
   Archive,
   ChevronDown,
@@ -25,6 +25,7 @@ import {
   type TaskPriority,
   type TaskStatus,
 } from "../../shared/tasks";
+import { canDrop, DropPlaceholder, useBoardDrag } from "./board-drag";
 import { Button, Input, Switch } from "../ui/controls";
 import { Notice } from "../ui/feedback";
 import { Label } from "../components/ui/label";
@@ -37,8 +38,14 @@ import {
 } from "../components/ui/dropdown-menu";
 import { cn } from "../lib/utils";
 import { authorName, dateText, errorText, useTasksChanged, work } from "./api";
-import { Choice, PriorityBadge, StatusBadge, statusIcons } from "./parts";
-import { NewIdeaDialog, TaskDialog } from "./task-dialog";
+import {
+  Choice,
+  PriorityBadge,
+  StatusBadge,
+  statusIcons,
+  statusTone,
+} from "./parts";
+import { NewIdeaDialog, TaskDialog, WontDoDialog } from "./task-dialog";
 
 export type TasksPreset = {
   view: "board" | "archive";
@@ -169,25 +176,19 @@ function hoursLeft(task: Task, now: number) {
   return Math.max(1, Math.ceil((task.dueAt - now) / 3_600_000));
 }
 
-function TaskCard({
+/** What a card shows; also the floating copy while it is dragged. */
+function CardBody({
   task,
   project,
   agent,
-  open,
 }: {
   task: Task;
   project?: Project;
   agent: ChatAgent;
-  open(task: Task): void;
 }) {
   const left = hoursLeft(task, Date.now());
   return (
-    <Button
-      variant="outline"
-      data-task={task.number}
-      className="h-auto w-full flex-col items-start gap-1.5 bg-card px-3 py-2.5 text-left font-normal whitespace-normal"
-      onClick={() => open(task)}
-    >
+    <>
       <span className="flex w-full items-center gap-2">
         <PriorityBadge priority={task.priority} />
         <span className="ml-auto text-xs text-muted-foreground">
@@ -214,9 +215,18 @@ function TaskCard({
           Archives in {left}h
         </span>
       )}
-    </Button>
+    </>
   );
 }
+
+const cardClass =
+  "h-auto w-full flex-col items-start gap-1.5 bg-card px-3 py-2.5 text-left font-normal whitespace-normal select-none";
+
+const priorityRank: Record<TaskPriority, number> = {
+  high: 0,
+  medium: 1,
+  low: 2,
+};
 
 function Board({
   agent,
@@ -225,6 +235,7 @@ function Board({
   narrowed,
   open,
   addIdea,
+  changed,
   version,
 }: {
   agent: ChatAgent;
@@ -233,10 +244,14 @@ function Board({
   narrowed: boolean;
   open(task: Task): void;
   addIdea(): void;
+  changed(): void;
   version: number;
 }) {
   const [tasks, setTasks] = useState<Task[]>();
   const [error, setError] = useState<string>();
+  const [moveError, setMoveError] = useState<string>();
+  const [rejecting, setRejecting] = useState<Task>();
+  const [said, setSaid] = useState("");
   const key = JSON.stringify(filters);
   useEffect(() => {
     let live = true;
@@ -258,6 +273,34 @@ function Board({
     () => new Map(projects.map((project) => [project.id, project])),
     [projects],
   );
+  // A drop moves the card at once (newest first in its priority, as the
+  // board sorts), then saves; a refused or failed save reloads the board.
+  function drop(task: Task, to: TaskStatus) {
+    setMoveError(undefined);
+    setTasks(
+      (current) =>
+        current && [
+          { ...task, status: to },
+          ...current.filter((item) => item.id !== task.id),
+        ],
+    );
+    setSaid(`Moved ${task.title} to ${statusLabels[to]}.`);
+    if (to === "wont_do") {
+      setRejecting(task);
+      return;
+    }
+    work({
+      kind: "taskUpdate",
+      agentId: agent.id,
+      taskId: task.id,
+      patch: { status: to },
+    }).then(changed, (failure: unknown) => {
+      setMoveError(errorText(failure));
+      setSaid("");
+      changed();
+    });
+  }
+  const { drag, start, placeholder, layer } = useBoardDrag(drop);
   if (error)
     return (
       <Notice icon={<TriangleAlert />} tone="fail" alert>
@@ -271,27 +314,65 @@ function Board({
         <Skeleton className="h-24" />
       </div>
     );
+  const target = drag && canDrop(drag.task, drag.over) ? drag.over : null;
   return (
     <>
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {tasks.length} {tasks.length === 1 ? "task" : "tasks"}
       </p>
+      <p className="sr-only" aria-live="polite">
+        {said}
+      </p>
+      {moveError && (
+        <Notice icon={<TriangleAlert />} tone="fail" alert>
+          Couldn’t move the task. {moveError}
+        </Notice>
+      )}
       <section
         aria-label="Task board"
+        data-dragging={drag ? "" : undefined}
         className="grid grid-cols-5 items-start gap-3 max-[1180px]:grid-cols-3 max-[760px]:grid-cols-2"
       >
         {taskStatuses.map((status) => {
-          const lane = tasks.filter((task) => task.status === status);
+          // Stable: the server order (newest first) within each priority.
+          const lane = tasks
+            .filter((task) => task.status === status)
+            .sort(
+              (a, b) => priorityRank[a.priority] - priorityRank[b.priority],
+            );
+          const dropHere = target === status && drag ? drag : undefined;
+          const slot = dropHere
+            ? lane.findIndex(
+                (task) =>
+                  task.id !== dropHere.task.id &&
+                  priorityRank[task.priority] >=
+                    priorityRank[dropHere.task.priority],
+              )
+            : -1;
+          const slotAt = slot === -1 ? lane.length : slot;
           return (
             <section
               key={status}
               aria-labelledby={`lane-${status}`}
               data-lane={status}
-              className="flex min-w-0 flex-col gap-2 rounded-xl border bg-sidebar/40 p-2"
+              data-drop-target={dropHere ? "" : undefined}
+              className={cn(
+                "flex min-w-0 flex-col gap-2 rounded-xl border border-t-2 bg-sidebar/40 p-2 transition-[background-color,border-color,box-shadow] duration-150",
+                statusTone[status].lane,
+                dropHere &&
+                  "border-primary/70 bg-primary/10 ring-2 ring-primary/30",
+              )}
             >
-              <div className="flex h-8 items-center gap-2 px-1 text-sm [&>svg]:size-4 [&>svg]:text-muted-foreground">
-                {statusIcons[status]}
-                <h3 id={`lane-${status}`} className="font-medium">
+              <div className="flex h-8 items-center gap-2 px-1 text-sm">
+                <span
+                  className={cn("flex [&>svg]:size-4", statusTone[status].text)}
+                >
+                  {statusIcons[status]}
+                </span>
+                <h3
+                  id={`lane-${status}`}
+                  className={cn("font-medium", statusTone[status].text)}
+                >
                   {statusLabels[status]}
                 </h3>
                 <span className="text-xs text-muted-foreground">
@@ -309,17 +390,36 @@ function Board({
                   </Button>
                 )}
               </div>
-              {lane.length ? (
-                lane.map((task) => (
-                  <TaskCard
-                    key={task.id}
-                    task={task}
-                    project={byId.get(task.projectId)}
-                    agent={agent}
-                    open={open}
-                  />
-                ))
-              ) : (
+              {lane.map((task, index) => (
+                <Fragment key={task.id}>
+                  {dropHere && index === slotAt && (
+                    <DropPlaceholder
+                      ref={placeholder}
+                      height={dropHere.height}
+                    />
+                  )}
+                  <Button
+                    variant="outline"
+                    data-task={task.number}
+                    className={cn(
+                      cardClass,
+                      drag?.task.id === task.id && "opacity-40",
+                    )}
+                    onPointerDown={(event) => start(event, task)}
+                    onClick={() => open(task)}
+                  >
+                    <CardBody
+                      task={task}
+                      project={byId.get(task.projectId)}
+                      agent={agent}
+                    />
+                  </Button>
+                </Fragment>
+              ))}
+              {dropHere && slotAt === lane.length && (
+                <DropPlaceholder ref={placeholder} height={dropHere.height} />
+              )}
+              {!lane.length && !dropHere && (
                 <p className="px-1 py-3 text-xs text-muted-foreground">
                   {narrowed ? "No matches" : "No tasks yet"}
                 </p>
@@ -328,6 +428,33 @@ function Board({
           );
         })}
       </section>
+      {drag &&
+        layer(
+          <div
+            className={cn("flex flex-col rounded-md border bg-card", cardClass)}
+          >
+            <CardBody
+              task={drag.task}
+              project={byId.get(drag.task.projectId)}
+              agent={agent}
+            />
+          </div>,
+        )}
+      {rejecting && (
+        <WontDoDialog
+          agentId={agent.id}
+          task={rejecting}
+          cancel={() => {
+            setRejecting(undefined);
+            setSaid("");
+            changed();
+          }}
+          done={() => {
+            setRejecting(undefined);
+            changed();
+          }}
+        />
+      )}
     </>
   );
 }
@@ -630,6 +757,7 @@ export function TasksView({
             narrowed={board.narrowed}
             open={(task) => setOpened(task.id)}
             addIdea={() => setAdding(true)}
+            changed={refresh}
             version={version}
           />
         </>
@@ -701,10 +829,9 @@ export function TasksView({
               : active.find((project) => project.general)?.id
           }
           close={() => setAdding(false)}
-          created={(task) => {
+          created={() => {
             setAdding(false);
             refresh();
-            setOpened(task.id);
           }}
         />
       )}
