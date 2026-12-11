@@ -305,7 +305,9 @@ test.describe("schedule", coverage, () => {
       page.getByRole("heading", { name: "Mira only" }),
     ).toBeVisible();
     await page.getByRole("button", { name: "Schedule", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Mira only/ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Reminder: Mira only/ }),
+    ).toBeVisible();
   });
 
   test("the scheduler process restarts after a crash; once its budget is spent the tab offers Try again", async () => {
@@ -320,7 +322,9 @@ test.describe("schedule", coverage, () => {
         return pids.length === 1 && pids[0] !== first;
       })
       .toBe(true);
-    await expect(page.getByRole("button", { name: /Mira only/ })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: /^Reminder: Mira only/ }),
+    ).toBeVisible();
     // Spend the restart budget.
     for (let crash = 0; crash < 3; crash++) {
       const [pid] = await schedulerPids(app);
@@ -338,7 +342,9 @@ test.describe("schedule", coverage, () => {
     await send("still here?");
     await capture(app, "09-scheduler-down");
     await page.getByRole("button", { name: "Try again" }).click();
-    await expect(page.getByRole("button", { name: /Mira only/ })).toBeVisible({
+    await expect(
+      page.getByRole("button", { name: /^Reminder: Mira only/ }),
+    ).toBeVisible({
       timeout: 15_000,
     });
     expect(await schedulerPids(app)).toHaveLength(1);
