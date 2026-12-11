@@ -142,7 +142,7 @@ test.describe("tasks and projects", coverage, () => {
   });
 
   test("a new agent has General with a fresh chat, and Tasks is in the header", async () => {
-    await tab("Chat").click();
+    await tab("Projects").click();
     await expect(
       projects().getByRole("button", { name: "General project" }),
     ).toBeVisible();
@@ -198,7 +198,6 @@ test.describe("tasks and projects", coverage, () => {
   });
 
   test("an agent's task tool adds the task to its chat's project", async () => {
-    await tab("Chat").click();
     await send(
       'task-tool task_create {"title":"Draft the planning checklist","priority":"high","status":"todo","reported_by":"user"}',
     );
@@ -394,7 +393,7 @@ test.describe("tasks and projects", coverage, () => {
       });
       if (!archived.ok) throw new Error(archived.error);
     }, agentId);
-    await tab("Chat").click();
+    await tab("Projects").click();
     await tab("Tasks").click();
     await page.getByRole("button", { name: "Archive", exact: true }).click();
 

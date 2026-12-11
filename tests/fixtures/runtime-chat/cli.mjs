@@ -25,6 +25,10 @@ const prompt = fullPrompt
   .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "");
 // Runs without ever producing output, e.g. to crash its host meanwhile.
 if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));
+// Replies after a pause: a reply that is still running, or one that ends
+// while the user looks at another chat.
+const slow = /^slow (\d{1,2})$/.exec(prompt);
+if (slow) await new Promise((done) => setTimeout(done, Number(slow[1]) * 1000));
 // Leaves a helper running after this CLI exits, detached from its tree.
 if (prompt === "daemon" || prompt === "daemon-stdio") {
   const helper = spawn(
