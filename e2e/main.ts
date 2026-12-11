@@ -72,12 +72,20 @@ startApp(
         if (version === "error") throw new Error("Fixture detection failed");
         return { path, version };
       },
-      signIn: async (_profile, _bin, login) => {
+      // A Claude account is on a personal plan, so it may title chats.
+      signIn: async (profile, _bin, login) => {
         login.verifying();
-        return checked;
+        return profile.runtime === "claude"
+          ? { ...checked, plan: "max" }
+          : checked;
       },
       // Verification still succeeds when a model refresh cannot load the catalog.
-      check: () => Promise.resolve({ ...checked, models: undefined }),
+      check: (profile) =>
+        Promise.resolve({
+          ...checked,
+          models: undefined,
+          ...(profile.runtime === "claude" && { plan: "max" }),
+        }),
       chatEnvironment: () =>
         Promise.resolve(
           fakeChat
@@ -88,6 +96,12 @@ startApp(
                 AGENTOS_FIXTURE_EFFORT: "medium",
               }
             : {},
+        ),
+      // Never a real model: a fixed, noisy reply that the app must clean up
+      // ("Title: \"<first three words> notes!\"").
+      title: (_profile, _bin, message) =>
+        Promise.resolve(
+          `Title: "${message.split(/\s+/).slice(0, 3).join(" ")} notes!"`,
         ),
       clear: () => Promise.resolve(),
     };

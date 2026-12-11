@@ -26,6 +26,7 @@ import { installMemoryIpc } from "./memory-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { agentServices } from "./agent-services";
 import { installWorkIpc } from "./work-ipc";
+import { chatTitler } from "./chat-titles";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
   minHeight,
@@ -66,6 +67,13 @@ export function startApp(
   let tasksChanged: (agentId: string) => void = () => {};
   // Set once chat IPC exists; until then no turn runs, so no chat is valid.
   let turnChat: (agentId: string) => string | undefined = () => undefined;
+  // New chats are titled after their first message (see chat-titles.ts).
+  const titleChat = chatTitler({
+    rename: (agentId, chatId, title, ifTitle) =>
+      storage.chats.rename(agentId, chatId, title, ifTitle),
+    generate: (message) => runtimes.chatTitle(message),
+    changed: (agentId) => tasksChanged(agentId),
+  });
   // One agent host process per enabled main agent. Chat turns, the runtime
   // CLI and the `agentos` tool bridge run there; storage, credentials and the
   // memory engine stay here and are reached through agentServices.
@@ -287,6 +295,11 @@ export function startApp(
             ({ id, state }) => id === "sandbox" && state === "pass",
           ),
         window.webContents,
+        {
+          firstMessage: (agentId, chatId, prompt) =>
+            void titleChat.title(agentId, chatId, prompt),
+          settled: (agentId) => tasksChanged(agentId),
+        },
       );
       chatControl = chat;
       turnChat = chat.turnChat;
@@ -295,6 +308,7 @@ export function startApp(
         storage,
         ready,
         window.webContents,
+        { chatBusy: chat.chatBusy, renamed: titleChat.renamed },
       );
       tasksChanged = work.changed;
       // Done and Won't Do tasks archive after 24 hours. Checked every minute

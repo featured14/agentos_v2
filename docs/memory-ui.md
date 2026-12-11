@@ -8,18 +8,37 @@ typed shell IPC and never opens a memory database.
   usage, plus edit, pin and mark obsolete), Inbox, Recall log and Health.
   The Inbox lists proposals from `memory_proposals`, which stays empty until
   distillation lands.
-- The agent page: **Chat**, **Memory** and **Overview** tabs under the agent's
-  name, with no breadcrumbs. The Memory tab shows the agent's private store and
-  the shared scopes it was granted. A scope is read-only unless the grant allows
-  writes. The tab also has the profile block and the agent's recall log.
-  Beside Memory and Overview, the chat stays in the resizable right-hand column.
-  Below 800 px, the column is hidden beside Memory. The Chat tab gives the chat
-  the whole page.
-- Chat replies: a collapsed **Trace** before the reply. Its Recall step lists the
-  injected memories with their scores (cosine when the embedder answered, else
-  matched terms) and the reason. Tool activities follow as their own entries.
-  The trace opens the full recall log, and the recall log's **View reply**
-  returns to the reply with its trace open.
+- The agent page: **Projects**, **Tasks**, **Memory** and **Overview** tabs
+  under the agent's name, with no breadcrumbs. The Memory tab shows the agent's
+  private store and the shared scopes it was granted. A scope is read-only
+  unless the grant allows writes. The tab also has the profile block and the
+  agent's recall log. Beside every tab (and the Archived projects view), the
+  chat stays in the full-height, resizable right-hand column, also in a small
+  window.
+- The chat bar above the transcript switches project (its newest chat opens)
+  and chat within the project, renames the chat, and starts a new chat. A new
+  chat is titled after its first message: the first line at once, then 2 to 4
+  words from the small Claude model of a Claude account on a verified
+  personal plan (Free, Pro or Max; never Team, Enterprise or unknown), unless
+  the user renamed it meanwhile. Titles use only
+  the message's safe part: private text and secrets redacted, and nothing
+  from where a credential may start (a secret-like key with `:` or `=`, an
+  auth scheme). A message with private text keeps that shortened title and
+  is never sent. A new
+  chat left without a message is removed when the user moves to another chat
+  or leaves the agent (never a chat with a message, a running turn, or the
+  agent's only chat).
+- Unread cues: a reply saved in a chat the user is not looking at counts as
+  unread on that chat (and on its collapsed project folder) and puts a green
+  dot on the agent in the sidebar. Viewing the chat clears it. The read mark
+  is stored per chat (`runtime_chats.read_at`), so it survives a restart.
+- Chat replies: a collapsed **Trace** before the reply. While the reply runs it
+  shows a live seconds counter, then the total duration. Its Recall step
+  (collapsed until opened) lists the injected memories with their scores
+  (cosine when the embedder answered, else matched terms) and the reason. Tool
+  activities follow as their own entries. The trace opens the full recall
+  log, and the recall log's **View reply** returns to the reply with its trace
+  open.
 
 ## IPC
 

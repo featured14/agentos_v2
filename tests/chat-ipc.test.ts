@@ -10,6 +10,7 @@ import { Supervisor } from "../src/core/supervisor";
 import { shellAuthorization } from "../src/main/agent-ipc";
 import { agentServices } from "../src/main/agent-services";
 import { installChatIpc } from "../src/main/chat-ipc";
+import { installWorkIpc } from "../src/main/work-ipc";
 import type { MemoryService } from "../src/memory/service";
 import { channels, type AgentProcessState } from "../src/shared/shell";
 import type { ChatEvent } from "../src/shared/chat";
@@ -141,7 +142,14 @@ function kernel({
         if (chatId !== chatFor(agentId)) return null;
         const projectId = generals.get(agentId)!;
         return {
-          chat: { id: chatId, projectId, title: "", createdAt: 1, lastAt: 1 },
+          chat: {
+            id: chatId,
+            projectId,
+            title: "",
+            createdAt: 1,
+            lastAt: 1,
+            unread: 0,
+          },
           project: {
             id: projectId,
             name: "General",
@@ -813,4 +821,66 @@ it("binds kernel services to the calling agent", async () => {
     chatId: projectChat,
     turn,
   });
+});
+
+it("keeps a chat from being discarded while its message is on its way", async () => {
+  let answer!: (info: null) => void;
+  const info = vi.fn(
+    () =>
+      new Promise<null>((done) => {
+        answer = done;
+      }),
+  );
+  const control = installChatIpc(
+    () => undefined,
+    { ids: [], hooks: {} } as unknown as Parameters<typeof installChatIpc>[1],
+    { chats: { info } } as unknown as Parameters<typeof installChatIpc>[2],
+    () => true,
+  );
+  const agentId = randomUUID();
+  const chatId = randomUUID();
+  const sent = handlers.get(channels.chatSend)!({} as IpcMainInvokeEvent, {
+    agentId,
+    chatId,
+    turnId: randomUUID(),
+    prompt: "Hello",
+  });
+  // Reserved before the chat lookup returns.
+  expect(control.chatBusy(agentId, chatId)).toBe(true);
+  expect(control.chatBusy(agentId, randomUUID())).toBe(false);
+  answer(null);
+  await expect(sent).rejects.toThrow();
+  expect(control.chatBusy(agentId, chatId)).toBe(false);
+
+  // Discard refuses a busy chat without touching storage, and notes a
+  // rename before writing it.
+  const discard = vi.fn().mockResolvedValue(true);
+  const rename = vi.fn().mockResolvedValue(true);
+  const renamed = vi.fn(() => expect(rename).not.toHaveBeenCalled());
+  let busy = true;
+  installWorkIpc(
+    () => undefined,
+    {
+      registry: {
+        get: async () => ({ revision: { definition: { kind: "main" } } }),
+      },
+      chats: { discard, rename },
+    } as unknown as Parameters<typeof installWorkIpc>[1],
+    () => true,
+    undefined,
+    { chatBusy: () => busy, renamed },
+  );
+  const work = (request: unknown) =>
+    handlers.get(channels.work)!({} as IpcMainInvokeEvent, request);
+  await expect(work({ kind: "chatDiscard", agentId, chatId })).resolves.toEqual(
+    { ok: true, value: false },
+  );
+  expect(discard).not.toHaveBeenCalled();
+  busy = false;
+  await expect(work({ kind: "chatDiscard", agentId, chatId })).resolves.toEqual(
+    { ok: true, value: true },
+  );
+  await work({ kind: "chatRename", agentId, chatId, title: "Mine" });
+  expect(renamed).toHaveBeenCalledWith(chatId);
+  expect(rename).toHaveBeenCalledWith(agentId, chatId, "Mine");
 });

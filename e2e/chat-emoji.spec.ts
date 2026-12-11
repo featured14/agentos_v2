@@ -100,6 +100,7 @@ test(
       const registry = new DatabaseSync(join(directory, "agentos.db"));
       try {
         const sentAt = Date.UTC(2026, 10, 1, 9);
+        const chatId = seedChat(registry, agentId);
         registry.prepare(insertTurnSql).run(
           randomUUID(),
           agentId,
@@ -111,8 +112,9 @@ test(
             repliedAt: sentAt - 8000,
             activities: [],
           }),
+          chatId,
         );
-        registry.prepare("INSERT INTO runtime_chat_turns VALUES (?, ?, ?)").run(
+        registry.prepare(insertTurnSql).run(
           randomUUID(),
           agentId,
           JSON.stringify({
@@ -123,7 +125,7 @@ test(
             repliedAt: sentAt + 2000,
             activities: [],
           }),
-          seedChat(registry, agentId),
+          chatId,
         );
       } finally {
         registry.close();

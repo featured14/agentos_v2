@@ -1,4 +1,4 @@
-import { ipcMain, type WebContents } from "electron";
+import { ipcMain, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type { AgentProcess } from "../core/agent-process";
 import type { Supervisor } from "../core/supervisor";
 import {
@@ -72,6 +72,12 @@ export function installChatIpc(
   /** Whether the Seatbelt check passed. Otherwise turns fail closed. */
   sandbox: () => boolean = () => false,
   sender?: WebContents,
+  hooks: {
+    /** The first message of an untitled chat was accepted. */
+    firstMessage?(agentId: string, chatId: string, prompt: string): void;
+    /** A turn ended: its reply, if any, is saved. */
+    settled?(agentId: string): void;
+  } = {},
 ) {
   type Active = ChatRequest & {
     sentAt: number;
@@ -158,9 +164,23 @@ export function installChatIpc(
       { limit: chatPageSize, ...(before !== null && { before }) },
     );
   });
+  // Chats whose message is on its way (before its turn is active): they
+  // must not be discarded. Reserved before the first await.
+  const sending = new Map<string, number>();
   ipcMain.handle(channels.chatSend, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
     const request = chatRequest.parse(args[0]);
+    const { chatId } = request;
+    sending.set(chatId, (sending.get(chatId) ?? 0) + 1);
+    try {
+      await sendTurn(event, request);
+    } finally {
+      const left = (sending.get(chatId) ?? 1) - 1;
+      if (left) sending.set(chatId, left);
+      else sending.delete(chatId);
+    }
+  });
+  async function sendTurn(event: IpcMainInvokeEvent, request: ChatRequest) {
     const { agentId, chatId, turnId } = request;
     const frame = event.senderFrame;
     const frameUrl = frame?.url;
@@ -170,6 +190,8 @@ export function installChatIpc(
     const scope = await storage.chats.info(agentId, chatId);
     if (!scope || scope.project.archivedAt !== null) throw new Error(busy);
     if (active.has(agentId) || held.has(agentId)) throw new Error(busy);
+    if (!scope.chat.title && !request.retryId)
+      hooks.firstMessage?.(agentId, chatId, request.prompt);
     const turn: Active = {
       ...request,
       sentAt: Date.now(),
@@ -258,8 +280,9 @@ export function installChatIpc(
       await work;
     } finally {
       active.delete(agentId);
+      hooks.settled?.(agentId);
     }
-  });
+  }
   ipcMain.handle(channels.chatInterrupt, (event, ...args: unknown[]) => {
     authorize(event, args, 2);
     const { agentId, turnId } = chatRequest
@@ -283,6 +306,9 @@ export function installChatIpc(
     sync,
     /** The chat of the agent's running turn, if one runs. */
     turnChat: (agentId: string) => active.get(agentId)?.chatId,
+    /** Whether a message is being sent in the chat or its turn runs. */
+    chatBusy: (agentId: string, chatId: string) =>
+      sending.has(chatId) || active.get(agentId)?.chatId === chatId,
     async stop() {
       for (const turn of active.values()) cancel(turn);
       await Promise.all([...active.values()].map(({ work }) => work));

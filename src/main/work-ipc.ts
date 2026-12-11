@@ -27,6 +27,12 @@ export function installWorkIpc(
   storage: Storage,
   ready: () => boolean,
   sender?: WebContents,
+  hooks: {
+    /** Whether a message is being sent in the chat or its turn runs. */
+    chatBusy?(agentId: string, chatId: string): boolean;
+    /** The user renamed a chat. */
+    renamed?(chatId: string): void;
+  } = {},
 ) {
   /** Tells the window an agent's board or projects changed. */
   function changed(agentId: string) {
@@ -74,6 +80,20 @@ export function installWorkIpc(
           request.projectId,
           request.title ?? "",
         );
+      case "chatRename":
+        // Before the write: a pending automatic title must not replace it.
+        hooks.renamed?.(request.chatId);
+        return storage.chats.rename(agentId, request.chatId, request.title);
+      case "chatDiscard":
+        // Never while its first message is on its way. The check and the
+        // storage request run without an await between them, so a send
+        // that arrives later finds the chat gone.
+        if (hooks.chatBusy?.(agentId, request.chatId)) return false;
+        return storage.chats.discard(agentId, request.chatId);
+      case "chatRead":
+        return storage.chats.read(agentId, request.chatId);
+      case "unread":
+        return storage.chats.unread(agentId);
       case "board":
         return storage.tasks({
           type: "task.board",
@@ -129,6 +149,7 @@ export function installWorkIpc(
     "projects",
     "chats",
     "turnChat",
+    "unread",
     "board",
     "archive",
     "task",

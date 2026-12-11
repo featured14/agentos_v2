@@ -11,6 +11,7 @@ import {
 } from "../shared/chat";
 import { privateSpans, queryTerms, safeText } from "../memory/protocol";
 import { transaction } from "../storage/migrations";
+import { credentialCue } from "./credential-cue";
 import { chatInfo, chatSummary } from "../shared/tasks";
 import { orRule } from "../tasks/storage";
 
@@ -31,6 +32,31 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     title: z.string().trim().max(120),
     now: z.number().int(),
   }),
+  /** Retitles a chat; with `ifTitle`, only while it still has that title
+   *  (so an automatic title never replaces the user's). */
+  z.strictObject({
+    type: z.literal("runtime.chat.rename"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+    title: z.string().trim().min(1).max(120),
+    ifTitle: z.string().max(120).optional(),
+  }),
+  /** Removes a chat that never received a message, unless it is the
+   *  agent's only chat. */
+  z.strictObject({
+    type: z.literal("runtime.chat.discard"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+  }),
+  /** Marks the chat's replies seen. */
+  z.strictObject({
+    type: z.literal("runtime.chat.read"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+    now: z.number().int(),
+  }),
+  /** Unread replies in the agent's chats of active projects. */
+  z.strictObject({ type: z.literal("runtime.chat.unread"), agentId: z.uuid() }),
   z.strictObject({
     type: z.literal("runtime.chat.info"),
     agentId: z.uuid(),
@@ -108,6 +134,8 @@ export const runtimeWrite = z.literal(true);
 export const chatTurn = savedChatTurn.nullable();
 export const chatList = z.array(chatSummary);
 export const chatCreated = orRule(chatSummary);
+export const chatChanged = z.boolean();
+export const unreadCount = z.number().int().nonnegative();
 
 const remembered = "json_extract(data, '$.noMemory') IS NULL";
 const day = 86_400_000;
@@ -209,9 +237,34 @@ export function chatTitle(prompt: string) {
   return line.length > 60 ? line.slice(0, 59).trimEnd() + "…" : line;
 }
 
+/**
+ * The part of a first message a chat title may use (as the shortened
+ * title or as the title model's input): private spans and secrets
+ * redacted, and nothing from where a credential may start, so one the
+ * redaction does not recognize (e.g. unusual quoting) never reaches a title.
+ */
+export function titleSource(prompt: string) {
+  const safe = safeText(
+    prompt,
+    privateSpans(prompt).map((span) => span.value),
+  );
+  const cut = credentialCue(safe);
+  return (cut < 0 ? safe : safe.slice(0, cut)).trim();
+}
+/** A chat's title before a better one: its first message's safe part. */
+export const firstTitle = (prompt: string) =>
+  chatTitle(titleSource(prompt)) || "Untitled chat";
+
 export function runtimeRepository(db: DatabaseSync) {
+  // Replies saved after the chat was last seen.
+  const unreadOf = (
+    chat: string,
+  ) => `(SELECT count(*) FROM runtime_chat_turns AS u
+    WHERE u.chat_id = ${chat}.id AND ${chat}.read_at IS NOT NULL
+      AND json_extract(u.data, '$.repliedAt') > ${chat}.read_at)`;
   const chatSelect = `SELECT c.id, c.project_id, c.title, c.created_at,
-    coalesce((SELECT max(json_extract(t.data, '$.sentAt')) FROM runtime_chat_turns AS t WHERE t.chat_id = c.id), c.created_at) AS last_at
+    coalesce((SELECT max(json_extract(t.data, '$.sentAt')) FROM runtime_chat_turns AS t WHERE t.chat_id = c.id), c.created_at) AS last_at,
+    ${unreadOf("c")} AS unread
     FROM runtime_chats AS c`;
   const readChat = (row: Record<string, unknown>) =>
     chatSummary.parse({
@@ -220,6 +273,7 @@ export function runtimeRepository(db: DatabaseSync) {
       title: row.title,
       createdAt: row.created_at,
       lastAt: row.last_at,
+      unread: row.unread,
     });
   function info(agentId: string, chatId: string) {
     const row = db
@@ -255,13 +309,8 @@ export function runtimeRepository(db: DatabaseSync) {
     db.prepare(
       "UPDATE runtime_chats SET title = ? WHERE id = ? AND agent_id = ? AND title = ''",
     ).run(
-      // Never from text the user marked private.
-      chatTitle(
-        safeText(
-          turn.prompt,
-          privateSpans(turn.prompt).map((span) => span.value),
-        ),
-      ),
+      // Never from text the user marked private or a credential.
+      firstTitle(turn.prompt),
       chatId,
       agentId,
     );
@@ -334,6 +383,56 @@ export function runtimeRepository(db: DatabaseSync) {
         );
       case "runtime.chat.info":
         return info(req.agentId, req.chatId);
+      case "runtime.chat.rename":
+        return chatChanged.parse(
+          Number(
+            db
+              .prepare(
+                `UPDATE runtime_chats SET title = ? WHERE id = ? AND agent_id = ?${req.ifTitle === undefined ? "" : " AND title = ?"}`,
+              )
+              .run(
+                req.title,
+                req.chatId,
+                req.agentId,
+                ...(req.ifTitle === undefined ? [] : [req.ifTitle]),
+              ).changes,
+          ) > 0,
+        );
+      case "runtime.chat.discard":
+        return chatChanged.parse(
+          Number(
+            db
+              .prepare(
+                `DELETE FROM runtime_chats WHERE id = ? AND agent_id = ?
+                AND NOT EXISTS (SELECT 1 FROM runtime_chat_turns WHERE chat_id = runtime_chats.id)
+                AND (SELECT count(*) FROM runtime_chats AS other WHERE other.agent_id = runtime_chats.agent_id) > 1`,
+              )
+              .run(req.chatId, req.agentId).changes,
+          ) > 0,
+        );
+      case "runtime.chat.read":
+        // Never before a saved reply, whatever the clocks say.
+        return chatChanged.parse(
+          Number(
+            db
+              .prepare(
+                `UPDATE runtime_chats SET read_at = max(?, coalesce(
+                  (SELECT max(json_extract(data, '$.repliedAt')) FROM runtime_chat_turns WHERE chat_id = runtime_chats.id), 0))
+                WHERE id = ? AND agent_id = ?`,
+              )
+              .run(req.now, req.chatId, req.agentId).changes,
+          ) > 0,
+        );
+      case "runtime.chat.unread":
+        return unreadCount.parse(
+          db
+            .prepare(
+              `SELECT coalesce(sum(${unreadOf("c")}), 0) AS unread FROM runtime_chats AS c
+              JOIN projects AS p ON p.id = c.project_id
+              WHERE c.agent_id = ? AND p.archived_at IS NULL`,
+            )
+            .get(req.agentId)!.unread,
+        );
       case "runtime.chat.ofTurn":
         return chatSession.parse(
           db
@@ -351,8 +450,15 @@ export function runtimeRepository(db: DatabaseSync) {
         if (!owner || owner.archived_at !== null)
           return { error: "Choose an active project of this agent." };
         db.prepare(
-          "INSERT INTO runtime_chats (id, agent_id, project_id, title, created_at) VALUES (?, ?, ?, ?, ?)",
-        ).run(req.chatId, req.agentId, req.projectId, req.title, req.now);
+          "INSERT INTO runtime_chats (id, agent_id, project_id, title, created_at, read_at) VALUES (?, ?, ?, ?, ?, ?)",
+        ).run(
+          req.chatId,
+          req.agentId,
+          req.projectId,
+          req.title,
+          req.now,
+          req.now,
+        );
         return info(req.agentId, req.chatId)!.chat;
       }
       case "runtime.chat.page": {

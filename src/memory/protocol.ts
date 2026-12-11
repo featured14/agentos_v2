@@ -184,13 +184,16 @@ export function privateSpans(text: string) {
   return ranges;
 }
 
+// A secret's key is a secret word alone or ending an identifier (DB_PASSWORD,
+// GITHUB_TOKEN, AWS_SECRET_ACCESS_KEY), so env-style keys match while words
+// such as max_tokens do not.
 export function safeText(text: string, privateValues: string[] = []) {
   for (const { start, end } of privateSpans(text).reverse())
     text = text.slice(0, start) + "[private]" + text.slice(end);
   for (const value of privateValues)
     if (value) text = text.replaceAll(value, "[private]");
   return text.replace(
-    /-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+PRIVATE KEY-----|$)|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[baprs]-[\w-]+|xapp-[\w-]+|glpat-[\w-]+|npm_[\w]{20,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]+|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})\b|\b(?:password|passwd|secret|token|api[_ -]?key|(?:access|refresh|session|id)[_ -]?token|client[_ -]?secret|authorization)["']?\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"',;]+)|\b(?:Bearer|Basic)\s+[\w./+=-]{8,}|\b\w+:\/\/[^\s/@]+:[^\s/@]+@/gi,
+    /-----BEGIN [^-]+PRIVATE KEY-----[\s\S]*?(?:-----END [^-]+PRIVATE KEY-----|$)|\b(?:sk-[\w-]{12,}|gh[pousr]_[\w]{12,}|github_pat_[\w]+|xox[baprs]-[\w-]+|xapp-[\w-]+|glpat-[\w-]+|npm_[\w]{20,}|AKIA[A-Z0-9]{16}|AIza[\w-]{30,}|ya29\.[\w-]+|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,})\b|(?<![\w-])[\w-]*?(?:password|passwd|pwd|secret|token|api[_ -]?key|access[_ -]?key|(?:secret|private)[_ -]?key|client[_ -]?secret|authorization)\d*["'`\]]*\s*[:=]\s*(?:"[^"\r\n]*"|'[^'\r\n]*'|`+[^`\r\n]*`*|(?:(?:Bearer|Basic|Token)\s+)?[^\s"',;`]+)|\b(?:Bearer|Basic)\s+[\w./+=-]{8,}|\b\w+:\/\/[^\s/@]+:[^\s/@]+@/gi,
     "[redacted]",
   );
 }

@@ -537,7 +537,7 @@ test(
         ).toHaveCount(0);
         const tabs = page.getByRole("tablist", { name: "Mira page" });
         await expect(tabs.getByRole("tab")).toHaveText([
-          "Chat",
+          "Projects",
           "Tasks",
           "Memory",
           "Overview",
@@ -578,6 +578,11 @@ test(
         const steps = reply.getByRole("list", { name: "Steps for this reply" });
         await expect(steps).toContainText("Recall");
         await expect(steps).toContainText("2 found");
+        // Recall stays collapsed until opened.
+        await expect(steps).not.toContainText(
+          "Preview interface changes first",
+        );
+        await steps.getByRole("button", { name: /Recall/ }).click();
         await expect(steps).toContainText("Preview interface changes first");
         await expect(steps).toContainText("0.91");
         await expect(steps).toContainText(
@@ -597,14 +602,7 @@ test(
         await expect(reply).toBeFocused();
       });
 
-      await test.step("gives the chat the page on the Chat tab and hides it beside Memory in a small window", async () => {
-        await page.getByRole("tab", { name: "Chat", exact: true }).click();
-        await expect(
-          page.getByRole("separator", { name: "Resize chat panel" }),
-        ).toHaveCount(0);
-        await expect(
-          page.getByRole("region", { name: "Conversation with Mira" }),
-        ).toBeVisible();
+      await test.step("keeps the chat beside every tab, also in a small window", async () => {
         await resize(app!, 760, 900);
         await page.getByRole("tab", { name: "Memory", exact: true }).click();
         await expect(
@@ -612,9 +610,12 @@ test(
         ).toBeVisible();
         await expect(
           page.getByRole("region", { name: "Conversation with Mira" }),
-        ).toHaveCount(0);
+        ).toBeVisible();
+        await expect(
+          page.getByRole("separator", { name: "Resize chat panel" }),
+        ).toBeVisible();
         await capture(app!, info, "09-agent-small");
-        await page.getByRole("tab", { name: "Chat", exact: true }).click();
+        await page.getByRole("tab", { name: "Overview", exact: true }).click();
         await expect(
           page.getByRole("region", { name: "Conversation with Mira" }),
         ).toBeVisible();

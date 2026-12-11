@@ -26,6 +26,7 @@ import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
 import { DeleteAgent } from "./delete-agent";
 import { trackHover } from "./lib/track-hover";
+import { useWindowActive } from "./lib/window-active";
 import {
   fade,
   layer,
@@ -36,16 +37,18 @@ import {
   transition,
 } from "./lib/motion";
 import { cn } from "./lib/utils";
-import { useWorkspace, work } from "./work/api";
+import { useUnreadAgents, useWorkspace, work } from "./work/api";
 import { TasksView, type TasksPreset } from "./work/tasks-view";
 import {
   ArchiveProjectDialog,
   ArchivedProjects,
-  ChatScope,
+  ChatSwitcher,
   NewProjectDialog,
+  ProjectsOverview,
+  RenameChatDialog,
   SidebarProjects,
 } from "./work/projects";
-import type { Project } from "../shared/tasks";
+import type { ChatSummary, Project } from "../shared/tasks";
 
 declare global {
   interface Window {
@@ -71,7 +74,7 @@ function App() {
   // agent page's tab, its Memory tab and turn, and a reply to reveal.
   const [memoryTab, setMemoryTab] = useState<MemoryTab>("memories");
   const [memoryTurn, setMemoryTurn] = useState<string>();
-  const [agentTab, setAgentTab] = useState<AgentTab>("overview");
+  const [agentTab, setAgentTab] = useState<AgentTab>("projects");
   const [agentMemoryTab, setAgentMemoryTab] =
     useState<AgentMemoryTab>("memories");
   const [agentMemoryTurn, setAgentMemoryTurn] = useState<string>();
@@ -150,6 +153,34 @@ function App() {
       });
   }, [agent?.id, workspace.projects, workspace.chats, chatId]);
   const chat = useChat(agent?.id, chatId);
+  // The chat on screen marks its replies seen, only while the window is
+  // focused and visible: replies that arrive while the user is in another
+  // app stay unread until they come back.
+  const unseen = currentChat?.unread ?? 0;
+  const windowActive = useWindowActive();
+  useEffect(() => {
+    if (!agent || !currentChat || !unseen || !windowActive) return;
+    void work({
+      kind: "chatRead",
+      agentId: agent.id,
+      chatId: currentChat.id,
+    }).catch(() => undefined);
+  }, [agent?.id, currentChat?.id, unseen, windowActive]);
+  // A chat left without a message is removed (the kernel keeps any chat
+  // with a message, a running turn, or the agent's only chat).
+  const shownChat = useRef<{ agentId: string; chatId: string }>(undefined);
+  const started = useRef(chat.started);
+  started.current = chat.started;
+  useEffect(() => {
+    const previous = shownChat.current;
+    shownChat.current =
+      agent && chatId ? { agentId: agent.id, chatId } : undefined;
+    if (!previous || previous.chatId === chatId) return;
+    if (started.current(previous.chatId)) return;
+    void work({ kind: "chatDiscard", ...previous }).catch(() => undefined);
+  }, [agent?.id, chatId]);
+  const unreadAgents = useUnreadAgents(agents.map((entry) => entry.id));
+  const [renaming, setRenaming] = useState<ChatSummary>();
   const [tasksPreset, setTasksPreset] = useState<TasksPreset>();
   const [projectDialog, setProjectDialog] = useState<
     { kind: "new" } | { kind: "archive"; project: Project }
@@ -161,7 +192,6 @@ function App() {
       const created = await work({ kind: "chatCreate", agentId, projectId });
       await workspace.reload();
       selectChat(agentId, created.id);
-      setAgentTab("chat");
     } catch {
       // The sidebar stays as it was; the project may have been archived.
       void workspace.reload();
@@ -178,7 +208,14 @@ function App() {
   function openChat(id: string) {
     if (!agent) return;
     selectChat(agent.id, id);
-    setAgentTab("chat");
+  }
+  /** Opens the project's newest chat, or starts its first one. */
+  function openProject(project: Project) {
+    const newest = workspace.chats?.find(
+      (entry) => entry.projectId === project.id,
+    );
+    if (newest) openChat(newest.id);
+    else void newChat(project.id);
   }
   const [smallWindow, setSmallWindow] = useState(
     () => matchMedia("(width < 800px)").matches,
@@ -289,7 +326,6 @@ function App() {
     const target = agents.find((entry) => entry.id === agentId);
     if (!target) return;
     setScreen(target);
-    setAgentTab("chat");
     void revealTurn(agentId, turnId);
   }
 
@@ -421,6 +457,7 @@ function App() {
         selected={agent?.id}
         limited={limited}
         working={working}
+        unread={unreadAgents}
         settingsOpen={settings}
         showSettings={openSettings}
         memoryOpen={screen === "memory"}
@@ -472,7 +509,24 @@ function App() {
                 agent={agent}
                 tab={agentTab}
                 setTab={setAgentTab}
-                small={smallWindow}
+                projects={
+                  <ProjectsOverview
+                    key={agent.id}
+                    agent={agent}
+                    projects={workspace.projects}
+                    chats={workspace.chats}
+                    chatId={chatId}
+                    disabled={working}
+                    openChat={(entry) => openChat(entry.id)}
+                    newChat={(projectId) => void newChat(projectId)}
+                    newProject={() => setProjectDialog({ kind: "new" })}
+                    viewTasks={viewTasks}
+                    archiveProject={(project) =>
+                      setProjectDialog({ kind: "archive", project })
+                    }
+                    openArchived={() => setAgentTab("archived")}
+                  />
+                }
                 tasks={
                   <TasksView
                     key={agent.id}
@@ -501,10 +555,7 @@ function App() {
                     setTab={setAgentMemoryTab}
                     turn={agentMemoryTurn}
                     setTurn={setAgentMemoryTurn}
-                    viewReply={(turnId) => {
-                      if (smallWindow) setAgentTab("chat");
-                      void revealTurn(agent.id, turnId);
-                    }}
+                    viewReply={(turnId) => void revealTurn(agent.id, turnId)}
                   />
                 }
                 overview={
@@ -534,11 +585,19 @@ function App() {
                   chat={chat}
                   header={
                     currentChat &&
-                    currentProject && (
-                      <ChatScope
+                    currentProject &&
+                    workspace.projects &&
+                    workspace.chats && (
+                      <ChatSwitcher
                         project={currentProject}
                         chat={currentChat}
+                        projects={workspace.projects}
+                        chats={workspace.chats}
+                        disabled={working}
+                        openChat={(entry) => openChat(entry.id)}
+                        openProject={openProject}
                         newChat={() => void newChat(currentProject.id)}
+                        rename={() => setRenaming(currentChat)}
                       />
                     )
                   }
@@ -784,6 +843,13 @@ function App() {
             setProjectDialog(undefined);
             void newChat(project.id);
           }}
+        />
+      )}
+      {agent && renaming && (
+        <RenameChatDialog
+          agent={agent}
+          chat={renaming}
+          close={() => setRenaming(undefined)}
         />
       )}
       {agent && projectDialog?.kind === "archive" && (
