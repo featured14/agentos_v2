@@ -323,8 +323,11 @@ test.describe("chat and project navigation", coverage, () => {
       .poll(async () => Number(await elapsed.getAttribute("data-elapsed")), {
         timeout: 10_000,
       })
-      .toBeGreaterThanOrEqual(2);
+      .toBeGreaterThanOrEqual(1);
     await capture(app, "08-trace-running");
+    await expect
+      .poll(async () => Number(await elapsed.getAttribute("data-elapsed")))
+      .toBeGreaterThanOrEqual(2);
     await expect(reply).toContainText("Hello world", { timeout: 30_000 });
     await expect(elapsed).toHaveCount(0);
     await expect(reply.getByRole("button", { name: /^Trace/ })).toContainText(
