@@ -548,5 +548,7 @@ export type ScheduleResult<K extends ScheduleRequest["kind"]> =
 export const scheduleChanged = z.strictObject({
   agentId: uuid.nullable(),
   chatIds: z.array(uuid).max(100),
+  /** The scheduler process changed state. */
+  state: schedulerState.shape.state.optional(),
 });
 export type ScheduleChanged = z.infer<typeof scheduleChanged>;

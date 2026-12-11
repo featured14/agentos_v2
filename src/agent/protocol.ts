@@ -3,6 +3,7 @@ import type { Recall } from "../memory/store";
 import { contextUsage, historyQuery, savedChatTurn } from "../shared/chat";
 import { runtimeId, selection } from "../shared/runtimes";
 import { taskOp } from "../tasks/tools";
+import { toolOp as scheduleOp } from "../scheduler/protocol";
 
 /** The turn's chat. The kernel checks it is the connection's agent's and
  *  derives the project from it, never from the host. */
@@ -82,6 +83,9 @@ export const hostRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("chat.turn"), chatId, turnId: z.uuid() }),
   historyQuery.extend({ type: z.literal("chat.search"), chatId }),
   z.strictObject({ type: z.literal("task.op"), chatId, op: taskOp }),
+  /** A schedule tool call; the kernel adds the agent, project, turn and
+   *  whether the turn may create wake-ups. */
+  z.strictObject({ type: z.literal("schedule.op"), chatId, op: scheduleOp }),
   z.strictObject({
     type: z.literal("chat.save"),
     chatId,

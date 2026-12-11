@@ -1,0 +1,185 @@
+import { randomUUID } from "node:crypto";
+import type { DeliverStatus } from "../scheduler/protocol";
+import type { DueRun, ScheduleEvent } from "../scheduler/storage";
+import type { loadStorage } from "../storage/module";
+import type { installChatIpc } from "./chat-ipc";
+import type { NotificationEvents } from "./notification-events";
+
+const day = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  day: "numeric",
+  month: "short",
+});
+
+/**
+ * Delivers the scheduler's due runs in the kernel: a reminder becomes a card
+ * in its chat (no model call); a wake-up becomes a system turn in its chat.
+ * A schedule set to "a new chat each run", or whose chat is gone, gets a new
+ * chat in its project. Each delivery publishes a content-free notification
+ * event for the coming Notifications feature.
+ */
+export function scheduleDelivery(deps: {
+  storage: Pick<ReturnType<typeof loadStorage>, "chats" | "schedule">;
+  chat: Pick<ReturnType<typeof installChatIpc>, "startWake" | "turnInfo">;
+  notifications: NotificationEvents;
+  /** The agent's schedule or chats changed (Schedule tab, chat, unread). */
+  changed(agentId: string, chatIds: string[]): void;
+}) {
+  const { storage, notifications } = deps;
+  const delivering = new Set<string>();
+
+  /** Publishes the scheduler's own events (skips, stopped chains, failures
+   *  it recovered). */
+  function publish(events: readonly ScheduleEvent[]) {
+    for (const event of events) {
+      const base = {
+        agentId: event.agentId,
+        scheduleId: event.scheduleId,
+        runId: event.runId,
+        chatId: event.chatId,
+        at: event.at,
+      };
+      notifications.publish(
+        event.type === "schedule.run.failed"
+          ? { type: "schedule.wake.failed", ...base }
+          : { type: event.type, ...base },
+      );
+    }
+  }
+
+  /** The run's chat, or a new one in its project. */
+  async function chatFor(run: DueRun) {
+    if (run.chatId) {
+      const found = await storage.chats.info(run.agentId, run.chatId);
+      if (found && found.project.id === run.projectId)
+        return { chatId: run.chatId, newChat: false, fallback: null };
+    }
+    const created = await storage.chats.create(
+      run.agentId,
+      randomUUID(),
+      run.projectId,
+      `${run.title} · ${day.format(Date.now())}`.slice(0, 120),
+    );
+    if ("error" in created) return undefined;
+    return run.chatId
+      ? {
+          chatId: created.id,
+          newChat: false,
+          fallback: "chat-missing" as const,
+        }
+      : { chatId: created.id, newChat: true, fallback: null };
+  }
+
+  async function deliver(run: DueRun): Promise<DeliverStatus> {
+    delivering.add(run.runId);
+    try {
+      // A wake-up waits for the agent's turn to end, before any new chat.
+      if (run.action === "wake" && deps.chat.turnInfo(run.agentId))
+        return "busy";
+      const target = await chatFor(run).catch(() => undefined);
+      if (!target) return "unavailable";
+      const { chatId, newChat, fallback } = target;
+      const record = (turnId: string | null) =>
+        storage.schedule({
+          type: "schedule.deliver",
+          agentId: run.agentId,
+          runId: run.runId,
+          chatId,
+          turnId,
+          newChat,
+          fallback,
+          now: Date.now(),
+        });
+      const base = {
+        agentId: run.agentId,
+        scheduleId: run.scheduleId,
+        runId: run.runId,
+        chatId,
+      };
+      if (run.action === "notify") {
+        if (!(await record(null))) return "unavailable";
+        notifications.publish({
+          type: "schedule.reminder.delivered",
+          ...base,
+          at: Date.now(),
+          late: run.late,
+        });
+        deps.changed(run.agentId, [chatId]);
+        return "delivered";
+      }
+      const status = await deps.chat.startWake({
+        agentId: run.agentId,
+        chatId,
+        runId: run.runId,
+        prompt: run.payload,
+        scheduled: {
+          title: run.title,
+          plannedAt: run.plannedAt,
+          late: run.late,
+          chain: run.chain && {
+            hop: run.chain.hop,
+            maxHops: run.chain.maxHops,
+            deadline: run.chain.deadline,
+          },
+          fallback: fallback !== null,
+        },
+        mark: (turnId, at) => ({
+          kind: "wake",
+          id: run.runId,
+          scheduleId: run.scheduleId,
+          title: run.title,
+          at,
+          plannedAt: run.plannedAt,
+          late: run.late,
+          turnId,
+          chain: run.chain && {
+            hop: run.chain.hop,
+            maxHops: run.chain.maxHops,
+          },
+          newChat,
+          fallback,
+        }),
+        started: (turnId) => record(turnId),
+        ended: ({ outcome, reason }) => {
+          void storage
+            .schedule({
+              type: "schedule.finish",
+              agentId: run.agentId,
+              runId: run.runId,
+              outcome,
+              reason,
+              now: Date.now(),
+            })
+            .then(() => {
+              notifications.publish(
+                outcome === "failed"
+                  ? { type: "schedule.wake.failed", ...base, at: Date.now() }
+                  : {
+                      type: "schedule.wake.finished",
+                      ...base,
+                      at: Date.now(),
+                      late: run.late,
+                      quiet: outcome === "quiet",
+                    },
+              );
+            })
+            .catch(() => undefined)
+            .finally(() => deps.changed(run.agentId, [chatId]));
+        },
+      });
+      // A chat made for a run that could not start goes again (it is empty).
+      if (status !== "started" && (newChat || fallback))
+        await storage.chats.discard(run.agentId, chatId).catch(() => undefined);
+      return status;
+    } finally {
+      delivering.delete(run.runId);
+    }
+  }
+
+  return {
+    deliver,
+    publish,
+    /** Runs being delivered right now. */
+    delivering: () => [...delivering],
+  };
+}

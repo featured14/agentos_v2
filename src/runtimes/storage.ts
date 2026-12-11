@@ -283,12 +283,17 @@ export const firstTitle = (prompt: string) =>
   chatTitle(titleSource(prompt)) || "Untitled chat";
 
 export function runtimeRepository(db: DatabaseSync) {
-  // Replies saved after the chat was last seen.
+  // Replies saved after the chat was last seen (a scheduled wake-up with
+  // nothing to report is not one), and reminder cards shown since.
   const unreadOf = (
     chat: string,
-  ) => `(SELECT count(*) FROM runtime_chat_turns AS u
+  ) => `((SELECT count(*) FROM runtime_chat_turns AS u
     WHERE u.chat_id = ${chat}.id AND ${chat}.read_at IS NOT NULL
-      AND json_extract(u.data, '$.repliedAt') > ${chat}.read_at)`;
+      AND json_extract(u.data, '$.repliedAt') > ${chat}.read_at
+      AND json_extract(u.data, '$.text') IS NOT 'NO_REPLY')
+    + (SELECT count(*) FROM schedule_runs AS r
+    WHERE r.chat_id = ${chat}.id AND ${chat}.read_at IS NOT NULL
+      AND r.state = 'delivered' AND r.ended_at > ${chat}.read_at))`;
   const chatSelect = `SELECT c.id, c.project_id, c.title, c.created_at,
     coalesce((SELECT max(json_extract(t.data, '$.sentAt')) FROM runtime_chat_turns AS t WHERE t.chat_id = c.id), c.created_at) AS last_at,
     ${unreadOf("c")} AS unread

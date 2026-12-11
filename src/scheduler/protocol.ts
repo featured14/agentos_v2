@@ -41,12 +41,14 @@ export const schedulerRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start") }),
   /** Something changed: due times may have (turn ended, project archived or
    *  restored, the Mac woke, storage came back). */
-  z.strictObject({ type: z.literal("poke") }),
+  z.strictObject({ type: z.literal("poke"), agentId: uuid.optional() }),
   z.strictObject({ type: z.literal("tool"), caller: toolCaller, op: toolOp }),
   /** A Schedule tab request (checked against shared/schedule). */
   z.strictObject({ type: z.literal("ui"), request: z.unknown() }),
 ]);
 export type SchedulerRequest = z.infer<typeof schedulerRequest>;
+/** Replies are checked by whoever uses them (tool results go back to the
+ *  agent host as data; tab replies against shared/schedule). */
 export const schedulerReply = z.unknown();
 
 /** Scheduler process to kernel. */

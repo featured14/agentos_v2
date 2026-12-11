@@ -10,6 +10,7 @@
     "src/main",
     "src/agent",
     "src/agent-registry",
+    "src/scheduler",
     "src/storage",
     "src/memory",
     "src/tools",

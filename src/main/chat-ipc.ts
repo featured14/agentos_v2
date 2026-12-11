@@ -9,10 +9,13 @@ import {
   needsCompaction,
   type ChatEvent,
   type ContextUsage,
+  type ScheduledEvent,
   type ChatRequest,
   type SavedChatTurn,
   type TurnEvent,
 } from "../shared/chat";
+import type { ScheduledTurn } from "../shared/agent-protocol";
+import type { ScheduleMark } from "../shared/schedule";
 import { channels, type AgentProcessState } from "../shared/shell";
 import type { AgentStatus } from "../shared/status";
 import type { loadStorage } from "../storage/module";
@@ -80,6 +83,14 @@ export function installChatIpc(
     firstMessage?(agentId: string, chatId: string, prompt: string): void;
     /** A turn ended: its reply, if any, is saved. */
     settled?(agentId: string): void;
+    /** Reminders shown in the chat since its last turn, for the next one. */
+    notes?(agentId: string, chatId: string): Promise<string[]>;
+    /** The scheduler's cards and markers around a page of the chat. */
+    marks?(
+      agentId: string,
+      chatId: string,
+      page: { turnIds: string[]; head: boolean },
+    ): Promise<ScheduleMark[]>;
   } = {},
 ) {
   type Active = ChatRequest & {
@@ -95,6 +106,10 @@ export function installChatIpc(
     context?: ContextUsage;
     /** A compaction of the chat, not a message (no prompt). */
     compaction?: true;
+    /** A scheduled wake-up's turn: its run. */
+    wake?: { runId: string };
+    /** The runtime reported an error. */
+    failed?: boolean;
     agent?: AgentProcess;
     emit(event: TurnEvent): void;
     work?: Promise<void>;
@@ -114,7 +129,11 @@ export function installChatIpc(
     }
     if (event.type === "context")
       turn.context = { tokens: event.tokens, window: event.window };
-    if (event.type === "final") turn.replied = true;
+    if (event.type === "final") {
+      turn.replied = true;
+      turn.text = event.text;
+    }
+    if (event.type === "error") turn.failed = true;
     if (["final", "compacted", "error", "interrupted"].includes(event.type))
       turn.finished = true;
     turn.emit(event);
@@ -167,13 +186,31 @@ export function installChatIpc(
     return syncing;
   }
 
+  /** A page of a chat, with the scheduler's marks around its turns. */
+  async function history(
+    agentId: string,
+    chatId: string,
+    before: number | null,
+  ) {
+    const page = await storage.chatPage(agentId, chatId, {
+      limit: chatPageSize,
+      ...(before !== null && { before }),
+    });
+    // The chat still reads if the scheduler's marks can't be had.
+    const schedule = await hooks
+      .marks?.(agentId, chatId, {
+        turnIds: page.turns.map((turn) => turn.turnId),
+        head: page.before === null,
+      })
+      .catch(() => undefined);
+    return schedule ? { ...page, schedule } : page;
+  }
   ipcMain.handle(channels.chatHistory, (event, ...args: unknown[]) => {
     authorize(event, args, 3);
-    const before = historyCursor.nullable().parse(args[2]);
-    return storage.chatPage(
+    return history(
       chatRequest.shape.agentId.parse(args[0]),
       chatRequest.shape.chatId.parse(args[1]),
-      { limit: chatPageSize, ...(before !== null && { before }) },
+      historyCursor.nullable().parse(args[2]),
     );
   });
   // Chats whose message is on its way (before its turn is active): they
@@ -212,6 +249,168 @@ export function installChatIpc(
       }
     };
   }
+  /** Runs a turn on the agent's host. If the host dies or drops it, the
+   *  chat keeps what was saved, or else what was streamed. */
+  async function launch(
+    turn: Active,
+    request: ChatRequest,
+    agent: AgentProcess,
+    extra: { scheduled?: ScheduledTurn; notes?: string[] },
+  ) {
+    const { agentId, chatId, turnId } = request;
+    turn.agent = agent;
+    try {
+      await agent.request(
+        { type: "turn.start", request, sandbox: sandbox(), ...extra },
+        null,
+      );
+    } catch {
+      if (turn.finished) return;
+      // The host died or dropped the turn. If it saved the turn before
+      // dying, report what was saved so the chat matches its history.
+      turn.finished = true;
+      const saved = await storage.chatTurn(agentId, turnId).catch(() => null);
+      if (saved) {
+        if (!saved.state) {
+          turn.replied = true;
+          turn.text = saved.text;
+        } else if (saved.state === "failed") turn.failed = true;
+        turn.emit(
+          !saved.state
+            ? { type: "final", text: saved.text }
+            : saved.state === "interrupted"
+              ? { type: "interrupted" }
+              : {
+                  type: "error",
+                  message:
+                    saved.error ?? "The runtime did not complete the turn.",
+                },
+        );
+        return;
+      }
+      // Otherwise keep what was streamed.
+      if (!turn.started) {
+        turn.emit({ type: "interrupted", beforeStart: true });
+        return;
+      }
+      await storage.runtimes
+        .write({
+          type: "runtime.chat.record",
+          agentId,
+          chatId,
+          ...(turn.retryId && { retryId: turn.retryId }),
+          turn: {
+            turnId,
+            prompt: turn.prompt,
+            ...(turn.noMemory && { noMemory: true as const }),
+            text: turn.text,
+            sentAt: turn.sentAt,
+            repliedAt: Date.now(),
+            activities: [...turn.activities.values()],
+            state: "interrupted",
+          },
+        })
+        .catch(() => undefined);
+      turn.emit({ type: "interrupted" });
+    }
+  }
+
+  /** Sends a chat's events to the window, whichever page asked: for turns
+   *  nobody sent from the window (scheduled wake-ups). */
+  const broadcast =
+    (ids: Pick<ChatEvent, "agentId" | "chatId" | "turnId">) =>
+    (value: TurnEvent | ScheduledEvent) => {
+      if (sender && !sender.isDestroyed())
+        sender.send(channels.chatEvent, { ...value, ...ids } as ChatEvent);
+    };
+
+  /**
+   * Starts a scheduled wake-up as a system turn in one of the agent's chats.
+   * It holds the agent like any turn. "busy": the agent is running a turn
+   * (the scheduler tries again when it ends); "unavailable": the agent or
+   * chat can't take it now. `started` records the run's chat and turn
+   * before the turn runs; `ended` gets its outcome once it settles.
+   */
+  async function startWake(wake: {
+    agentId: string;
+    chatId: string;
+    runId: string;
+    prompt: string;
+    scheduled: ScheduledTurn;
+    mark(turnId: string, at: number): ScheduleMark;
+    started(turnId: string): Promise<boolean>;
+    ended(result: {
+      outcome: "finished" | "quiet" | "failed";
+      reason: "stopped" | "runtime" | "interrupted" | null;
+    }): void;
+  }): Promise<"started" | "busy" | "unavailable"> {
+    const { agentId, chatId } = wake;
+    if (!ready() || held.has(agentId)) return "unavailable";
+    if (active.has(agentId)) return "busy";
+    const scope = await storage.chats.info(agentId, chatId);
+    if (!scope || scope.project.archivedAt !== null) return "unavailable";
+    if (active.has(agentId) || held.has(agentId)) return "busy";
+    const turnId = randomUUID();
+    const request: ChatRequest = {
+      agentId,
+      chatId,
+      turnId,
+      prompt: wake.prompt,
+    };
+    const turn: Active = {
+      ...request,
+      sentAt: Date.now(),
+      text: "",
+      activities: new Map(),
+      started: false,
+      finished: false,
+      canceled: false,
+      wake: { runId: wake.runId },
+      emit: broadcast({ agentId, chatId, turnId }),
+    };
+    active.set(agentId, turn);
+    const release = () => {
+      active.delete(agentId);
+      hooks.settled?.(agentId);
+    };
+    const agent = await open(agentId).catch(() => undefined);
+    if (!agent || turn.canceled) {
+      release();
+      return "unavailable";
+    }
+    if (!(await wake.started(turnId).catch(() => false))) {
+      release();
+      return "unavailable";
+    }
+    broadcast({ agentId, chatId, turnId })({
+      type: "scheduled",
+      prompt: wake.prompt,
+      mark: wake.mark(turnId, turn.sentAt),
+    });
+    const work = launch(turn, request, agent, { scheduled: wake.scheduled });
+    turn.work = work.then(
+      () => undefined,
+      () => undefined,
+    );
+    void turn.work.then(() => {
+      release();
+      wake.ended(
+        turn.canceled
+          ? { outcome: "failed", reason: "stopped" }
+          : turn.replied
+            ? {
+                outcome: turn.text.trim() === "NO_REPLY" ? "quiet" : "finished",
+                reason: null,
+              }
+            : {
+                outcome: "failed",
+                reason: turn.failed ? "runtime" : "interrupted",
+              },
+      );
+    });
+    return "started";
+  }
+
   async function sendTurn(event: IpcMainInvokeEvent, request: ChatRequest) {
     const { agentId, chatId, turnId } = request;
     if (!ready() || active.has(agentId) || held.has(agentId))
@@ -240,57 +439,8 @@ export function installChatIpc(
         return;
       }
       if (!agent) throw new Error(busy);
-      turn.agent = agent;
-      try {
-        await agent.request(
-          { type: "turn.start", request, sandbox: sandbox() },
-          null,
-        );
-      } catch {
-        if (turn.finished) return;
-        // The host died or dropped the turn. If it saved the turn before
-        // dying, report what was saved so the chat matches its history.
-        turn.finished = true;
-        const saved = await storage.chatTurn(agentId, turnId).catch(() => null);
-        if (saved) {
-          turn.emit(
-            !saved.state
-              ? { type: "final", text: saved.text }
-              : saved.state === "interrupted"
-                ? { type: "interrupted" }
-                : {
-                    type: "error",
-                    message:
-                      saved.error ?? "The runtime did not complete the turn.",
-                  },
-          );
-          return;
-        }
-        // Otherwise keep what was streamed.
-        if (!turn.started) {
-          turn.emit({ type: "interrupted", beforeStart: true });
-          return;
-        }
-        await storage.runtimes
-          .write({
-            type: "runtime.chat.record",
-            agentId,
-            chatId,
-            ...(turn.retryId && { retryId: turn.retryId }),
-            turn: {
-              turnId,
-              prompt: turn.prompt,
-              ...(turn.noMemory && { noMemory: true as const }),
-              text: turn.text,
-              sentAt: turn.sentAt,
-              repliedAt: Date.now(),
-              activities: [...turn.activities.values()],
-              state: "interrupted",
-            },
-          })
-          .catch(() => undefined);
-        turn.emit({ type: "interrupted" });
-      }
+      const notes = await hooks.notes?.(agentId, chatId).catch(() => []);
+      await launch(turn, request, agent, notes?.length ? { notes } : {});
     })();
     turn.work = work.then(
       () => undefined,
@@ -433,6 +583,30 @@ export function installChatIpc(
     sync,
     /** The chat of the agent's running turn, if one runs. */
     turnChat: (agentId: string) => active.get(agentId)?.chatId,
+    /** The agent's running turn: its chat, ID and, for a scheduled
+     *  wake-up, its run. */
+    turnInfo(agentId: string) {
+      const turn = active.get(agentId);
+      if (!turn || turn.compaction) return undefined;
+      return {
+        chatId: turn.chatId,
+        turnId: turn.turnId,
+        ...(turn.wake && { runId: turn.wake.runId }),
+      };
+    },
+    startWake,
+    /** Runs of the wake-ups running now. */
+    wakeRuns: () =>
+      [...active.values()].flatMap((turn) =>
+        turn.wake ? [turn.wake.runId] : [],
+      ),
+    /** Stops a running turn by its ID (a wake-up's Stop). */
+    stopTurn(agentId: string, turnId: string) {
+      const turn = active.get(agentId);
+      if (turn?.turnId !== turnId) return false;
+      cancel(turn);
+      return true;
+    },
     /** Whether a message is being sent in the chat or its turn runs. */
     chatBusy: (agentId: string, chatId: string) =>
       sending.has(chatId) || active.get(agentId)?.chatId === chatId,

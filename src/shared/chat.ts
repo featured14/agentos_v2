@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { scheduleMark, type ScheduleMark } from "./schedule";
 
 export const chatRequest = z.strictObject({
   agentId: z.uuid(),
@@ -74,6 +75,8 @@ export const chatPage = z.strictObject({
   before: historyCursor.nullable(),
   /** Compactions after a turn of this page. */
   compactions: z.array(chatCompaction).max(200).optional(),
+  /** The scheduler's cards, markers and notices around this page's turns. */
+  schedule: z.array(scheduleMark).max(1000).optional(),
   /** The newest page only: the context usage of the chat's native session,
    *  null when unknown (none yet, or just compacted). */
   context: contextUsage.nullable().optional(),
@@ -139,7 +142,15 @@ export type TurnEvent =
   | { type: "error"; message: string; code?: ChatUnavailableCode }
   | { type: "interrupted"; beforeStart?: true };
 
-export type ChatEvent = TurnEvent &
+/** A scheduled wake-up's turn starts (kernel to window only): the chat
+ *  shows its marker and streams the reply under this turn ID. */
+export type ScheduledEvent = {
+  type: "scheduled";
+  prompt: string;
+  mark: ScheduleMark;
+};
+
+export type ChatEvent = (TurnEvent | ScheduledEvent) &
   Pick<ChatRequest, "agentId" | "chatId" | "turnId">;
 
 const unavailableCode = z.enum([

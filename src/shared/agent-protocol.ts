@@ -55,6 +55,23 @@ export const chatSettings = z.strictObject({
 });
 export type ChatSettings = z.infer<typeof chatSettings>;
 
+/** What a scheduled wake-up's turn is told about itself. */
+export const scheduledTurn = z.strictObject({
+  title: z.string().max(200),
+  plannedAt: z.number().int(),
+  late: z.boolean(),
+  chain: z
+    .strictObject({
+      hop: z.number().int().min(1).max(30),
+      maxHops: z.number().int().min(1).max(30),
+      deadline: z.number().int(),
+    })
+    .nullable(),
+  /** Its chat was gone, so it runs in a new chat of the same project. */
+  fallback: z.boolean(),
+});
+export type ScheduledTurn = z.infer<typeof scheduledTurn>;
+
 export const agentRequest = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("start"),
@@ -66,6 +83,11 @@ export const agentRequest = z.discriminatedUnion("type", [
     request: chatRequest,
     /** Whether the kernel's Seatbelt check passed. */
     sandbox: z.boolean(),
+    /** A wake-up the scheduler started: the turn runs as a system turn and
+     *  the prompt is the schedule's stored instruction. */
+    scheduled: scheduledTurn.optional(),
+    /** Reminders shown in this chat since its last turn (one line each). */
+    notes: z.array(z.string().max(400)).max(5).optional(),
   }),
   /** Compacts a chat (see runCompaction); events go out as turn `turnId`. */
   z.strictObject({
