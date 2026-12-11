@@ -89,21 +89,32 @@ async function sweepGroup(graceMs: number) {
  */
 export function groupCleanup(sweepOnce: () => Promise<void>) {
   let sweeping: Promise<void> = Promise.resolve();
+  // A turn's whole cleanup cycle, including any repeat sweep.
+  let cycle: Promise<void> = Promise.resolve();
   let turnRunning = false;
   let resweep = false;
   const sweep = () => (sweeping = sweeping.then(sweepOnce));
   return {
-    /** Resolves once no sweep is running or queued. */
-    ready: () => sweeping,
+    /** Resolves once no sweep or turn cleanup is running or queued. */
+    async ready() {
+      for (;;) {
+        const [current, pending] = [sweeping, cycle];
+        await Promise.all([current, pending]);
+        if (current === sweeping && pending === cycle) return;
+      }
+    },
     turnStarted() {
       turnRunning = true;
     },
-    async turnEnded() {
-      do {
-        resweep = false;
-        await sweep();
-      } while (resweep);
-      turnRunning = false;
+    turnEnded() {
+      cycle = (async () => {
+        do {
+          resweep = false;
+          await sweep();
+        } while (resweep);
+        turnRunning = false;
+      })();
+      return cycle;
     },
     async titleEnded() {
       if (turnRunning) resweep = true;
