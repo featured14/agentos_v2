@@ -71,7 +71,7 @@ export function ActivityStrip({
       {current ? (
         <div className="flex flex-col gap-2 rounded-xl border border-primary/40 bg-[color-mix(in_srgb,var(--primary)_8%,var(--card))] px-4 py-3">
           <p className="flex flex-wrap items-baseline gap-x-2 text-sm">
-            <strong className="text-primary">
+            <strong className="text-accent-strong">
               {running[current.operation][0]} for {name(current.agentId)}
             </strong>
             <span className="text-muted-foreground">

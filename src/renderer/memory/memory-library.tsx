@@ -97,7 +97,7 @@ function Row({
                 } · Confirmed ${shortDate(memory.confirmed)}`}
         </span>
         {why && (
-          <span className="text-xs text-primary">
+          <span className="text-xs text-accent-strong">
             {fields.length
               ? `Matched in ${fields.join(", ")}`
               : "No text match"}

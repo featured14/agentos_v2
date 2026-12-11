@@ -17,6 +17,7 @@ import { AgentMemory, type AgentMemoryTab } from "./memory/agent-memory";
 import { ChatPanel } from "./chat-panel";
 import { ContextMeter } from "./context-meter";
 import { useChat } from "./use-chat";
+import { startTheme } from "./theme/controller";
 import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
 import { Button } from "./ui/controls";
@@ -913,6 +914,7 @@ function App() {
 const root = document.getElementById("root");
 // reducedMotion="user" follows the macOS Reduce Motion setting: Motion then
 // skips transform and layout animations and keeps the opacity fades.
+startTheme();
 if (root)
   createRoot(root).render(
     <MotionConfig reducedMotion="user" transition={transition}>

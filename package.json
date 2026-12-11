@@ -12,6 +12,7 @@
     "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.e2e.json",
     "lint": "eslint src tests scripts e2e canary",
     "format:check": "prettier --check .",
+    "check:contrast": "node scripts/circadian-contrast.mjs",
     "eval:memory": "node out/memory/eval.js",
     "test": "npm run test:core",
     "test:core": "npm run build && vitest run --dir tests --maxWorkers=1",
