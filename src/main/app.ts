@@ -297,7 +297,7 @@ export function startApp(
         window.webContents,
         {
           firstMessage: (agentId, chatId, prompt) =>
-            void titleChat(agentId, chatId, prompt),
+            void titleChat.title(agentId, chatId, prompt),
           settled: (agentId) => tasksChanged(agentId),
         },
       );
@@ -308,7 +308,7 @@ export function startApp(
         storage,
         ready,
         window.webContents,
-        chat.turnChat,
+        { chatBusy: chat.chatBusy, renamed: titleChat.renamed },
       );
       tasksChanged = work.changed;
       // Done and Won't Do tasks archive after 24 hours. Checked every minute

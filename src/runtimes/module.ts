@@ -24,6 +24,8 @@ export const runtimeManifest: Manifest = {
 };
 type Repository = ReturnType<typeof loadStorage>["runtimes"];
 type Binding = Selection & { runtime: RuntimeId; accountId: string };
+/** Claude plans of a person's own account (not an organization's). */
+const personalPlans = new Set(["free", "pro", "max"]);
 
 export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
   const detection: RuntimeState["detection"] = { claude: null, codex: null };
@@ -34,6 +36,8 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
   let checking: string[] = [];
   let activation = false;
   let closed = false;
+  // Running title requests: stopped and awaited on shutdown.
+  const titleJobs = new Map<AbortController, Promise<unknown>>();
 
   async function detect(id: RuntimeId) {
     detection[id] = await provider.detect(id).catch(() => null);
@@ -200,7 +204,11 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
     async stop() {
       closed = true;
       controller?.abort();
-      await operation?.catch(() => undefined);
+      for (const job of titleJobs.keys()) job.abort();
+      await Promise.all([
+        operation?.catch(() => undefined),
+        ...titleJobs.values(),
+      ]);
     },
     health: () => "healthy" as const,
     state,
@@ -224,8 +232,9 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
     },
     /**
      * A chat title from the user's own Claude account: the default
-     * connected one, else another connected one, never a work (Team or
-     * Enterprise) account. Undefined when none can make it.
+     * connected one, else another connected one. Only accounts on a
+     * verified personal plan qualify, never a work (Team or Enterprise)
+     * account or one whose plan is unknown. Undefined when none can make it.
      */
     async chatTitle(message: string) {
       if (closed || !provider.title) return undefined;
@@ -236,12 +245,21 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
         .filter(
           (a) =>
             a.runtime === "claude" &&
-            a.plan !== "team" &&
-            a.plan !== "enterprise",
+            personalPlans.has(a.plan?.toLowerCase() ?? ""),
         )
         .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
-      if (!account) return undefined;
-      return provider.title(account, bin.path, message);
+      if (!account || closed) return undefined;
+      const job = new AbortController();
+      const title = provider.title(account, bin.path, message, job.signal);
+      titleJobs.set(
+        job,
+        title.catch(() => undefined),
+      );
+      try {
+        return await title;
+      } finally {
+        titleJobs.delete(job);
+      }
     },
     async eligible(choice: Binding) {
       return eligible(await state(), choice);

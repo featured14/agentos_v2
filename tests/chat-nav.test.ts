@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { chatTitler } from "../src/main/chat-titles";
 import { runtimeSchema } from "../src/runtimes/migrations";
+import { loadRuntimes } from "../src/runtimes/module";
+import type { Account } from "../src/shared/runtimes";
 import { claudeTitle, cleanTitle, titleModel } from "../src/runtimes/titles";
 import type { SavedChatTurn } from "../src/shared/chat";
 import { migrate } from "../src/storage/migrations";
@@ -224,6 +226,7 @@ describe("cleanTitle", () => {
     ["C++ build errors?", "C++ build errors"],
     ["Rename snake_case fields", "Rename snake_case fields"],
     ["Don't panic — deploy", "Don't panic deploy"],
+    ["Launch", undefined],
     ["   ", undefined],
     ["!!! ...", undefined],
   ])("cleans %j", (raw, expected) => {
@@ -287,22 +290,26 @@ describe("chatTitler", () => {
         return true;
       },
     );
-    const generate = vi.fn(async () => {
-      if (generated instanceof Error) throw generated;
-      return generated;
-    });
+    const generate = vi.fn<(message: string) => Promise<string | undefined>>(
+      async () => {
+        if (generated instanceof Error) throw generated;
+        return generated;
+      },
+    );
     const changed = vi.fn();
     return {
       titles,
       generate,
       changed,
-      title: chatTitler({ rename, generate, changed }),
+      titler: chatTitler({ rename, generate, changed }),
     };
   }
 
   it("titles the chat with the shortened message, then the generated title", async () => {
-    const { titles, generate, changed, title } = setup('Title: "Launch plan!"');
-    await title("agent", "chat", "Let's plan the launch for next week");
+    const { titles, generate, changed, titler } = setup(
+      'Title: "Launch plan!"',
+    );
+    await titler.title("agent", "chat", "Let's plan the launch for next week");
     expect(generate).toHaveBeenCalledWith(
       "Let's plan the launch for next week",
     );
@@ -312,24 +319,125 @@ describe("chatTitler", () => {
 
   it("keeps the shortened message when the model fails or has no account", async () => {
     for (const result of [undefined, new Error("CLI failed")]) {
-      const { titles, title } = setup(result);
-      await title("agent", "chat", "Fix the flaky upload test\nmore detail");
+      const { titles, titler } = setup(result);
+      await titler.title(
+        "agent",
+        "chat",
+        "Fix the flaky upload test\nmore detail",
+      );
       expect(titles.get("chat")).toBe("Fix the flaky upload test");
     }
   });
 
   it("never sends a message with private text to the model", async () => {
-    const { titles, generate, title } = setup("Leaked");
-    await title("agent", "chat", "Rotate <private>hunter2</private> today");
+    const { titles, generate, titler } = setup("Leaked words");
+    await titler.title(
+      "agent",
+      "chat",
+      "Rotate <private>hunter2</private> today",
+    );
     expect(generate).not.toHaveBeenCalled();
     expect(titles.get("chat")).toBe("Rotate [private] today");
   });
 
-  it("does not replace a title the user set meanwhile", async () => {
-    const { titles, title } = setup("Generated");
-    const pending = title("agent", "chat", "Something long to discuss");
+  it("does not replace a title the user set meanwhile, even the same text", async () => {
+    const { titles, titler } = setup("Generated title");
+    const pending = titler.title("agent", "chat", "Something long to discuss");
     titles.set("chat", "My name");
     await pending;
     expect(titles.get("chat")).toBe("My name");
+    titles.set("other", "");
+    const again = titler.title("agent", "other", "Something long to discuss");
+    // The user saves the shortened title as their own.
+    titler.renamed("other");
+    await again;
+    expect(titles.get("other")).toBe("Something long to discuss");
+  });
+
+  it("never sends or shows a credential from the message", async () => {
+    const { titles, generate, titler } = setup(undefined);
+    await titler.title(
+      "agent",
+      "chat",
+      "Authorization: Bearer abcd1234efgh5678ijkl call the API",
+    );
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(generate.mock.calls)).not.toContain("abcd1234");
+    expect(titles.get("chat")).not.toContain("abcd1234");
+  });
+});
+
+describe("runtimes.chatTitle", () => {
+  const account = (plan: string | null, isDefault = false): Account => ({
+    id: randomUUID(),
+    runtime: "claude",
+    label: "Claude",
+    identity: null,
+    plan,
+    status: "connected",
+    checkedAt: new Date().toISOString(),
+    models: [],
+    modelError: false,
+    isDefault,
+  });
+  async function setup(accounts: Account[], title: () => Promise<string>) {
+    const provider = {
+      detect: vi.fn(async () => ({ path: "/bin/claude", version: "1.0.0" })),
+      signIn: vi.fn(),
+      check: vi.fn(),
+      clear: vi.fn(),
+      title: vi.fn(title),
+    };
+    const runtimes = loadRuntimes(
+      {
+        list: async () => ({ accounts, defaults: {} }),
+        write: async () => true,
+      } as unknown as Parameters<typeof loadRuntimes>[0],
+      provider as unknown as Parameters<typeof loadRuntimes>[1],
+    );
+    await runtimes.action({ type: "detect" });
+    return { runtimes, provider };
+  }
+
+  it("uses only an account on a verified personal plan", async () => {
+    const work = await setup(
+      [account(null, true), account("team"), account("enterprise")],
+      async () => "Some title",
+    );
+    expect(await work.runtimes.chatTitle("Hello there")).toBeUndefined();
+    expect(work.provider.title).not.toHaveBeenCalled();
+    const personal = account("max");
+    const mixed = await setup(
+      [account("team", true), personal],
+      async () => "Some title",
+    );
+    expect(await mixed.runtimes.chatTitle("Hello there")).toBe("Some title");
+    expect(mixed.provider.title).toHaveBeenCalledWith(
+      expect.objectContaining({ id: personal.id }),
+      "/bin/claude",
+      "Hello there",
+      expect.any(AbortSignal),
+    );
+  });
+
+  it("stops a running title request on shutdown", async () => {
+    let signal: AbortSignal | undefined;
+    const { runtimes, provider } = await setup(
+      [account("pro", true)],
+      () => new Promise<string>(() => undefined),
+    );
+    provider.title.mockImplementation(
+      (...args: unknown[]) =>
+        new Promise<string>((_done, fail) => {
+          signal = args[3] as AbortSignal;
+          signal.addEventListener("abort", () => fail(new Error("aborted")));
+        }),
+    );
+    const pending = runtimes.chatTitle("Hello there");
+    await vi.waitFor(() => expect(signal).toBeDefined());
+    await runtimes.stop();
+    expect(signal!.aborted).toBe(true);
+    await expect(pending).rejects.toThrow("aborted");
+    expect(await runtimes.chatTitle("Hello again")).toBeUndefined();
   });
 });

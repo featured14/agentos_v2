@@ -18,8 +18,9 @@ typed shell IPC and never opens a memory database.
 - The chat bar above the transcript switches project (its newest chat opens)
   and chat within the project, renames the chat, and starts a new chat. A new
   chat is titled after its first message: the first line at once, then 2 to 4
-  words from the small Claude model of the user's own (not Team or
-  Enterprise) Claude account, unless the user renamed it meanwhile. A message
+  words from the small Claude model of a Claude account on a verified
+  personal plan (Free, Pro or Max; never Team, Enterprise or unknown), unless
+  the user renamed it meanwhile. A message
   with private text keeps the redacted first line and is never sent. A new
   chat left without a message is removed when the user moves to another chat
   or leaves the agent (never a chat with a message, a running turn, or the

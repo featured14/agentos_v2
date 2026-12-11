@@ -22,8 +22,8 @@ export function titleRequest(message: string) {
 
 /**
  * A chat title from the model's reply: its first line without labels,
- * quotes, markdown or punctuation noise, at most four words. Undefined
- * when nothing usable is left.
+ * quotes, markdown or punctuation noise, two to four words. Undefined when
+ * fewer than two words are left.
  */
 export function cleanTitle(raw: string): string | undefined {
   const line = raw
@@ -46,7 +46,7 @@ export function cleanTitle(raw: string): string | undefined {
     .filter((word) => /[\p{L}\p{N}]/u.test(word))
     .slice(0, maxWords);
   const title = words.join(" ").slice(0, 60).trim();
-  return title || undefined;
+  return title.split(" ").length >= 2 ? title : undefined;
 }
 
 const result = z.looseObject({
