@@ -28,7 +28,12 @@ import { AgentDialog, DialogHeader } from "./agent-dialog";
 import { Wizard } from "./wizard";
 import { DeleteAgent } from "./delete-agent";
 import { trackHover } from "./lib/track-hover";
-import { useWindowActive } from "./lib/window-active";
+import {
+  useWindowActive,
+  windowActive as isWindowActive,
+} from "./lib/window-active";
+import { playMessageChime } from "./message-chime";
+import { createMessageChime } from "./message-chime-trigger";
 import {
   fade,
   layer,
@@ -183,6 +188,31 @@ function App() {
     void work({ kind: "chatDiscard", ...previous }).catch(() => undefined);
   }, [agent?.id, chatId]);
   const unreadAgents = useUnreadAgents(agents.map((entry) => entry.id));
+  const openChatId = useRef(chatId);
+  openChatId.current = chatId;
+  useEffect(() => {
+    const chime = createMessageChime({
+      play: playMessageChime,
+      focusedChat: () => (isWindowActive() ? openChatId.current : undefined),
+      isUnread: async (agentId, id) => {
+        const [chats, projects] = await Promise.all([
+          work({ kind: "chats", agentId }),
+          work({ kind: "projects", agentId }),
+        ]);
+        const incoming = chats.find((chat) => chat.id === id);
+        return (
+          !!incoming?.unread &&
+          projects.some(
+            (project) =>
+              project.id === incoming.projectId && !project.archivedAt,
+          )
+        );
+      },
+    });
+    return window.shell.onChatEvent((event) => {
+      void chime(event).catch(() => undefined);
+    });
+  }, []);
   const [renaming, setRenaming] = useState<ChatSummary>();
   const [tasksPreset, setTasksPreset] = useState<TasksPreset>();
   // Where each agent's Schedule tab is: never another agent's schedule.

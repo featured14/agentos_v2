@@ -85,6 +85,12 @@ applied before the first paint by `theme-boot.js` and survives restarts.
 Values saved by the former dev control load as the new shape ("auto" becomes
 Circadian; its time-of-day override is dropped).
 
+### Chat message chime
+
+A soft chime plays when a new agent reply adds to a chat's unread count in the
+sidebar. Replies in the open, focused chat are silent. A burst of unread
+replies plays one chime and resets after ten seconds without another unread reply.
+
 ### Emoji in chat
 
 Type a Slack-style shortcode such as `:tada:` or start with two characters
