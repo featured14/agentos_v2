@@ -385,15 +385,29 @@ it("keeps the agent home read-only for a summary run, and its runtime state writ
       .split("\n")
       .filter((line) => line.startsWith("(allow file-read* file-write*"));
     expect(writes.join("\n")).not.toContain(`(subpath "${home}")`);
-    expect(
-      profile
-        .split("\n")
-        .some(
-          (line) =>
-            line.startsWith("(deny file-write* file-link") &&
-            line.includes(`(subpath "${home}")`),
-        ),
-    ).toBe(true);
+    // The last rules win: the home is reopened for reads after the app
+    // data deny, and write-denied after that.
+    const lines = profile.split("\n");
+    const last = (test: (line: string) => boolean) =>
+      lines.reduce((found, line, index) => (test(line) ? index : found), -1);
+    const dataDeny = last(
+      (line) =>
+        line.startsWith("(deny file-read* file-write* file-link") &&
+        line.includes(`(subpath "${f.data}")`),
+    );
+    const readable = last(
+      (line) =>
+        line.startsWith("(allow file-read* ") &&
+        line.includes(`(subpath "${home}")`),
+    );
+    const writeDeny = last(
+      (line) =>
+        line.startsWith("(deny file-write* file-link") &&
+        line.includes(`(subpath "${home}")`),
+    );
+    expect(dataDeny).toBeGreaterThan(-1);
+    expect(readable).toBeGreaterThan(dataDeny);
+    expect(writeDeny).toBeGreaterThan(readable);
     // An ordinary run may write its home.
     const normal = (
       await f.prepare(false, process.execPath, { cwd: home, folders: [] })
