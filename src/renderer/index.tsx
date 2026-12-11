@@ -36,6 +36,16 @@ import {
   transition,
 } from "./lib/motion";
 import { cn } from "./lib/utils";
+import { useWorkspace, work } from "./work/api";
+import { TasksView, type TasksPreset } from "./work/tasks-view";
+import {
+  ArchiveProjectDialog,
+  ArchivedProjects,
+  ChatScope,
+  NewProjectDialog,
+  SidebarProjects,
+} from "./work/projects";
+import type { Project } from "../shared/tasks";
 
 declare global {
   interface Window {
@@ -93,7 +103,83 @@ function App() {
       live = false;
     };
   }, [editId]);
-  const chat = useChat(agent?.id);
+  // The agent's projects and chats, and the chat shown for each agent.
+  const workspace = useWorkspace(agent?.id);
+  const [chatByAgent, setChatByAgent] = useState<Record<string, string>>({});
+  const chatId = agent ? chatByAgent[agent.id] : undefined;
+  const currentChat = workspace.chats?.find((entry) => entry.id === chatId);
+  const currentProject = workspace.projects?.find(
+    (project) => project.id === currentChat?.projectId,
+  );
+  const selectChat = useCallback((agentId: string, id: string | undefined) => {
+    setChatByAgent((current) => {
+      const next = { ...current };
+      if (id) next[agentId] = id;
+      else delete next[agentId];
+      return next;
+    });
+  }, []);
+  const creatingChat = useRef(false);
+  // Opens the newest chat of an active project, or starts the agent's first
+  // chat in General.
+  useEffect(() => {
+    if (!agent || !workspace.projects || !workspace.chats) return;
+    if (chatId && workspace.chats.some((entry) => entry.id === chatId)) return;
+    const active = new Set(
+      workspace.projects
+        .filter((project) => !project.archivedAt)
+        .map((project) => project.id),
+    );
+    const newest = workspace.chats.find((entry) => active.has(entry.projectId));
+    if (newest) {
+      selectChat(agent.id, newest.id);
+      return;
+    }
+    const general = workspace.projects.find((project) => project.general);
+    if (!general || creatingChat.current) return;
+    creatingChat.current = true;
+    const agentId = agent.id;
+    void work({ kind: "chatCreate", agentId, projectId: general.id })
+      .then(async (created) => {
+        await workspace.reload();
+        selectChat(agentId, created.id);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        creatingChat.current = false;
+      });
+  }, [agent?.id, workspace.projects, workspace.chats, chatId]);
+  const chat = useChat(agent?.id, chatId);
+  const [tasksPreset, setTasksPreset] = useState<TasksPreset>();
+  const [projectDialog, setProjectDialog] = useState<
+    { kind: "new" } | { kind: "archive"; project: Project }
+  >();
+  async function newChat(projectId: string) {
+    if (!agent) return;
+    const agentId = agent.id;
+    try {
+      const created = await work({ kind: "chatCreate", agentId, projectId });
+      await workspace.reload();
+      selectChat(agentId, created.id);
+      setAgentTab("chat");
+    } catch {
+      // The sidebar stays as it was; the project may have been archived.
+      void workspace.reload();
+    }
+  }
+  function viewTasks(project: Project) {
+    setTasksPreset({
+      view: project.archivedAt ? "archive" : "board",
+      projectId: project.id,
+      nonce: (tasksPreset?.nonce ?? 0) + 1,
+    });
+    setAgentTab("tasks");
+  }
+  function openChat(id: string) {
+    if (!agent) return;
+    selectChat(agent.id, id);
+    setAgentTab("chat");
+  }
   const [smallWindow, setSmallWindow] = useState(
     () => matchMedia("(width < 800px)").matches,
   );
@@ -336,6 +422,29 @@ function App() {
           setReveal(undefined);
           setScreen(entry);
         }}
+        projects={
+          agent &&
+          workspace.projects &&
+          workspace.chats && (
+            <SidebarProjects
+              key={agent.id}
+              agent={agent}
+              projects={workspace.projects}
+              chats={workspace.chats}
+              chatId={chatId}
+              archivedOpen={agentTab === "archived"}
+              disabled={working}
+              openChat={(entry) => openChat(entry.id)}
+              newChat={(projectId) => void newChat(projectId)}
+              newProject={() => setProjectDialog({ kind: "new" })}
+              viewTasks={viewTasks}
+              archiveProject={(project) =>
+                setProjectDialog({ kind: "archive", project })
+              }
+              openArchived={() => setAgentTab("archived")}
+            />
+          )
+        }
       />
       <div
         className={cn(
@@ -356,6 +465,26 @@ function App() {
                 tab={agentTab}
                 setTab={setAgentTab}
                 small={smallWindow}
+                tasks={
+                  <TasksView
+                    key={agent.id}
+                    agent={agent}
+                    projects={workspace.projects}
+                    preset={tasksPreset}
+                    openChat={openChat}
+                  />
+                }
+                archived={
+                  <ArchivedProjects
+                    key={agent.id}
+                    agent={agent}
+                    projects={workspace.projects}
+                    chats={workspace.chats}
+                    openChat={(entry) => openChat(entry.id)}
+                    viewTasks={viewTasks}
+                    restored={() => void workspace.reload()}
+                  />
+                }
                 memory={
                   <AgentMemory
                     key={agent.id}
@@ -392,9 +521,38 @@ function App() {
                 }
               >
                 <ChatPanel
-                  key={agent.id}
+                  key={`${agent.id}:${chatId ?? ""}`}
                   agent={agent}
                   chat={chat}
+                  header={
+                    currentChat &&
+                    currentProject && (
+                      <ChatScope
+                        project={currentProject}
+                        chat={currentChat}
+                        newChat={() => void newChat(currentProject.id)}
+                      />
+                    )
+                  }
+                  locked={
+                    currentProject?.archivedAt ? (
+                      <Notice icon={<TriangleAlert />}>
+                        <p className="font-semibold">Archived project</p>
+                        <p className="text-xs text-muted-foreground">
+                          Read this chat, or restore {currentProject.name} to
+                          continue.
+                        </p>
+                        <Button
+                          className="mt-2"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => setAgentTab("archived")}
+                        >
+                          Go to archived projects
+                        </Button>
+                      </Notice>
+                    ) : undefined
+                  }
                   openSettings={openSettings}
                   reveal={reveal}
                   revealed={clearReveal}
@@ -610,6 +768,31 @@ function App() {
           </AgentDialog>
         )}
       </AnimatePresence>
+      {agent && projectDialog?.kind === "new" && (
+        <NewProjectDialog
+          agent={agent}
+          close={() => setProjectDialog(undefined)}
+          created={(project) => {
+            setProjectDialog(undefined);
+            void newChat(project.id);
+          }}
+        />
+      )}
+      {agent && projectDialog?.kind === "archive" && (
+        <ArchiveProjectDialog
+          agent={agent}
+          project={projectDialog.project}
+          close={() => setProjectDialog(undefined)}
+          archived={() => {
+            const archived = projectDialog.project;
+            setProjectDialog(undefined);
+            if (currentChat?.projectId === archived.id)
+              selectChat(agent.id, undefined);
+            setAgentTab("archived");
+            void workspace.reload();
+          }}
+        />
+      )}
       <AnimatePresence>
         {removal && (
           <DeleteAgent

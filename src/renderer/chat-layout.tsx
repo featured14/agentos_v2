@@ -9,14 +9,18 @@ import { glide, instant, useReduceMotion } from "./lib/motion";
 
 const key = "chat_panel_width";
 
-export type AgentTab = "chat" | "memory" | "overview";
+/** "archived" is the Archived projects view, reached from the sidebar. */
+export type AgentTab = "chat" | "tasks" | "memory" | "overview" | "archived";
+/** Tabs that use the full page width, without the chat column. */
+const fullWidth = new Set<AgentTab>(["chat", "tasks", "archived"]);
 
 const tabTrigger =
   "h-9 flex-none rounded-none border-0 border-b-2 border-transparent bg-transparent px-1 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:shadow-none dark:data-[state=active]:border-primary dark:data-[state=active]:bg-transparent";
 
-/** The agent page: its name with Chat, Memory and Overview right below it.
- *  Memory and Overview keep the chat in a resizable right-hand column (hidden
- *  beside Memory in a small window); the Chat tab gives the chat the page. */
+/** The agent page: its name with Chat, Tasks, Memory and Overview right
+ *  below it. Memory and Overview keep the chat in a resizable right-hand
+ *  column (hidden beside Memory in a small window); Chat, Tasks and the
+ *  Archived projects view use the whole page. */
 export function ChatLayout({
   agent,
   tab,
@@ -24,6 +28,8 @@ export function ChatLayout({
   small,
   memory,
   overview,
+  tasks,
+  archived,
   children,
 }: {
   agent: ChatAgent;
@@ -32,6 +38,8 @@ export function ChatLayout({
   small: boolean;
   memory: ReactNode;
   overview: ReactNode;
+  tasks: ReactNode;
+  archived: ReactNode;
   children: ReactNode;
 }) {
   const container = useRef<HTMLDivElement>(null);
@@ -92,6 +100,9 @@ export function ChatLayout({
               <TabsTrigger value="chat" className={tabTrigger}>
                 Chat
               </TabsTrigger>
+              <TabsTrigger value="tasks" className={tabTrigger}>
+                Tasks
+              </TabsTrigger>
               <TabsTrigger value="memory" className={tabTrigger}>
                 Memory
               </TabsTrigger>
@@ -107,6 +118,12 @@ export function ChatLayout({
               </div>
             )}
           </TabsContent>
+          <TabsContent value="tasks" className="min-h-0 overflow-auto">
+            {tab === "tasks" && tasks}
+          </TabsContent>
+          <TabsContent value="archived" className="min-h-0 overflow-auto">
+            {tab === "archived" && archived}
+          </TabsContent>
           <TabsContent value="memory" className="min-h-0 overflow-auto">
             {memory}
           </TabsContent>
@@ -115,7 +132,7 @@ export function ChatLayout({
           </TabsContent>
         </Tabs>
       </SidebarInset>
-      {tab !== "chat" && !(small && tab === "memory") && (
+      {!fullWidth.has(tab) && !(small && tab === "memory") && (
         <>
           {/* Keyboard steps and the double-click reset glide; a drag follows the
           pointer directly. */}

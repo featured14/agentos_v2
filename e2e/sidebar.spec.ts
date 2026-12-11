@@ -185,8 +185,9 @@ test(
       name: "Memory",
       exact: true,
     });
-    const tasks = sidebar.getByRole("button", {
-      name: "Tasks · Coming later",
+    // Tasks moved to the agent page; System is the disabled placeholder.
+    const placeholder = sidebar.getByRole("button", {
+      name: "System · Coming later",
     });
     const background = (target: Locator) =>
       target.evaluate((element) => getComputedStyle(element).backgroundColor);
@@ -240,8 +241,8 @@ test(
         "rgba(0, 0, 0, 0)",
       ]);
       expect(await background(memory)).toBe("rgba(0, 0, 0, 0)");
-      await tasks.hover();
-      expect(await samples(tasks), `${mode}: disabled Tasks`).toEqual([
+      await placeholder.hover();
+      expect(await samples(placeholder), `${mode}: disabled System`).toEqual([
         "rgba(0, 0, 0, 0)",
       ]);
     }
@@ -284,7 +285,7 @@ test(
     const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
-    for (const item of ["Tasks", "Memory", "Settings", "System"]) {
+    for (const item of ["Memory", "Settings", "System"]) {
       const live = item === "Settings" || item === "Memory";
       await nav
         .getByRole("button", {
