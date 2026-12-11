@@ -3,7 +3,7 @@ import { Bot, TriangleAlert } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
 import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
-import { RuntimeSettings } from "./runtime-settings";
+import { SettingsPage } from "./settings-page";
 import type {
   AgentEdit,
   ChatAgent,
@@ -668,7 +668,7 @@ function App() {
                   </div>
                 </header>
                 {settings ? (
-                  <RuntimeSettings state={runtimeState} load={loadRuntimes} />
+                  <SettingsPage state={runtimeState} load={loadRuntimes} />
                 ) : (
                   <div className="work-body">
                     <Reveal show={limited || listStatus === "error"}>

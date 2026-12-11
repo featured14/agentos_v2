@@ -78,14 +78,12 @@ The colours follow the local time (Aurora, Zenith, Horizon, Eclipse; see
 `src/renderer/theme/`). `npm run check:contrast` checks WCAG AA for the four
 palettes, sampled transition points and text over the wave band.
 
-The "DEV · Theme" button in the sidebar footer is a temporary dev control:
-lock a palette, scrub the time of day or turn the wave off. The choice is
-saved in localStorage (`agentos.circadian`) and survives restarts; choose
-Auto and "Use clock" to go back to the real time. To remove the control,
-delete `src/renderer/theme/dev-switcher.tsx` and its use in
-`app-sidebar.tsx`. A palette lock or clock override saved before that stays
-in effect, so first set Auto and "Use clock" (or remove `agentos.circadian`
-from localStorage).
+Settings > Appearance chooses the theme: Circadian (the default, following
+the local time) or one of the four palettes locked, and turns the ambient
+wave on or off. The choice is saved in localStorage (`agentos.circadian`),
+applied before the first paint by `theme-boot.js` and survives restarts.
+Values saved by the former dev control load as the new shape ("auto" becomes
+Circadian; its time-of-day override is dropped).
 
 ### Emoji in chat
 

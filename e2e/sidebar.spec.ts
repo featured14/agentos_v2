@@ -18,17 +18,25 @@ async function withSidebar(
       args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
       env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
     });
-  // A fixed palette: with the clock, a transition minute could change the
-  // hover colour while it is being sampled. Saved, then applied on restart.
+  // A fixed palette, chosen in Settings > Appearance: with the clock, a
+  // transition minute could change the hover colour while it is being
+  // sampled. Saved, then applied on restart.
   const first = await start();
   try {
     const page = await first.firstWindow();
-    await page.evaluate(() =>
-      localStorage.setItem(
-        "agentos.circadian",
-        JSON.stringify({ mode: "eclipse", clock: null, wave: true }),
-      ),
-    );
+    await page
+      .getByRole("complementary", { name: "AgentOS sidebar" })
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    await page
+      .getByRole("navigation", { name: "Settings sections" })
+      .getByRole("button", { name: "Appearance", exact: true })
+      .click();
+    const eclipse = page
+      .getByRole("group", { name: "Theme" })
+      .getByRole("button", { name: "Eclipse", exact: true });
+    await eclipse.click();
+    await expect(eclipse).toHaveAttribute("aria-pressed", "true");
   } finally {
     await first.close();
   }

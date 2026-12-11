@@ -45,17 +45,20 @@ it("blends in OKLab and keeps the anchors exact", () => {
   expect(mid.wave.opacity).toBeCloseTo(0.17);
 });
 
-it("locks a palette or overrides the clock from the setting", () => {
+it("locks a palette or follows the clock from the setting", () => {
   const noon = new Date(2026, 11, 11, 12, 0);
+  expect(resolveSetting({ mode: "eclipse", wave: true }, noon).palette).toEqual(
+    palettes.eclipse,
+  );
   expect(
-    resolveSetting({ mode: "eclipse", clock: null, wave: true }, noon).palette,
-  ).toEqual(palettes.eclipse);
-  expect(
-    resolveSetting({ mode: "auto", clock: 15 * 60, wave: true }, noon),
+    resolveSetting(
+      { mode: "circadian", wave: true },
+      new Date(2026, 11, 11, 15, 0),
+    ),
   ).toMatchObject({ from: "zenith", to: "horizon", progress: 0.5 });
   const vars = new Map(
     cssVariables(
-      resolveSetting({ mode: "auto", clock: null, wave: false }, noon),
+      resolveSetting({ mode: "circadian", wave: false }, noon),
       false,
     ),
   );
@@ -68,13 +71,18 @@ it("locks a palette or overrides the clock from the setting", () => {
 it.each([null, "", "{", "[]", '{"mode":"neon","clock":9999,"wave":"x"}'])(
   "falls back to safe defaults for a stored %j",
   (raw) => {
-    expect(parseSetting(raw)).toEqual({
-      mode: "auto",
-      clock: null,
-      wave: true,
-    });
+    expect(parseSetting(raw)).toEqual({ mode: "circadian", wave: true });
   },
 );
+
+it.each([
+  ['{"mode":"auto","clock":900,"wave":false}', "circadian", false],
+  ['{"mode":"auto","clock":null,"wave":true}', "circadian", true],
+  ['{"mode":"horizon","clock":null,"wave":true}', "horizon", true],
+  ['{"mode":"circadian","wave":false}', "circadian", false],
+])("migrates the former dev control's %s", (raw, mode, wave) => {
+  expect(parseSetting(raw)).toEqual({ mode, wave });
+});
 
 it.each(phases)("keeps %s text readable (WCAG AA)", (phase) => {
   const p = palettes[phase];
