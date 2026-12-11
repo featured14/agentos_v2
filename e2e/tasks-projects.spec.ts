@@ -784,7 +784,11 @@ test.describe("tasks and projects", coverage, () => {
     // Twenty per page, then the rest.
     const paging = page.getByRole("navigation", { name: "Archive pages" });
     await expect(paging.getByRole("status")).toHaveText(/^1–20 of \d+ tasks$/);
-    await expect(page.locator("[data-task]")).toHaveCount(20);
+    const rows = page.locator("[data-task]");
+    await expect(rows).toHaveCount(20);
+    const firstPage = await rows.evaluateAll((items) =>
+      items.map((item) => item.getAttribute("data-task")),
+    );
     await expect(
       paging.getByRole("button", { name: "Previous" }),
     ).toBeDisabled();
@@ -792,7 +796,17 @@ test.describe("tasks and projects", coverage, () => {
     await expect(paging.getByRole("status")).toHaveText(
       /^21–\d+ of \d+ tasks$/,
     );
-    await expect(page.locator("[data-task]").first()).toBeVisible();
+    // Page 2 replaces page 1: it has rows, and none of page 1's remain.
+    await expect
+      .poll(async () => {
+        const shown = await rows.evaluateAll((items) =>
+          items.map((item) => item.getAttribute("data-task")),
+        );
+        return shown.length
+          ? shown.filter((number) => firstPage.includes(number))
+          : ["no rows yet"];
+      })
+      .toEqual([]);
     await capture(app, "17-archive-page-2");
     await expect(paging.getByRole("button", { name: "Next" })).toBeDisabled();
     // A new filter returns to the first page.
