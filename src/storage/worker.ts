@@ -10,6 +10,8 @@ import { runtimeSchema } from "../runtimes/migrations";
 import { runtimeRepository } from "../runtimes/storage";
 import { projectsSchema, tasksSchema } from "../tasks/migrations";
 import { taskRepository } from "../tasks/repository";
+import { scheduleSchema } from "../scheduler/migrations";
+import { scheduleRepository } from "../scheduler/repository";
 import { migrate, snapshot } from "./migrations";
 import { storageEvent, storageReply, storageRequest } from "./protocol";
 
@@ -45,12 +47,19 @@ function start(port: MessagePort) {
     connection.exec("PRAGMA synchronous = FULL");
     migrate(
       connection,
-      [agentRegistrySchema, projectsSchema, tasksSchema, runtimeSchema],
+      [
+        agentRegistrySchema,
+        projectsSchema,
+        tasksSchema,
+        runtimeSchema,
+        scheduleSchema,
+      ],
       backups,
     );
     const registry = registryRepository(connection);
     const runtimes = runtimeRepository(connection);
     const tasks = taskRepository(connection);
+    const schedules = scheduleRepository(connection);
     bus.onRequest = (request) => {
       switch (request.type) {
         case "storage.snapshot":
@@ -95,6 +104,33 @@ function start(port: MessagePort) {
         case "task.archiveDue":
         case "task.feed":
           return tasks(request);
+        case "schedule.create":
+        case "schedule.continue":
+        case "schedule.list":
+        case "schedule.get":
+        case "schedule.edit":
+        case "schedule.pause":
+        case "schedule.resume":
+        case "schedule.cancel":
+        case "schedule.runNow":
+        case "schedule.history":
+        case "schedule.limits":
+        case "schedule.marks":
+        case "schedule.notes":
+        case "schedule.due":
+        case "schedule.advance":
+        case "schedule.expire":
+        case "schedule.pending":
+        case "schedule.begin":
+        case "schedule.release":
+        case "schedule.deliver":
+        case "schedule.finish":
+        case "schedule.unblock":
+        case "schedule.nextWake":
+        case "schedule.recover":
+        case "schedule.running":
+          // Validated against scheduleReplies by the caller.
+          return schedules(request) as z.infer<typeof storageReply>;
         default:
           return registry(request);
       }

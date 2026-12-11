@@ -289,6 +289,23 @@ export const runReason = z.enum([
   "unavailable",
 ]);
 export type RunReason = z.infer<typeof runReason>;
+/** What each reason means, in the user's words (History notes and its
+ *  search). Never raw errors. */
+export const runNotes: Record<RunReason, string> = {
+  expired:
+    "Skipped: more than its skip time late (the Mac was asleep, the app was closed or the agent was busy)",
+  cancelled: "Cancelled before it ran",
+  superseded: "Replaced by a later run of the same wake-up",
+  "too-close": "Skipped: less than an hour after the last run",
+  ended: "Skipped: its repeat had ended",
+  edited: "Replaced when the schedule was edited",
+  interrupted: "AgentOS stopped while it ran. It was not run again.",
+  stopped: "Stopped by you",
+  runtime: "The agent run stopped before finishing",
+  deadline: "The chain reached its deadline",
+  hops: "The chain used all its checks",
+  unavailable: "The schedule's details can't be read",
+};
 export const runOutcome = z.enum([
   "pending",
   "running",
