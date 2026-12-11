@@ -4,6 +4,7 @@ import type {
   MemoryAgentSummary,
   MemoryRecord,
   MemoryRevision,
+  ShareReview,
 } from "../../shared/memory";
 import {
   Collapsible,
@@ -16,8 +17,14 @@ import {
   moveMemory,
   retireMemory,
   updateMemory,
+  useMemoryView,
   type WriteOutcome,
 } from "./api";
+import {
+  outcome,
+  ShareDecisionButtons,
+  useShareDecision,
+} from "./share-review";
 import {
   dateTime,
   kindLabel,
@@ -268,6 +275,48 @@ function MoveForm({
   );
 }
 
+/** A share request in the detail view: the user decides here, as in the
+ *  Inbox. */
+function PendingShare({ memory }: { memory: MemoryRecord }) {
+  const reviews = useMemoryView({ kind: "reviews", pendingOnly: true });
+  const review = reviews.data?.find((entry) => entry.id === memory.id);
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+      <p>
+        {memory.provenance.author} asked to share this. Other agents see it only
+        after you approve it.
+      </p>
+      {review ? (
+        <PendingDecision key={review.rev} review={review} />
+      ) : (
+        reviews.status === "error" && (
+          <p role="alert" className="text-destructive">
+            The share request is unavailable right now.
+          </p>
+        )
+      )}
+    </div>
+  );
+}
+
+function PendingDecision({ review }: { review: ShareReview }) {
+  const { state, busy, error, decide } = useShareDecision(review);
+  return (
+    <>
+      {state === "pending" ? (
+        <ShareDecisionButtons busy={busy} decide={decide} />
+      ) : (
+        <p role="status">{outcome(review, state)}</p>
+      )}
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function MemoryDetail({
   memory,
   memories,
@@ -366,13 +415,7 @@ export function MemoryDetail({
           {scopeLabel(memory.scope)}” can change it.
         </p>
       )}
-      {memory.status === "pending" && (
-        <p className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-          {memory.provenance.author} asked to share this. Other agents see it
-          only after you approve it: open the Inbox, or the agent's chat, to
-          approve or reject it.
-        </p>
-      )}
+      {memory.status === "pending" && <PendingShare memory={memory} />}
       {memory.status === "obsolete" && (
         <div className="flex flex-col gap-1 rounded-lg border bg-muted/40 px-3 py-2 text-sm">
           <strong>

@@ -113,5 +113,35 @@ export const tasksSchema: Schema = {
     ) STRICT;
     CREATE INDEX task_status_changes_task ON task_status_changes(task_id);
   `,
+    // A change sequence, independent of the clock: every insert, edit and
+    // comment moves the task to the next number. The memory engine's recall
+    // index follows the board by it (task.feed). Additive; existing tasks
+    // are numbered once in table order.
+    `
+    ALTER TABLE task_items ADD COLUMN change_seq INTEGER;
+    UPDATE task_items SET change_seq = rowid;
+    CREATE INDEX task_items_change ON task_items(agent_id, change_seq);
+    CREATE INDEX task_items_change_max ON task_items(change_seq);
+    CREATE TRIGGER task_items_change_insert AFTER INSERT ON task_items
+    BEGIN
+      UPDATE task_items SET change_seq =
+        (SELECT coalesce(max(change_seq), 0) + 1 FROM task_items)
+      WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER task_items_change_update
+    AFTER UPDATE OF title, description, status, priority, links, updated_at,
+      closed_at, archived_at ON task_items
+    BEGIN
+      UPDATE task_items SET change_seq =
+        (SELECT coalesce(max(change_seq), 0) + 1 FROM task_items)
+      WHERE id = NEW.id;
+    END;
+    CREATE TRIGGER task_comments_change AFTER INSERT ON task_comments
+    BEGIN
+      UPDATE task_items SET change_seq =
+        (SELECT coalesce(max(change_seq), 0) + 1 FROM task_items)
+      WHERE id = NEW.task_id;
+    END;
+  `,
   ],
 };

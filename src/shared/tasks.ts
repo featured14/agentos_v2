@@ -134,6 +134,17 @@ export const taskDetail = task.extend({
 });
 export type TaskDetail = z.infer<typeof taskDetail>;
 
+/** A page of an agent's changed tasks for the recall index (oldest change
+ *  first), with the state of every project of the agent. */
+export const taskFeed = z.strictObject({
+  projects: z.array(z.strictObject({ id: projectId, archived: z.boolean() })),
+  tasks: z.array(taskDetail),
+  /** The change number of the page's last task, where the next page
+   *  starts; the request's own when the page is empty. */
+  cursor: z.number().int().nonnegative(),
+});
+export type TaskFeed = z.infer<typeof taskFeed>;
+
 /** Filters shared by the board and the archive. */
 export const taskFilters = z.strictObject({
   query: text(200).optional(),

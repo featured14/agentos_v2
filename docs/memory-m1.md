@@ -81,6 +81,27 @@ The backend accepts a per-turn `noMemory` flag. Opted-out turns use a separate
 native session binding and are excluded from memory history tools. The renderer views are described in
 [memory-ui.md](memory-ui.md).
 
+### Tasks in recall
+
+Each agent's task board is indexed in its own private store (`memory_tasks`,
+FTS5 and vectors), never in a shared one. The tasks stay in the Tasks store:
+after every board write (create, update, comment, project archive or
+restore) and once at startup, the kernel relays pages of changed tasks
+(`task.feed` from the storage worker) to the memory writer, which redacts
+and indexes them without waiting for the embedder; recall embeds missing
+entries within its budget. The feed follows a per-task change number kept
+by triggers (`task_items.change_seq`), not the clock. An entry holds the
+title, status, description, Won't Do reasons and the newest comments. Recall
+adds at most two tasks, in the `tasks` field of `<agentos_memories>`, within
+the same 700-token budget, chosen before memories so a rejected idea's
+reason is not crowded out; a long entry is shortened (latest comment, then
+description) before it is dropped. Only
+the chat's project is searched, and nothing while that project is archived;
+archived tasks stay searchable. Turns without a project, delegated and
+untrusted turns get no tasks. The recall log lists injected tasks under
+`tasks` (task ID and index hash), and a task is not injected twice in a
+session unless it changed.
+
 ## Runtime bridge and permissions
 
 The memory tools are the `memory` family of the generic `agentos` tool bridge

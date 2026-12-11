@@ -46,6 +46,13 @@ export const recallLog = z.strictObject({
   injected: z
     .array(z.strictObject({ id: memoryId, rev: z.number().int().positive() }))
     .max(50),
+  /** Board tasks injected: task ID and the hash of the indexed entry. */
+  tasks: z
+    .array(
+      z.strictObject({ id: z.uuid(), rev: z.string().regex(/^[a-f0-9]{64}$/) }),
+    )
+    .max(2)
+    .optional(),
   reviews: z
     .array(z.string().regex(/^mem-[a-f0-9]{8}:(?:approved|rejected)$/))
     .max(20)

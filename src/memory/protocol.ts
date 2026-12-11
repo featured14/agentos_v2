@@ -168,6 +168,8 @@ export type Identity = {
   /** The project of the chat the turn runs in, set by the kernel. Such a
    *  turn sees only global memories and those of its own project. */
   project?: string;
+  /** Set by the kernel when that project is archived: no board tasks. */
+  projectArchived?: boolean;
 };
 export function visible(
   identity: Pick<Identity, "origin">,

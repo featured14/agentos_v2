@@ -133,7 +133,9 @@ export function taskRepository(db: DatabaseSync) {
     "SELECT * FROM projects WHERE id = ? AND agent_id = ?",
   );
   const comments = db.prepare(
-    "SELECT * FROM task_comments WHERE task_id = ? ORDER BY created_at, rowid",
+    // Write order, which the clock may not follow: the newest Won't Do
+    // reason is the one written last.
+    "SELECT * FROM task_comments WHERE task_id = ? ORDER BY rowid",
   );
   const insertComment = db.prepare(
     "INSERT INTO task_comments (id, task_id, author, kind, body, created_at) VALUES (?, ?, ?, ?, ?, ?)",
@@ -536,6 +538,27 @@ export function taskRepository(db: DatabaseSync) {
             )
             .run(request.now).changes,
         );
+      case "task.feed": {
+        const { agentId, after, limit } = request;
+        const rows = db
+          .prepare(
+            `SELECT id, change_seq FROM task_items
+            WHERE agent_id = ? AND change_seq > ?
+            ORDER BY change_seq LIMIT ?`,
+          )
+          .all(agentId, after, limit);
+        return {
+          projects: db
+            .prepare("SELECT id, archived_at FROM projects WHERE agent_id = ?")
+            .all(agentId)
+            .map((row) => ({
+              id: String(row.id),
+              archived: row.archived_at !== null,
+            })),
+          tasks: rows.map((row) => detail(agentId, String(row.id))!),
+          cursor: Number(rows.at(-1)?.change_seq ?? after),
+        };
+      }
     }
   }
 

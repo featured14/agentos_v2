@@ -13,7 +13,7 @@ const asked: Record<ShareReview["request"], string> = {
   copy: "wants to copy a private memory to shared",
 };
 
-function outcome(review: ShareReview, state: ShareReview["state"]) {
+export function outcome(review: ShareReview, state: ShareReview["state"]) {
   const original = review.request !== "save";
   if (state === "approved")
     return review.original === "retired"
@@ -28,6 +28,49 @@ function outcome(review: ShareReview, state: ShareReview["state"]) {
   return "Withdrawn by the agent before you decided.";
 }
 
+/** The user's decision on a share request: its state as last recorded
+ *  here, and the action that records one. */
+export function useShareDecision(review: ShareReview, decided?: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [local, setLocal] = useState<ShareReview["state"]>();
+  async function decide(decision: "approve" | "reject") {
+    setBusy(true);
+    setError(undefined);
+    const result = await reviewShare(review, decision);
+    setBusy(false);
+    if (result.ok) setLocal(result.state);
+    else setError(result.message);
+    decided?.();
+  }
+  return { state: local ?? review.state, busy, error, decide };
+}
+
+/** Approve and Reject buttons for a pending share request. */
+export function ShareDecisionButtons({
+  busy,
+  decide,
+}: Pick<ReturnType<typeof useShareDecision>, "busy" | "decide">) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size="sm" disabled={busy} onClick={() => void decide("approve")}>
+        <Check /> Approve
+      </Button>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={busy}
+        onClick={() => void decide("reject")}
+      >
+        <X /> Reject
+      </Button>
+      <span className="text-xs text-muted-foreground">
+        Other agents see it only after you approve.
+      </span>
+    </div>
+  );
+}
+
 /** The user's approval card for a memory an agent asked to share. The text
  *  is the agent's and shows as plain text. */
 export function ShareReviewCard({
@@ -38,19 +81,7 @@ export function ShareReviewCard({
   /** Called after a decision is recorded, so the view reloads. */
   decided?: () => void;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [local, setLocal] = useState<ShareReview["state"]>();
-  const state = local ?? review.state;
-  async function decide(decision: "approve" | "reject") {
-    setBusy(true);
-    setError(undefined);
-    const result = await reviewShare(review, decision);
-    setBusy(false);
-    if (result.ok) setLocal(result.state);
-    else setError(result.message);
-    decided?.();
-  }
+  const { state, busy, error, decide } = useShareDecision(review, decided);
   const scope = scopeLabel(review.scope);
   return (
     <Card
@@ -109,26 +140,7 @@ export function ShareReviewCard({
         </p>
       </div>
       {state === "pending" ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            disabled={busy}
-            onClick={() => void decide("approve")}
-          >
-            <Check /> Approve
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            disabled={busy}
-            onClick={() => void decide("reject")}
-          >
-            <X /> Reject
-          </Button>
-          <span className="text-xs text-muted-foreground">
-            Other agents see it only after you approve.
-          </span>
-        </div>
+        <ShareDecisionButtons busy={busy} decide={decide} />
       ) : (
         <p role="status" className="text-xs text-muted-foreground">
           {outcome(review, state)}

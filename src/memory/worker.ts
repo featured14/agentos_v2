@@ -4,6 +4,7 @@ import { Store, type Recall } from "./store";
 import { embedder } from "./embedder";
 import type { Identity } from "./protocol";
 import { memoryView, type ViewInput } from "./view";
+import type { TaskFeed } from "../shared/tasks";
 
 export type Operation =
   | { kind: "tool"; who: Identity; name: string; args: unknown }
@@ -30,6 +31,8 @@ export type Operation =
   | { kind: "engine" }
   | ({ kind: "view"; engine?: ReturnType<Store["engine"]> } & ViewInput)
   | { kind: "remove"; agentId: string }
+  | { kind: "taskCursor"; agentId: string }
+  | { kind: "taskIndex"; agentId: string; feed: TaskFeed }
   | { kind: "close" };
 
 const config = workerData as { root?: unknown; lane?: unknown } | undefined;
@@ -113,6 +116,10 @@ async function execute(op: Operation) {
       return memoryView(store, op);
     case "remove":
       return store.remove(op.agentId);
+    case "taskCursor":
+      return store.taskCursor(op.agentId);
+    case "taskIndex":
+      return store.indexTasks(op.agentId, op.feed);
     case "close":
       embed?.close();
       return store.close();

@@ -244,15 +244,20 @@ export function agentServices({
       }
       // Memory in a chat sees global memories and its own project's only;
       // the project comes from the chat, never from the host.
-      case "memory.recall":
+      case "memory.recall": {
+        const { project } = await scope(request.chatId);
         return engine().recall(
           {
             ...(await own(request.who)),
-            project: (await scope(request.chatId)).project.id,
+            project: project.id,
+            // No board tasks while the project is archived, whatever the
+            // recall index last heard.
+            ...(project.archivedAt !== null && { projectArchived: true }),
           },
           request.query,
           request.prior,
         );
+      }
       case "memory.tool":
         return (
           (await engine().call({
