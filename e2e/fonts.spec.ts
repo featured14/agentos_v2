@@ -63,7 +63,7 @@ async function capture(app: ElectronApplication, name: string) {
   const png = await app.evaluate(async ({ BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0]!;
     await window.webContents.executeJavaScript(
-      "new Promise((done) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(done)), 300))",
+      "document.fonts.ready.then(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))",
     );
     return [...(await window.webContents.capturePage()).toPNG()];
   });
@@ -214,22 +214,22 @@ test(
       for (const name of ["Geist", "Inter", "Geist Mono"])
         expect(fonts.loaded, `${name} face loaded`).toContain(name);
 
-      expect(await family(page, "body")).toMatch(/^"?Geist/);
-      expect(await family(page, '[role="tab"]')).toMatch(/^"?Geist/);
-      expect(await family(page, "button")).toMatch(/^"?Geist/);
+      expect(await family(page, "body")).toMatch(/^"?Geist"?,/);
+      expect(await family(page, '[role="tab"]')).toMatch(/^"?Geist"?,/);
+      expect(await family(page, "button")).toMatch(/^"?Geist"?,/);
       expect(
         await family(
           page,
           '[aria-label="Conversation with Mira"] div.font-read',
         ),
-      ).toMatch(/^"?Inter/);
+      ).toMatch(/^"?Inter"?,/);
       expect(await family(page, 'textarea[aria-label="Message Mira"]')).toMatch(
-        /^"?Inter/,
+        /^"?Inter"?,/,
       );
       const code = chat.locator("pre").first();
       expect(
         await code.evaluate((e) => getComputedStyle(e).fontFamily),
-      ).toMatch(/Geist Mono/);
+      ).toMatch(/^"?Geist Mono"?,/);
       await capture(app, "01-chat");
 
       await page.getByRole("tab", { name: "Tasks", exact: true }).click();
@@ -258,18 +258,18 @@ test(
       await expect(comment).toContainText("diacriticele");
       expect(
         await branch.evaluate((e) => getComputedStyle(e).fontFamily),
-      ).toMatch(/Geist Mono/);
+      ).toMatch(/^"?Geist Mono"?,/);
       expect(
         await comment.evaluate((e) => {
           const text = e.querySelector("p.font-read") ?? e;
           return getComputedStyle(text).fontFamily;
         }),
-      ).toMatch(/Inter/);
+      ).toMatch(/^"?Inter"?,/);
       expect(
         await detail
           .getByLabel("Add comment")
           .evaluate((e) => getComputedStyle(e).fontFamily),
-      ).toMatch(/Inter/);
+      ).toMatch(/^"?Inter"?,/);
       await capture(app, "03-task-dialog");
       await detail.getByRole("button", { name: "Close dialog" }).click();
 
@@ -289,7 +289,7 @@ test(
         await memory
           .getByText("Folosește ramuri scurte")
           .evaluate((e) => getComputedStyle(e).fontFamily),
-      ).toMatch(/Inter/);
+      ).toMatch(/^"?Inter"?,/);
       await capture(app, "04-memory");
 
       expect(violations).toEqual([]);
