@@ -83,7 +83,9 @@ lock a palette, scrub the time of day or turn the wave off. The choice is
 saved in localStorage (`agentos.circadian`) and survives restarts; choose
 Auto and "Use clock" to go back to the real time. To remove the control,
 delete `src/renderer/theme/dev-switcher.tsx` and its use in
-`app-sidebar.tsx`.
+`app-sidebar.tsx`. A palette lock or clock override saved before that stays
+in effect, so first set Auto and "Use clock" (or remove `agentos.circadian`
+from localStorage).
 
 ### Emoji in chat
 
