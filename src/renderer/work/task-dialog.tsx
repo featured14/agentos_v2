@@ -269,11 +269,15 @@ export function TaskDialog({
       live = false;
     };
   }, [agent.id, taskId]);
-  async function act(run: () => Promise<TaskDetail>) {
+  /** Runs a change. A status change keeps unsaved edits in the form
+   *  (`keepDraft`); a save or comment shows the saved task. */
+  async function act(run: () => Promise<TaskDetail>, keepDraft = false) {
     setBusy(true);
     setError(undefined);
     try {
-      show(await run());
+      const next = await run();
+      if (keepDraft) setTask(next);
+      else show(next);
       changed();
       return true;
     } catch (failure) {
@@ -309,7 +313,8 @@ export function TaskDialog({
         task={task}
         cancel={() => setRejecting(false)}
         done={(next) => {
-          show(next);
+          // Keeps unsaved edits, as other status changes do.
+          setTask(next);
           changed();
           setRejecting(false);
         }}
@@ -357,13 +362,15 @@ export function TaskDialog({
                       if (next === task.status) return;
                       if (next === "wont_do") setRejecting(true);
                       else
-                        void act(() =>
-                          work({
-                            kind: "taskUpdate",
-                            agentId: agent.id,
-                            taskId: task.id,
-                            patch: { status: next },
-                          }),
+                        void act(
+                          () =>
+                            work({
+                              kind: "taskUpdate",
+                              agentId: agent.id,
+                              taskId: task.id,
+                              patch: { status: next },
+                            }),
+                          true,
                         );
                     }}
                   />

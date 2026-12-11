@@ -466,6 +466,8 @@ test.describe("tasks and projects", coverage, () => {
     const detail = page.getByRole("dialog", {
       name: /Renew the parking permit/,
     });
+    // An unsaved edit survives a status change.
+    await detail.getByLabel("Description").fill("Bring the old permit.");
     await pick(
       page,
       detail.getByRole("combobox", { name: "Status" }),
@@ -475,6 +477,13 @@ test.describe("tasks and projects", coverage, () => {
       "In Progress",
     );
     await expect(detail.locator('[data-activity="status"]')).toHaveCount(1);
+    await expect(detail.getByLabel("Description")).toHaveValue(
+      "Bring the old permit.",
+    );
+    await detail.getByRole("button", { name: "Save changes" }).click();
+    await expect(
+      detail.getByRole("button", { name: "Save changes" }),
+    ).toBeDisabled();
     await capture(app, "20-status-history");
     await detail.getByRole("button", { name: "Close dialog" }).click();
     await expect(
@@ -531,12 +540,17 @@ test.describe("tasks and projects", coverage, () => {
     await expect(page.locator("[data-drag-card]")).toHaveCount(0);
     await expect(doneLane.getByRole("button", { name: title })).toBeVisible();
 
-    // Escape cancels a drag.
+    // Escape cancels a drag; releasing over the card afterwards does not
+    // open it.
+    const card = doneLane.getByRole("button", { name: title });
     await dragTo(await center(lane(/^To Do/)));
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-drag-card]")).toHaveCount(0);
+    const back = await center(card);
+    await page.mouse.move(back.x, back.y, { steps: 4 });
     await page.mouse.up();
-    await expect(doneLane.getByRole("button", { name: title })).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(card).toBeVisible();
 
     // Won't Do asks for the reason; cancelling puts the card back.
     await dragTo(await center(lane(/^Won/)));

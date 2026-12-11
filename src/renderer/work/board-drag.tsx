@@ -57,6 +57,26 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
     let dragging = false;
     let over: TaskStatus | null = task.status;
     let offset = { x: 0, y: 0 };
+    // The lane under a point; the floating card ignores the pointer.
+    const laneAt = (pointX: number, pointY: number) =>
+      (document
+        .elementsFromPoint(pointX, pointY)
+        .map((element) => element.closest<HTMLElement>("[data-lane]"))
+        .find(Boolean)?.dataset.lane as TaskStatus | undefined) ?? null;
+    // A pointer click that ends a drag (even one cancelled with Escape
+    // before the release) must not open the card. Keyboard clicks
+    // (detail 0) pass.
+    const swallow = (next: MouseEvent) => {
+      if (next.detail === 0) return;
+      next.preventDefault();
+      next.stopPropagation();
+    };
+    const released = () => {
+      window.removeEventListener("pointerup", released, true);
+      window.removeEventListener("pointercancel", released, true);
+      // The click follows the release in the same task.
+      setTimeout(() => window.removeEventListener("click", swallow, true));
+    };
 
     const move = (next: PointerEvent) => {
       if (!dragging) {
@@ -65,6 +85,9 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
         )
           return;
         dragging = true;
+        window.addEventListener("click", swallow, true);
+        window.addEventListener("pointerup", released, true);
+        window.addEventListener("pointercancel", released, true);
         const rect = card.getBoundingClientRect();
         offset = { x: startX - rect.left, y: startY - rect.top };
         setDrag({
@@ -77,12 +100,7 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
       }
       x.set(next.clientX - offset.x);
       y.set(next.clientY - offset.y);
-      // The floating card ignores the pointer, so the lane is under it.
-      const lane = document
-        .elementsFromPoint(next.clientX, next.clientY)
-        .map((element) => element.closest<HTMLElement>("[data-lane]"))
-        .find(Boolean);
-      const target = (lane?.dataset.lane as TaskStatus | undefined) ?? null;
+      const target = laneAt(next.clientX, next.clientY);
       if (target !== over) {
         over = target;
         setDrag((current) => current && { ...current, over: target });
@@ -120,7 +138,11 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
         });
       });
     };
-    const up = () => finish(false);
+    // Hit-test again: the board may have scrolled under a still pointer.
+    const up = (next: PointerEvent) => {
+      if (dragging) over = laneAt(next.clientX, next.clientY);
+      finish(false);
+    };
     const cancel = () => finish(true);
     const key = (next: KeyboardEvent) => {
       if (next.key !== "Escape") return;
