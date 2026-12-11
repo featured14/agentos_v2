@@ -124,7 +124,11 @@ export function RunRow({
       <span className="flex min-w-0 flex-col gap-0.5">
         {compact || !openSchedule || run.damaged ? (
           <span className="font-medium [overflow-wrap:anywhere]">
-            {compact ? <OutcomeBadge outcome={run.outcome} /> : run.title}
+            {compact ? (
+              <OutcomeBadge outcome={run.outcome} reason={run.reason} />
+            ) : (
+              run.title
+            )}
           </span>
         ) : (
           <Button
@@ -145,7 +149,7 @@ export function RunRow({
         {lateMinutes > 0 && (
           <ToneBadge tone="warn">Late {lateMinutes} min</ToneBadge>
         )}
-        {!compact && <OutcomeBadge outcome={run.outcome} />}
+        {!compact && <OutcomeBadge outcome={run.outcome} reason={run.reason} />}
         {canOpen && openChat && (
           <Button
             variant="ghost"

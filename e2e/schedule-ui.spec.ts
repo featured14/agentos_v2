@@ -218,13 +218,20 @@ test.describe("schedule UI", coverage, () => {
   });
 
   test("Upcoming: strip marks, groups, filters and row selection", async () => {
+    // Times relative to now, and the group each falls in derived from the
+    // same clock, so the test holds at any hour of the day.
     const now = Date.now();
-    const tomorrow = new Date(now);
-    tomorrow.setDate(tomorrow.getDate() + 1);
-    tomorrow.setHours(12, 0, 0, 0);
-    const later = new Date(now);
-    later.setDate(later.getDate() + 4);
-    later.setHours(12, 0, 0, 0);
+    const tomorrow = new Date(now + 26 * 3_600_000);
+    const later = new Date(now + 4 * 86_400_000);
+    const groupOf = (at: number) => {
+      const day = (offset: number) => {
+        const date = new Date(now);
+        date.setDate(date.getDate() + offset);
+        return date.toDateString();
+      };
+      const key = new Date(at).toDateString();
+      return key === day(0) ? "Today" : key === day(1) ? "Tomorrow" : "Later";
+    };
     await create(
       errands.id,
       errands.chat,
@@ -299,19 +306,18 @@ test.describe("schedule UI", coverage, () => {
       page.getByRole("button", { name: /^Reminder: Call Ana/ }),
     ).toHaveAttribute("aria-current", "true");
 
-    // Groups: Today, Tomorrow, Later (with their dates).
-    for (const title of ["Today", "Tomorrow", "Later"])
-      await expect(page.getByRole("heading", { name: title })).toBeVisible();
-    await expect(
-      page
-        .getByRole("region", { name: "Tomorrow" })
-        .getByRole("button", { name: /Pick up the parcel/ }),
-    ).toBeVisible();
-    await expect(
-      page
-        .getByRole("region", { name: "Later" })
-        .getByRole("button", { name: /Weekly digest/ }),
-    ).toBeVisible();
+    // Groups by day: each row sits under the group of its next run.
+    for (const [title, at] of [
+      ["Call Ana", now + 20 * 60_000],
+      ["Summarise the notes", now + 90 * 60_000],
+      ["Pick up the parcel", tomorrow.getTime()],
+      ["Weekly digest", later.getTime()],
+    ] as const)
+      await expect(
+        page
+          .getByRole("region", { name: groupOf(at) })
+          .getByRole("button", { name: new RegExp(title) }),
+      ).toBeVisible();
     await capture(app, "01-upcoming-strip");
 
     // Kind filter.

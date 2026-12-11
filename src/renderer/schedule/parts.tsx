@@ -66,9 +66,19 @@ const outcomeIcons: Record<RunOutcome, typeof Bell> = {
   stopped: Ban,
 };
 
-export function OutcomeBadge({ outcome }: { outcome: RunOutcome }) {
-  const { label, tone } = outcomes[outcome];
-  const Icon = outcomeIcons[outcome];
+export function OutcomeBadge({
+  outcome,
+  reason,
+}: {
+  outcome: RunOutcome;
+  reason?: string | null;
+}) {
+  // A wake-up the user stopped is not a failure.
+  const stopped = outcome === "failed" && reason === "stopped";
+  const { label, tone } = stopped
+    ? { label: "Stopped", tone: "" as const }
+    : outcomes[outcome];
+  const Icon = stopped ? X : outcomeIcons[outcome];
   return (
     <ToneBadge tone={tone}>
       <Icon
