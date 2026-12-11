@@ -1280,17 +1280,14 @@ export class Store {
   /** Finishes approved moves of the agent's whose private original was not
    *  retired yet, e.g. after a failure right after publishing. */
   private finishMoves(who: Identity) {
-    const since = new Date(
-      Date.now() - reviewNoticeDays * 86_400_000,
-    ).toISOString();
     const self: Identity = { ...who, operator: true };
     for (const { key, scope } of this.scopes(who))
       if (scope !== "private" && existsSync(this.path(key)))
         for (const row of this.open(key)
           .prepare(
-            "SELECT data FROM memories WHERE status='active' AND json_extract(data,'$.review.request')='move' AND json_extract(data,'$.review.decided') >= ?",
+            "SELECT data FROM memories WHERE status='active' AND json_extract(data,'$.review.request')='move'",
           )
-          .all(since)) {
+          .all()) {
           const shared = JSON.parse(String(row.data)) as Memory;
           if (shared.provenance.author === who.agentId)
             // Found as the operator, recorded as the agent's own step.
@@ -1471,6 +1468,9 @@ export class Store {
       .prepare("SELECT data FROM recall_log WHERE session=? AND turn<>?")
       .all(who.session, who.turnId)
       .map((row) => JSON.parse(String(row.data)) as Recall);
+    // First finish any approved move cut short, so this turn never recalls
+    // the private original it replaces.
+    this.finishMoves(who);
     const lexical = await this.search(who, { query: result.query }, true);
     let found = lexical;
     if (!lexicalOnly && this.embed) {
@@ -1537,7 +1537,6 @@ export class Store {
     )
       result.profile = profile;
     // The user's decisions on what this agent asked to share, told once.
-    this.finishMoves(who);
     const decisions = this.decisions(who, db);
     if (decisions.length) result.reviews = decisions.map((d) => d.key);
     if (items.length || result.profile || decisions.length)
