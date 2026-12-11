@@ -231,6 +231,43 @@ test.describe("circadian theme", coverage, () => {
     }
   });
 
+  test("the theme cards keep their size when the selection changes", async () => {
+    const cards = () => themes().getByRole("button");
+    const boxes = () =>
+      cards().evaluateAll((elements) =>
+        elements.map((element) => {
+          const { x, y, width, height } = element.getBoundingClientRect();
+          return { x, y, width, height };
+        }),
+      );
+    // Default width, then a narrow one near the window minimum (740).
+    for (const width of [1400, 760]) {
+      await app.evaluate(
+        ({ BrowserWindow }, width) =>
+          BrowserWindow.getAllWindows()[0]!.setContentSize(width, 860),
+        width,
+      );
+      await expect
+        .poll(() => page.evaluate(() => window.innerWidth))
+        .toBe(width);
+      await choose("Circadian");
+      const before = await boxes();
+      expect(before).toHaveLength(5);
+      // Equal heights across the group, tallest wins.
+      expect(new Set(before.map((box) => box.height)).size).toBe(1);
+      await capture(app, `appearance-cards-${width}-circadian`);
+      for (const mode of ["Aurora", "Eclipse"]) {
+        await choose(mode);
+        expect(await boxes()).toEqual(before);
+        await capture(app, `appearance-cards-${width}-${mode.toLowerCase()}`);
+      }
+    }
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]!.setContentSize(1400, 860),
+    );
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1400);
+  });
+
   test("Circadian follows the local time", async () => {
     // The renderer resolves the clock between these two samples, so a
     // phase boundary in between still matches one of them.
