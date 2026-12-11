@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from "react";
 import {
+  FoldVertical,
   LoaderCircle,
   Paperclip,
   PlugZap,
@@ -59,6 +60,33 @@ const date = new Intl.DateTimeFormat(undefined, {
 });
 const bubble =
   "w-fit max-w-full rounded-xl border bg-card px-3.5 py-[11px] font-read text-sm leading-[21px] [overflow-wrap:anywhere]";
+
+/** Where the chat was compacted: earlier messages stay, the agent goes on
+ *  from its continuation note. */
+function CompactedDivider({ at }: { at: number }) {
+  const instant = new Date(at);
+  return (
+    <motion.div
+      role="separator"
+      aria-label={`Conversation compacted at ${clock.format(at)}`}
+      className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+    >
+      <FoldVertical aria-hidden="true" className="size-3.5" />
+      <span>
+        Conversation compacted ·{" "}
+        <time
+          dateTime={instant.toISOString()}
+          title={instant.toLocaleString()}
+          className="tabular-nums"
+        >
+          {clock.format(at)}
+        </time>
+      </span>
+    </motion.div>
+  );
+}
 
 function Stamp({ name, at }: { name: string; at: number }) {
   const instant = new Date(at);
@@ -255,7 +283,17 @@ export function ChatPanel({
   /** Called once the reply is on screen, so it isn't revealed again. */
   revealed?: () => void;
 }) {
-  const { turns, history, draft, unavailable, before, older } = chat;
+  const {
+    turns,
+    history,
+    draft,
+    unavailable,
+    before,
+    older,
+    compactions,
+    compacting,
+    compactError,
+  } = chat;
   const avatar = useAgentAvatar(agent);
   const agentProcess = useAgentProcess(agent.id);
   const stopped = agentProcess.stopped;
@@ -380,7 +418,7 @@ export function ChatPanel({
     )
       node.scrollTop += node.scrollHeight - previous.height;
     shown.current = { first, height: node.scrollHeight };
-  }, [turns, unavailable, draft, files]);
+  }, [turns, unavailable, draft, files, compactions, compacting]);
   // Infinite scroll back: near the top, or while the loaded turns don't fill
   // the transcript yet, load the page before them.
   const nearTop = useCallback(() => {
@@ -531,7 +569,7 @@ export function ChatPanel({
                       !previous ||
                       new Date(previous.sentAt).toDateString() !==
                         new Date(turn.sentAt).toDateString();
-                    return (
+                    return [
                       <ChatTurn
                         key={turn.turnId}
                         turn={turn}
@@ -540,7 +578,8 @@ export function ChatPanel({
                         color={agent.color}
                         avatar={avatar}
                         retryDisabled={
-                          turn.state === "failed" && (!!active || !!unavailable)
+                          turn.state === "failed" &&
+                          (!!active || !!compacting || !!unavailable)
                         }
                         retry={retry}
                         recall={recallByTurn.get(turn.turnId)}
@@ -548,9 +587,30 @@ export function ChatPanel({
                         toggleTrace={toggleTrace}
                         openRecall={openRecall}
                         reviews={reviewsByTurn.get(turn.turnId)}
-                      />
-                    );
+                      />,
+                      ...compactions
+                        .filter((item) => item.after === turn.turnId)
+                        .map((item) => (
+                          <CompactedDivider
+                            key={`compacted:${item.after}:${item.at}`}
+                            at={item.at}
+                          />
+                        )),
+                    ];
                   })}
+                  {compacting && (
+                    <motion.p
+                      key="compacting"
+                      role="status"
+                      className="flex items-center justify-center gap-2 text-xs text-muted-foreground"
+                      {...rise}
+                    >
+                      <LoaderCircle className="size-3 motion-safe:animate-spin" />
+                      {compacting.auto
+                        ? "Context almost full. Compacting conversation…"
+                        : "Compacting conversation…"}
+                    </motion.p>
+                  )}
                 </AnimatePresence>
               </Presence>
             )}
@@ -566,7 +626,13 @@ export function ChatPanel({
           className="mx-auto w-full max-w-[680px] shrink-0 px-5 pb-5"
           onSubmit={(event) => {
             event.preventDefault();
-            if (active || unavailable || history !== "ready" || !draft.trim())
+            if (
+              active ||
+              compacting ||
+              unavailable ||
+              history !== "ready" ||
+              !draft.trim()
+            )
               return;
             stick.current = true;
             setStopError(false);
@@ -634,6 +700,23 @@ export function ChatPanel({
               <Notice icon={<TriangleAlert />} tone="fail" alert>
                 Conversation history is unavailable. Reopen this agent to try
                 again.
+              </Notice>
+            </div>
+          </Reveal>
+          <Reveal show={!!compactError}>
+            <div className="mb-2.5">
+              <Notice icon={<TriangleAlert />} tone="warning" alert>
+                <p className="font-semibold">Not compacted</p>
+                <p className="text-xs text-muted-foreground">{compactError}</p>
+                <Button
+                  className="mt-2"
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={chat.dismissCompactError}
+                >
+                  Dismiss
+                </Button>
               </Notice>
             </div>
           </Reveal>
@@ -719,7 +802,10 @@ export function ChatPanel({
                     disabled={
                       active
                         ? stopping
-                        : !!unavailable || history !== "ready" || !draft.trim()
+                        : !!compacting ||
+                          !!unavailable ||
+                          history !== "ready" ||
+                          !draft.trim()
                     }
                     onClick={active ? () => void stop() : undefined}
                   >

@@ -271,6 +271,8 @@ it("prunes orphan chat sessions during migration and cascades agent deletion", (
         agent_id: "present",
         binding: "binding",
         session_id: "session",
+        context_tokens: null,
+        context_window: null,
       },
     ]);
     // Projects (and so chats) go only with a whole-agent deletion.
@@ -396,6 +398,106 @@ describe("storage worker bus", () => {
       );
     } finally {
       await reopened.stop();
+    }
+  });
+
+  it("compacts a chat in place: drops its session, marks the history and hands the note to the next session once", async () => {
+    const agentId = randomUUID();
+    const turn = (prompt: string) => ({
+      turnId: randomUUID(),
+      prompt,
+      text: "Reply",
+      sentAt: 1,
+      repliedAt: 2,
+      activities: [],
+    });
+    const first = turn("First");
+    const second = turn("Second");
+    const storage = open();
+    try {
+      await storage.start();
+      await storage.registry.create({
+        ...draft,
+        agentId,
+        revisionId: randomUUID(),
+      });
+      const chatId = await newChat(storage, agentId);
+      const old = randomUUID();
+      const save = (value: typeof first, sessionId: string) =>
+        storage.runtimes.write({
+          type: "runtime.chat.save",
+          agentId,
+          chatId,
+          binding: "binding",
+          sessionId,
+          turn: value,
+          context: { tokens: 180_000, window: 200_000 },
+        });
+      await save(first, old);
+      expect(await storage.chatPage(agentId, chatId, { limit: 50 })).toEqual({
+        turns: [first],
+        before: null,
+        compactions: [],
+        context: { tokens: 180_000, window: 200_000 },
+      });
+      const compact = (sessionId: string) =>
+        storage.runtimes.write({
+          type: "runtime.chat.compact",
+          agentId,
+          chatId,
+          sessionId,
+          continuation: "Note",
+          at: 500,
+          memoryOff: false,
+        });
+      // Only the chat's current session.
+      await expect(compact(randomUUID())).rejects.toThrow();
+      await compact(old);
+      expect(await storage.chatSession(agentId, chatId, "binding")).toBeNull();
+      expect(await storage.chatContinuation(agentId, chatId, false)).toEqual({
+        continuation: "Note",
+      });
+      // A memory-on note never opens a memory-off session (nor the reverse).
+      expect(await storage.chatContinuation(agentId, chatId, true)).toEqual({
+        continuation: null,
+      });
+      // Same chat, every turn kept; the divider follows the last one.
+      expect(await storage.chatPage(agentId, chatId, { limit: 50 })).toEqual({
+        turns: [first],
+        before: null,
+        compactions: [{ at: 500, after: first.turnId }],
+        context: null,
+      });
+      // The fresh session's first saved turn has the note: it is cleared.
+      const fresh = randomUUID();
+      await save(second, fresh);
+      expect(await storage.chatContinuation(agentId, chatId, false)).toEqual({
+        continuation: null,
+      });
+      expect(await storage.chatSession(agentId, chatId, "binding")).toBe(fresh);
+      expect(
+        (await storage.chatPage(agentId, chatId, { limit: 50 })).compactions,
+      ).toEqual([{ at: 500, after: first.turnId }]);
+      // An older page carries its own dividers, and no context.
+      expect(
+        await storage.chatPage(agentId, chatId, { limit: 1 }),
+      ).toMatchObject({ turns: [second], compactions: [] });
+      const { before } = await storage.chatPage(agentId, chatId, { limit: 1 });
+      expect(
+        await storage.chatPage(agentId, chatId, { limit: 1, before: before! }),
+      ).toEqual({
+        turns: [first],
+        before: null,
+        compactions: [{ at: 500, after: first.turnId }],
+      });
+      // Other agents see nothing of it.
+      expect(
+        await storage.chatContinuation(randomUUID(), chatId, false),
+      ).toEqual({
+        continuation: null,
+      });
+    } finally {
+      await storage.stop();
     }
   });
 

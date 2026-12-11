@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type { AgentProcess } from "../core/agent-process";
 import type { Supervisor } from "../core/supervisor";
@@ -5,7 +6,9 @@ import {
   chatPageSize,
   chatRequest,
   historyCursor,
+  needsCompaction,
   type ChatEvent,
+  type ContextUsage,
   type ChatRequest,
   type SavedChatTurn,
   type TurnEvent,
@@ -86,6 +89,12 @@ export function installChatIpc(
     started: boolean;
     finished: boolean;
     canceled: boolean;
+    /** The runtime's reply is final. */
+    replied?: boolean;
+    /** The native context after the reply, as the runtime reported it. */
+    context?: ContextUsage;
+    /** A compaction of the chat, not a message (no prompt). */
+    compaction?: true;
     agent?: AgentProcess;
     emit(event: TurnEvent): void;
     work?: Promise<void>;
@@ -103,7 +112,10 @@ export function installChatIpc(
       const { id, kind, phase } = event;
       turn.activities.set(id, { id, kind, phase });
     }
-    if (["final", "error", "interrupted"].includes(event.type))
+    if (event.type === "context")
+      turn.context = { tokens: event.tokens, window: event.window };
+    if (event.type === "final") turn.replied = true;
+    if (["final", "compacted", "error", "interrupted"].includes(event.type))
       turn.finished = true;
     turn.emit(event);
   };
@@ -180,10 +192,28 @@ export function installChatIpc(
       else sending.delete(chatId);
     }
   });
-  async function sendTurn(event: IpcMainInvokeEvent, request: ChatRequest) {
-    const { agentId, chatId, turnId } = request;
+  /** Sends a turn's events to the window frame that asked for it, while it
+   *  still shows the same page. */
+  function frameEmitter(
+    event: IpcMainInvokeEvent,
+    ids: Pick<ChatEvent, "agentId" | "chatId" | "turnId">,
+  ) {
     const frame = event.senderFrame;
     const frameUrl = frame?.url;
+    return (value: TurnEvent) => {
+      if (
+        frame &&
+        !event.sender.isDestroyed() &&
+        frame === event.sender.mainFrame &&
+        frame.url === frameUrl
+      ) {
+        const payload: ChatEvent = { ...ids, ...value };
+        frame.send(channels.chatEvent, payload);
+      }
+    };
+  }
+  async function sendTurn(event: IpcMainInvokeEvent, request: ChatRequest) {
+    const { agentId, chatId, turnId } = request;
     if (!ready() || active.has(agentId) || held.has(agentId))
       throw new Error(busy);
     // Only the agent's own chats, and only while their project is active.
@@ -200,17 +230,7 @@ export function installChatIpc(
       started: false,
       finished: false,
       canceled: false,
-      emit(value) {
-        if (
-          frame &&
-          !event.sender.isDestroyed() &&
-          frame === event.sender.mainFrame &&
-          frame.url === frameUrl
-        ) {
-          const payload: ChatEvent = { agentId, chatId, turnId, ...value };
-          frame.send(channels.chatEvent, payload);
-        }
-      },
+      emit: frameEmitter(event, { agentId, chatId, turnId }),
     };
     active.set(agentId, turn);
     const work = (async () => {
@@ -282,7 +302,114 @@ export function installChatIpc(
       active.delete(agentId);
       hooks.settled?.(agentId);
     }
+    // A reply that filled the context: compact before the next message.
+    if (turn.replied && !turn.canceled && needsCompaction(turn.context))
+      void compact(event, agentId, chatId, true).catch(() => undefined);
   }
+  const compactFailed =
+    "The conversation could not be compacted. Try again later.";
+  /**
+   * Compacts a chat in place (see runCompaction in the agent host): like a
+   * turn, it holds the agent until it ends, and its events reach the chat
+   * under its own turn ID, starting with "compacting".
+   */
+  async function compact(
+    event: IpcMainInvokeEvent,
+    agentId: string,
+    chatId: string,
+    auto?: boolean,
+  ) {
+    if (!ready() || active.has(agentId) || held.has(agentId))
+      throw new Error(busy);
+    const scope = await storage.chats.info(agentId, chatId);
+    if (!scope || scope.project.archivedAt !== null) throw new Error(busy);
+    if (active.has(agentId) || held.has(agentId)) throw new Error(busy);
+    const turnId = randomUUID();
+    const turn: Active = {
+      agentId,
+      chatId,
+      turnId,
+      prompt: "",
+      compaction: true,
+      sentAt: Date.now(),
+      text: "",
+      activities: new Map(),
+      started: false,
+      finished: false,
+      canceled: false,
+      emit: frameEmitter(event, { agentId, chatId, turnId }),
+    };
+    active.set(agentId, turn);
+    turn.emit({ type: "compacting", ...(auto && { auto: true as const }) });
+    const work = (async () => {
+      const agent = await open(agentId).catch(() => undefined);
+      if (turn.canceled) {
+        turn.emit({ type: "interrupted" });
+        return;
+      }
+      if (!agent) {
+        turn.emit({ type: "error", message: compactFailed });
+        return;
+      }
+      turn.agent = agent;
+      let reply: Awaited<ReturnType<typeof agent.request>>;
+      try {
+        reply = await agent.request(
+          {
+            type: "compact.start",
+            request: { agentId, chatId, turnId },
+            sandbox: sandbox(),
+          },
+          null,
+        );
+      } catch {
+        // The host died or dropped it: nothing was swapped.
+        if (!turn.finished) {
+          turn.finished = true;
+          turn.emit({ type: "error", message: compactFailed });
+        }
+        return;
+      }
+      // The host reported why there is no note.
+      if (reply.type !== "compaction" || turn.finished) return;
+      turn.finished = true;
+      if (turn.canceled) {
+        turn.emit({ type: "interrupted" });
+        return;
+      }
+      // The swap happens here, so a host that dies can't leave it half
+      // known: only while the session is still the chat's.
+      const at = Date.now();
+      try {
+        await storage.runtimes.write({
+          type: "runtime.chat.compact",
+          agentId,
+          chatId,
+          sessionId: reply.sessionId,
+          continuation: reply.continuation,
+          memoryOff: reply.memoryOff,
+          at,
+        });
+      } catch {
+        turn.emit({ type: "error", message: compactFailed });
+        return;
+      }
+      turn.emit({ type: "compacted", at });
+    })();
+    turn.work = work;
+    try {
+      await work;
+    } finally {
+      active.delete(agentId);
+    }
+  }
+  ipcMain.handle(channels.chatCompact, async (event, ...args: unknown[]) => {
+    authorize(event, args, 2);
+    const { agentId, chatId } = chatRequest
+      .pick({ agentId: true, chatId: true })
+      .parse({ agentId: args[0], chatId: args[1] });
+    await compact(event, agentId, chatId);
+  });
   ipcMain.handle(channels.chatInterrupt, (event, ...args: unknown[]) => {
     authorize(event, args, 2);
     const { agentId, turnId } = chatRequest

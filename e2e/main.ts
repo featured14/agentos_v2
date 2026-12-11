@@ -86,7 +86,7 @@ startApp(
           models: undefined,
           ...(profile.runtime === "claude" && { plan: "max" }),
         }),
-      chatEnvironment: () =>
+      chatEnvironment: (profile) =>
         Promise.resolve(
           fakeChat
             ? {
@@ -94,6 +94,15 @@ startApp(
                 ELECTRON_RUN_AS_NODE: "1",
                 AGENTOS_FIXTURE_MODEL: "fixture-model",
                 AGENTOS_FIXTURE_EFFORT: "medium",
+                // A compaction whose summary turn reaches for a tool.
+                ...(process.env.AGENTOS_FIXTURE_COMPACT_TOOL && {
+                  AGENTOS_FIXTURE_COMPACT_TOOL:
+                    process.env.AGENTOS_FIXTURE_COMPACT_TOOL,
+                }),
+                // Where the fixture Codex logs its context use.
+                ...(profile.runtime === "codex" && {
+                  CODEX_HOME: join(directory, "codex-home"),
+                }),
               }
             : {},
         ),

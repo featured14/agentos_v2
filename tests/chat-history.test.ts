@@ -109,7 +109,11 @@ describe("chat history pages", () => {
         limit: 3,
         before: middle.before!,
       });
-      expect(first).toEqual({ turns: [turns[0]], before: null });
+      expect(first).toEqual({
+        turns: [turns[0]],
+        before: null,
+        compactions: [],
+      });
       // Exactly one page: no cursor to an empty older page.
       expect(
         await storage.chatPage(otherId!, chatOf(otherId!), { limit: 1 }),
@@ -121,6 +125,8 @@ describe("chat history pages", () => {
       ).toEqual({
         turns: [],
         before: null,
+        compactions: [],
+        context: null,
       });
     });
   });

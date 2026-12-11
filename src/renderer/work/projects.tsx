@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   Archive,
   Check,
   ChevronDown,
   ChevronRight,
+  FoldVertical,
   Folder,
   FolderArchive,
   ListTodo,
@@ -317,6 +318,8 @@ export function ChatSwitcher({
   openProject,
   newChat,
   rename,
+  compact,
+  status,
 }: {
   project: Project;
   chat: ChatSummary;
@@ -327,6 +330,10 @@ export function ChatSwitcher({
   openProject(project: Project): void;
   newChat(): void;
   rename(): void;
+  /** Compacts the chat in place; absent while it can't be compacted. */
+  compact?(): void;
+  /** Shown before New chat, e.g. how full the context is. */
+  status?: ReactNode;
 }) {
   const choices = projects.filter(
     (entry) => !entry.archivedAt || entry.id === project.id,
@@ -425,19 +432,26 @@ export function ChatSwitcher({
             <Pencil aria-hidden="true" />
             Rename chat…
           </DropdownMenuItem>
+          <DropdownMenuItem disabled={!compact} onSelect={compact}>
+            <FoldVertical aria-hidden="true" />
+            Compact conversation
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Button
-        variant="ghost"
-        size="sm"
-        className="ml-auto shrink-0"
-        disabled={disabled || project.archivedAt !== null}
-        aria-label={`New chat in ${project.name}`}
-        onClick={newChat}
-      >
-        <Plus aria-hidden="true" />
-        New chat
-      </Button>
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        {status}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0"
+          disabled={disabled || project.archivedAt !== null}
+          aria-label={`New chat in ${project.name}`}
+          onClick={newChat}
+        >
+          <Plus aria-hidden="true" />
+          New chat
+        </Button>
+      </div>
     </div>
   );
 }

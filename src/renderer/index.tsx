@@ -15,6 +15,7 @@ import { ChatLayout, type AgentTab } from "./chat-layout";
 import { MemoryPage, type MemoryTab } from "./memory/memory-page";
 import { AgentMemory, type AgentMemoryTab } from "./memory/agent-memory";
 import { ChatPanel } from "./chat-panel";
+import { ContextMeter } from "./context-meter";
 import { useChat } from "./use-chat";
 import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
@@ -598,6 +599,19 @@ function App() {
                         openProject={openProject}
                         newChat={() => void newChat(currentProject.id)}
                         rename={() => setRenaming(currentChat)}
+                        compact={
+                          chat.turns.length &&
+                          !chat.compacting &&
+                          !chat.turns.some(
+                            (turn) => turn.state === "streaming",
+                          ) &&
+                          !currentProject.archivedAt
+                            ? () => void chat.compact()
+                            : undefined
+                        }
+                        status={
+                          chat.context && <ContextMeter usage={chat.context} />
+                        }
                       />
                     )
                   }

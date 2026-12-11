@@ -35,6 +35,35 @@ export type SavedChatTurn = z.infer<typeof savedChatTurn>;
 
 /** Turns per chat history page. */
 export const chatPageSize = 50;
+/** How full a chat's native context was after its last reply. */
+export const contextUsage = z.strictObject({
+  tokens: z.number().int().nonnegative(),
+  window: z.number().int().positive(),
+});
+export type ContextUsage = z.infer<typeof contextUsage>;
+/** A chat compacts itself after a reply that filled this share of the
+ *  model's context window. */
+export const compactThreshold = 0.85;
+/** Whether a reply's context usage calls for compaction. */
+export const needsCompaction = (usage: ContextUsage | null | undefined) =>
+  !!usage && usage.tokens >= usage.window * compactThreshold;
+/** A compacted chat's continuation note (the agent's own summary). */
+export const continuationNote = z.string().trim().min(1).max(32_000);
+/** What a compaction's summary produced: the kernel swaps the session. */
+export const compactionNote = z.strictObject({
+  sessionId: z.uuid(),
+  continuation: continuationNote,
+  /** The session ran with memory off: its note only opens another. */
+  memoryOff: z.boolean(),
+});
+export type CompactionNote = z.infer<typeof compactionNote>;
+/** Where a chat was compacted: after its turn `after`, at `at`. */
+export const chatCompaction = z.strictObject({
+  at: z.number().int().nonnegative(),
+  after: z.uuid(),
+});
+export type ChatCompaction = z.infer<typeof chatCompaction>;
+
 /** Where an older page starts: the storage row of the oldest turn already
  *  loaded. Rows keep their order and position when a turn is retried. */
 export const historyCursor = z.number().int().positive();
@@ -43,6 +72,11 @@ export const historyCursor = z.number().int().positive();
 export const chatPage = z.strictObject({
   turns: chatHistory,
   before: historyCursor.nullable(),
+  /** Compactions after a turn of this page. */
+  compactions: z.array(chatCompaction).max(200).optional(),
+  /** The newest page only: the context usage of the chat's native session,
+   *  null when unknown (none yet, or just compacted). */
+  context: contextUsage.nullable().optional(),
 });
 export type ChatPage = z.infer<typeof chatPage>;
 
@@ -94,6 +128,13 @@ export type TurnEvent =
       outputTokens: number;
       cachedInputTokens: number;
     }
+  /** The native context after the reply (before "final"). */
+  | ({ type: "context" } & ContextUsage)
+  /** A compaction of the chat starts (its own turn ID, no prompt). */
+  | { type: "compacting"; auto?: true }
+  /** The compaction ended: the chat's next turn starts a fresh native
+   *  session from the continuation note. */
+  | { type: "compacted"; at: number }
   | { type: "final"; text: string }
   | { type: "error"; message: string; code?: ChatUnavailableCode }
   | { type: "interrupted"; beforeStart?: true };
@@ -116,6 +157,15 @@ export const turnEvent = z.discriminatedUnion("type", [
     inputTokens: z.number().int().nonnegative(),
     outputTokens: z.number().int().nonnegative(),
     cachedInputTokens: z.number().int().nonnegative(),
+  }),
+  contextUsage.extend({ type: z.literal("context") }),
+  z.strictObject({
+    type: z.literal("compacting"),
+    auto: z.literal(true).optional(),
+  }),
+  z.strictObject({
+    type: z.literal("compacted"),
+    at: z.number().int().nonnegative(),
   }),
   z.strictObject({ type: z.literal("final"), text: z.string() }),
   z.strictObject({

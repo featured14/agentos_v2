@@ -3,8 +3,11 @@ import { memoryTools } from "../src/memory/tools";
 import { bridge } from "../src/tools/bridge";
 import { ToolCatalogue } from "../src/tools/catalogue";
 import { clockTools } from "../src/tools/clock";
-import { resolve } from "node:path";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { codexContext } from "../src/runtimes/codex-context";
 import {
   runtimeAdapter,
   unavailableRuntimeLaunch,
@@ -94,6 +97,37 @@ describe.each(["claude", "codex"] as const)(
       "history_search",
       "history_get",
     ];
+
+    it("reports the native context after the reply, from the newest model call", async () => {
+      // Claude reports it in its stream, Codex in its session log.
+      const home = await mkdtemp(join(tmpdir(), "agentos-codex-home-"));
+      try {
+        const env = runtime === "codex" ? { CODEX_HOME: home } : {};
+        const contextOf = async (prompt: string, logs = env) => {
+          const events: TurnEvent[] = [];
+          await adapter.run({ ...turn, env: logs, prompt }, (event) =>
+            events.push(event),
+          );
+          const context = events.filter((event) => event.type === "context");
+          // Before the final message, so a turn saves it with the reply.
+          if (context.length)
+            expect(events.indexOf(context[0]!)).toBe(events.length - 2);
+          return context;
+        };
+        expect(await contextOf("hello")).toEqual([
+          { type: "context", tokens: 10_500, window: 200_000 },
+        ]);
+        expect(await contextOf("fill")).toEqual([
+          { type: "context", tokens: 180_500, window: 200_000 },
+        ]);
+        if (runtime === "codex") {
+          // Without its session log there is nothing to report.
+          expect(await contextOf("hello", {})).toEqual([]);
+        }
+      } finally {
+        await rm(home, { recursive: true, force: true });
+      }
+    });
 
     it("lists and calls the core now tool through the agentos bridge with no grants", async () => {
       const call = vi.fn();
@@ -283,3 +317,30 @@ describe.each(["claude", "codex"] as const)(
     });
   },
 );
+
+it("never follows a linked Codex sessions folder", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agentos-codex-home-"));
+  const elsewhere = await mkdtemp(join(tmpdir(), "agentos-elsewhere-"));
+  try {
+    const day = join(elsewhere, "2026", "01", "01");
+    await mkdir(day, { recursive: true });
+    const usage = { input_tokens: 1, output_tokens: 1 };
+    await writeFile(
+      join(day, "rollout-x-39d97b84-2c22-4df5-b6d1-1b4e655fbf51.jsonl"),
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: usage, model_context_window: 10 },
+        },
+      }) + "\n",
+    );
+    await symlink(elsewhere, join(home, "sessions"));
+    expect(
+      await codexContext(home, "39d97b84-2c22-4df5-b6d1-1b4e655fbf51"),
+    ).toBeUndefined();
+  } finally {
+    await rm(home, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
+  }
+});

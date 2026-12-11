@@ -3,6 +3,8 @@ import { z } from "zod";
 import { accountRecord, runtimeId, selection } from "../shared/runtimes";
 import {
   chatPage,
+  contextUsage,
+  continuationNote,
   historyCursor,
   historyHits,
   historyQuery,
@@ -14,6 +16,10 @@ import { transaction } from "../storage/migrations";
 import { credentialCue } from "./credential-cue";
 import { chatInfo, chatSummary } from "../shared/tasks";
 import { orRule } from "../tasks/storage";
+
+export const chatContinuation = z.strictObject({
+  continuation: continuationNote.nullable(),
+});
 
 export const runtimeRequest = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("runtime.list") }),
@@ -76,6 +82,27 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     sessionId: z.uuid(),
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
+    context: contextUsage.optional(),
+  }),
+  /** Compacts the chat in place: drops its native session `sessionId`
+   *  (only while it is still the chat's) and keeps the continuation note
+   *  for the next turn. */
+  z.strictObject({
+    type: z.literal("runtime.chat.compact"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+    sessionId: z.uuid(),
+    continuation: continuationNote,
+    at: z.number().int().nonnegative(),
+    /** The session ran with memory off: its note only opens another. */
+    memoryOff: z.boolean(),
+  }),
+  /** The continuation note a compaction left for the chat's next turn. */
+  z.strictObject({
+    type: z.literal("runtime.chat.continuation"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+    memoryOff: z.boolean(),
   }),
   z.strictObject({
     type: z.literal("runtime.chat.record"),
@@ -476,9 +503,56 @@ export function runtimeRepository(db: DatabaseSync) {
             req.limit + 1,
           );
         const page = rows.slice(0, req.limit).reverse();
+        const turns = page.map(({ data }) => JSON.parse(String(data)));
+        if (req.remembered)
+          return chatPage.parse({
+            turns,
+            before: rows.length > req.limit ? Number(page[0]!.rowid) : null,
+          });
+        // The compactions after this page's turns, and on the newest page
+        // how full the chat's native session is.
+        const ids = new Map(
+          page.map(({ rowid }, index) => [Number(rowid), turns[index].turnId]),
+        );
+        const compactions = page.length
+          ? db
+              .prepare(
+                `SELECT at, after_row FROM runtime_chat_compactions
+                WHERE chat_id = ? AND agent_id = ? AND after_row BETWEEN ? AND ?
+                ORDER BY after_row, at`,
+              )
+              .all(
+                req.chatId,
+                req.agentId,
+                Number(page[0]!.rowid),
+                Number(page.at(-1)!.rowid),
+              )
+              .flatMap(({ at, after_row }) => {
+                const after = ids.get(Number(after_row));
+                return after ? [{ at, after }] : [];
+              })
+          : [];
+        const session =
+          req.before === undefined
+            ? db
+                .prepare(
+                  "SELECT context_tokens, context_window FROM runtime_chat_sessions WHERE chat_id = ? AND agent_id = ?",
+                )
+                .get(req.chatId, req.agentId)
+            : undefined;
         return chatPage.parse({
-          turns: page.map(({ data }) => JSON.parse(String(data))),
+          turns,
           before: rows.length > req.limit ? Number(page[0]!.rowid) : null,
+          compactions,
+          ...(req.before === undefined && {
+            context:
+              session?.context_window != null
+                ? {
+                    tokens: session.context_tokens,
+                    window: session.context_window,
+                  }
+                : null,
+          }),
         });
       }
       case "runtime.chat.turn": {
@@ -519,11 +593,63 @@ export function runtimeRepository(db: DatabaseSync) {
         transaction(db, () => {
           recordTurn(req);
           db.prepare(
-            `INSERT INTO runtime_chat_sessions (chat_id, agent_id, binding, session_id) VALUES (?, ?, ?, ?)
-            ON CONFLICT(chat_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id`,
-          ).run(req.chatId, req.agentId, req.binding, req.sessionId);
+            `INSERT INTO runtime_chat_sessions (chat_id, agent_id, binding, session_id, context_tokens, context_window) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(chat_id) DO UPDATE SET binding = excluded.binding, session_id = excluded.session_id,
+              context_tokens = excluded.context_tokens, context_window = excluded.context_window`,
+          ).run(
+            req.chatId,
+            req.agentId,
+            req.binding,
+            req.sessionId,
+            req.context?.tokens ?? null,
+            req.context?.window ?? null,
+          );
+          // The fresh session has the continuation note now.
+          db.prepare(
+            "UPDATE runtime_chat_compactions SET continuation = NULL WHERE chat_id = ? AND agent_id = ? AND continuation IS NOT NULL AND memory_off = ?",
+          ).run(req.chatId, req.agentId, Number(!!req.turn.noMemory));
         });
         return true;
+      case "runtime.chat.compact":
+        transaction(db, () => {
+          const dropped = db
+            .prepare(
+              "DELETE FROM runtime_chat_sessions WHERE chat_id = ? AND agent_id = ? AND session_id = ?",
+            )
+            .run(req.chatId, req.agentId, req.sessionId).changes;
+          if (!Number(dropped)) throw new Error("Chat session changed");
+          // The new note covers what an unused earlier one of the same
+          // memory setting said.
+          db.prepare(
+            "UPDATE runtime_chat_compactions SET continuation = NULL WHERE chat_id = ? AND agent_id = ? AND memory_off = ?",
+          ).run(req.chatId, req.agentId, Number(req.memoryOff));
+          db.prepare(
+            `INSERT INTO runtime_chat_compactions (chat_id, agent_id, at, after_row, continuation, memory_off)
+            SELECT ?, ?, ?, max(rowid), ?, ? FROM runtime_chat_turns WHERE chat_id = ? AND agent_id = ?
+            HAVING count(*) > 0`,
+          ).run(
+            req.chatId,
+            req.agentId,
+            req.at,
+            req.continuation,
+            Number(req.memoryOff),
+            req.chatId,
+            req.agentId,
+          );
+        });
+        return true;
+      case "runtime.chat.continuation":
+        return chatContinuation.parse({
+          continuation:
+            db
+              .prepare(
+                `SELECT continuation FROM runtime_chat_compactions
+                WHERE chat_id = ? AND agent_id = ? AND continuation IS NOT NULL AND memory_off = ?
+                ORDER BY rowid DESC LIMIT 1`,
+              )
+              .get(req.chatId, req.agentId, Number(req.memoryOff))
+              ?.continuation ?? null,
+        });
       case "runtime.save":
         transaction(db, () => {
           const { id, runtime, isDefault } = req.account;

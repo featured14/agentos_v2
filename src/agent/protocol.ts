@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Recall } from "../memory/store";
-import { historyQuery, savedChatTurn } from "../shared/chat";
+import { contextUsage, historyQuery, savedChatTurn } from "../shared/chat";
 import { runtimeId, selection } from "../shared/runtimes";
 import { taskOp } from "../tasks/tools";
 
@@ -89,6 +89,12 @@ export const hostRequest = z.discriminatedUnion("type", [
     sessionId: z.uuid(),
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
+    context: contextUsage.optional(),
+  }),
+  z.strictObject({
+    type: z.literal("chat.continuation"),
+    chatId,
+    memoryOff: z.boolean(),
   }),
   z.strictObject({
     type: z.literal("chat.record"),

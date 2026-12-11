@@ -10,7 +10,13 @@ import type { MemoryService } from "../memory/service";
 import type { Recall } from "../memory/store";
 import type { ChatSettings } from "../shared/agent-protocol";
 import { historyHits, savedChatTurn, type TurnEvent } from "../shared/chat";
-import { runTurn, type SandboxPrepare, type TurnServices } from "./chat-turn";
+import { continuationNote } from "../shared/chat";
+import {
+  runCompaction,
+  runTurn,
+  type SandboxPrepare,
+  type TurnServices,
+} from "./chat-turn";
 import { launchTarget, type HostRequest } from "./protocol";
 import { chatInfo } from "../shared/tasks";
 import { RunQueue } from "./run-queue";
@@ -204,6 +210,11 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
       call({ type: "chat.save", chatId, ...write }, written, null),
     record: (write) =>
       call({ type: "chat.record", chatId, ...write }, written, null),
+    continuation: (memoryOff) =>
+      call(
+        { type: "chat.continuation", chatId, memoryOff },
+        continuationNote.nullable(),
+      ),
     launch: (choice) =>
       call({ type: "runtime.launch", ...choice }, launchTarget, 30_000),
     tasks: (op) => bus.call({ type: "task.op", chatId, op }, 20_000),
@@ -250,7 +261,8 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
             sandbox: sandboxFor(request.chat),
           };
         return { type: "ready" };
-      case "turn.start": {
+      case "turn.start":
+      case "compact.start": {
         if (!chat || turn) throw new Error("Not ready");
         const { settings } = chat;
         if (request.request.agentId !== settings.agentId)
@@ -263,26 +275,33 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
         cleanup.turnStarted();
         const events = relay(current.turnId);
         const services = servicesFor(request.request.chatId);
+        const run = {
+          agentId: settings.agentId,
+          sandbox: request.sandbox ? chat.sandbox : undefined,
+          workspaceRoot: settings.workspaceRoot,
+          signal: current.abort.signal,
+          emit: events.emit,
+        };
+        let note: Awaited<ReturnType<typeof runCompaction>>;
         try {
           await cleanup.ready();
-          await runTurn({
-            agentId: settings.agentId,
-            request: request.request,
-            services: settings.memory
-              ? services
-              : { ...services, memory: undefined },
-            sandbox: request.sandbox ? chat.sandbox : undefined,
-            workspaceRoot: settings.workspaceRoot,
-            toolHelper: settings.toolHelper,
-            signal: current.abort.signal,
-            emit: events.emit,
-          });
+          if (request.type === "compact.start")
+            note = await runCompaction({ ...run, services });
+          else
+            await runTurn({
+              ...run,
+              request: request.request,
+              services: settings.memory
+                ? services
+                : { ...services, memory: undefined },
+              toolHelper: settings.toolHelper,
+            });
         } finally {
           events.flush();
           await cleanup.turnEnded();
           turn = undefined;
         }
-        return { type: "turn.done" };
+        return note ? { type: "compaction", ...note } : { type: "turn.done" };
       }
       case "title": {
         if (!chat || titling) return { type: "title", title: null };

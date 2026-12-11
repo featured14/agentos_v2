@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { chatRequest, turnEvent } from "./chat";
+import { chatRequest, compactionNote, turnEvent } from "./chat";
 
 export const runSettings = z.strictObject({
   concurrent: z.number().int().min(1).max(16),
@@ -67,6 +67,12 @@ export const agentRequest = z.discriminatedUnion("type", [
     /** Whether the kernel's Seatbelt check passed. */
     sandbox: z.boolean(),
   }),
+  /** Compacts a chat (see runCompaction); events go out as turn `turnId`. */
+  z.strictObject({
+    type: z.literal("compact.start"),
+    request: chatRequest.pick({ agentId: true, chatId: true, turnId: true }),
+    sandbox: z.boolean(),
+  }),
   z.strictObject({ type: z.literal("turn.cancel"), turnId: z.uuid() }),
   /** A one-shot chat title: the kernel picks the account and hands over its
    *  launch target; the host runs the CLI under Seatbelt and parses it. */
@@ -93,6 +99,8 @@ export const agentReply = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("echo"), text: z.string().max(4096) }),
   z.strictObject({ type: z.literal("stopped"), found: z.boolean() }),
   z.strictObject({ type: z.literal("turn.done") }),
+  /** A compaction's note; the kernel then swaps the chat's session. */
+  compactionNote.extend({ type: z.literal("compaction") }),
   z.strictObject({
     type: z.literal("title"),
     title: z.string().max(120).nullable(),
