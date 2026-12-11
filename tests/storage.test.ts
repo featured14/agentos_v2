@@ -448,13 +448,18 @@ describe("storage worker bus", () => {
           sessionId,
           continuation: "Note",
           at: 500,
+          memoryOff: false,
         });
       // Only the chat's current session.
       await expect(compact(randomUUID())).rejects.toThrow();
       await compact(old);
       expect(await storage.chatSession(agentId, chatId, "binding")).toBeNull();
-      expect(await storage.chatContinuation(agentId, chatId)).toEqual({
+      expect(await storage.chatContinuation(agentId, chatId, false)).toEqual({
         continuation: "Note",
+      });
+      // A memory-on note never opens a memory-off session (nor the reverse).
+      expect(await storage.chatContinuation(agentId, chatId, true)).toEqual({
+        continuation: null,
       });
       // Same chat, every turn kept; the divider follows the last one.
       expect(await storage.chatPage(agentId, chatId, { limit: 50 })).toEqual({
@@ -466,7 +471,7 @@ describe("storage worker bus", () => {
       // The fresh session's first saved turn has the note: it is cleared.
       const fresh = randomUUID();
       await save(second, fresh);
-      expect(await storage.chatContinuation(agentId, chatId)).toEqual({
+      expect(await storage.chatContinuation(agentId, chatId, false)).toEqual({
         continuation: null,
       });
       expect(await storage.chatSession(agentId, chatId, "binding")).toBe(fresh);
@@ -486,7 +491,9 @@ describe("storage worker bus", () => {
         compactions: [{ at: 500, after: first.turnId }],
       });
       // Other agents see nothing of it.
-      expect(await storage.chatContinuation(randomUUID(), chatId)).toEqual({
+      expect(
+        await storage.chatContinuation(randomUUID(), chatId, false),
+      ).toEqual({
         continuation: null,
       });
     } finally {

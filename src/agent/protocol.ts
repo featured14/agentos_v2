@@ -100,8 +100,13 @@ export const hostRequest = z.discriminatedUnion("type", [
     sessionId: z.uuid(),
     continuation: continuationNote,
     at: z.number().int().nonnegative(),
+    memoryOff: z.boolean(),
   }),
-  z.strictObject({ type: z.literal("chat.continuation"), chatId }),
+  z.strictObject({
+    type: z.literal("chat.continuation"),
+    chatId,
+    memoryOff: z.boolean(),
+  }),
   z.strictObject({
     type: z.literal("chat.record"),
     chatId,

@@ -108,7 +108,8 @@ export const runtimeSchema: Schema = {
   `,
     // Compaction in place: the chat keeps its turns; its native session is
     // dropped and the next turn starts a fresh one from the continuation
-    // note (cleared once that turn is saved). after_row is the chat's newest
+    // note (cleared once that turn is saved). A note from a memory-off
+    // session only opens another memory-off one. after_row is the chat's newest
     // turn when it was compacted. Sessions remember their last context use.
     `
     CREATE TABLE runtime_chat_compactions (
@@ -117,6 +118,7 @@ export const runtimeSchema: Schema = {
       at INTEGER NOT NULL,
       after_row INTEGER NOT NULL,
       continuation TEXT,
+      memory_off INTEGER NOT NULL CHECK (memory_off IN (0, 1)),
       FOREIGN KEY (chat_id, agent_id) REFERENCES runtime_chats(id, agent_id) ON DELETE CASCADE
     ) STRICT;
     CREATE INDEX runtime_chat_compactions_chat ON runtime_chat_compactions(chat_id, after_row);

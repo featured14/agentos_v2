@@ -107,11 +107,12 @@ user picks Compact conversation in the chat menu, the kernel sends
 `compact.start` to the agent host. The host resumes the chat's session with a
 request for a continuation note (no recall, persona or AgentOS tools;
 Claude runs it without tools, and every granted folder is read-only for it
-whatever the agent's grants), then
+whatever the agent's grants; any tool use stops it), then
 `runtime.chat.compact` drops that session and stores the note with a
 compaction marker after the chat's newest turn, in one transaction. The next
 turn starts a fresh native session whose first prompt carries the note; saving
-that turn clears it. Every runtime compacts this same way, since their own
+that turn clears it. A note from a memory-off session only opens another
+memory-off session. Every runtime compacts this same way, since their own
 compaction commands are not all available to one-shot turns. The chat shows a
 "Conversation compacted" divider at each marker and refuses messages while a
 compaction runs.

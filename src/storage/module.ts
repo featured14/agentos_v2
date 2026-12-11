@@ -136,9 +136,9 @@ export function loadStorage(workerPath: string, databasePath: string) {
     chatSession: (agentId: string, chatId: string, binding: string) =>
       call({ type: "runtime.chat.get", agentId, chatId, binding }, chatSession),
     /** The continuation note a compaction left for the chat's next turn. */
-    chatContinuation: (agentId: string, chatId: string) =>
+    chatContinuation: (agentId: string, chatId: string, memoryOff: boolean) =>
       call(
-        { type: "runtime.chat.continuation", agentId, chatId },
+        { type: "runtime.chat.continuation", agentId, chatId, memoryOff },
         chatContinuation,
       ),
     chats: {

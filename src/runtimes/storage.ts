@@ -95,12 +95,15 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     sessionId: z.uuid(),
     continuation: continuationNote,
     at: z.number().int().nonnegative(),
+    /** The session ran with memory off: its note only opens another. */
+    memoryOff: z.boolean(),
   }),
   /** The continuation note a compaction left for the chat's next turn. */
   z.strictObject({
     type: z.literal("runtime.chat.continuation"),
     agentId: z.uuid(),
     chatId: z.uuid(),
+    memoryOff: z.boolean(),
   }),
   z.strictObject({
     type: z.literal("runtime.chat.record"),
@@ -604,8 +607,8 @@ export function runtimeRepository(db: DatabaseSync) {
           );
           // The fresh session has the continuation note now.
           db.prepare(
-            "UPDATE runtime_chat_compactions SET continuation = NULL WHERE chat_id = ? AND agent_id = ? AND continuation IS NOT NULL",
-          ).run(req.chatId, req.agentId);
+            "UPDATE runtime_chat_compactions SET continuation = NULL WHERE chat_id = ? AND agent_id = ? AND continuation IS NOT NULL AND memory_off = ?",
+          ).run(req.chatId, req.agentId, Number(!!req.turn.noMemory));
         });
         return true;
       case "runtime.chat.compact":
@@ -616,19 +619,21 @@ export function runtimeRepository(db: DatabaseSync) {
             )
             .run(req.chatId, req.agentId, req.sessionId).changes;
           if (!Number(dropped)) throw new Error("Chat session changed");
-          // The new note covers what an unused earlier one said.
+          // The new note covers what an unused earlier one of the same
+          // memory setting said.
           db.prepare(
-            "UPDATE runtime_chat_compactions SET continuation = NULL WHERE chat_id = ? AND agent_id = ?",
-          ).run(req.chatId, req.agentId);
+            "UPDATE runtime_chat_compactions SET continuation = NULL WHERE chat_id = ? AND agent_id = ? AND memory_off = ?",
+          ).run(req.chatId, req.agentId, Number(req.memoryOff));
           db.prepare(
-            `INSERT INTO runtime_chat_compactions (chat_id, agent_id, at, after_row, continuation)
-            SELECT ?, ?, ?, max(rowid), ? FROM runtime_chat_turns WHERE chat_id = ? AND agent_id = ?
+            `INSERT INTO runtime_chat_compactions (chat_id, agent_id, at, after_row, continuation, memory_off)
+            SELECT ?, ?, ?, max(rowid), ?, ? FROM runtime_chat_turns WHERE chat_id = ? AND agent_id = ?
             HAVING count(*) > 0`,
           ).run(
             req.chatId,
             req.agentId,
             req.at,
             req.continuation,
+            Number(req.memoryOff),
             req.chatId,
             req.agentId,
           );
@@ -640,10 +645,11 @@ export function runtimeRepository(db: DatabaseSync) {
             db
               .prepare(
                 `SELECT continuation FROM runtime_chat_compactions
-                WHERE chat_id = ? AND agent_id = ? AND continuation IS NOT NULL
+                WHERE chat_id = ? AND agent_id = ? AND continuation IS NOT NULL AND memory_off = ?
                 ORDER BY rowid DESC LIMIT 1`,
               )
-              .get(req.chatId, req.agentId)?.continuation ?? null,
+              .get(req.chatId, req.agentId, Number(req.memoryOff))
+              ?.continuation ?? null,
         });
       case "runtime.save":
         transaction(db, () => {

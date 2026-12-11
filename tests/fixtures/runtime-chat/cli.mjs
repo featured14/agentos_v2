@@ -225,6 +225,28 @@ const plain = fullPrompt.startsWith("This conversation is being compacted")
       ? "Continued from the note."
       : "No note."
     : undefined;
+// A summary turn that reaches for a tool instead (and then keeps running).
+if (
+  process.env.AGENTOS_FIXTURE_COMPACT_TOOL === "1" &&
+  fullPrompt.startsWith("This conversation is being compacted")
+) {
+  if (claude)
+    send({
+      type: "stream_event",
+      event: {
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "tool_use", id: "tool", name: "Bash" },
+      },
+    });
+  else
+    send({
+      type: "item.started",
+      item: { type: "command_execution", id: "tool", status: "in_progress" },
+    });
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
 if (plain !== undefined) {
   if (claude) claudeResult(plain);
   else {

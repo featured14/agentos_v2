@@ -212,8 +212,11 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
       call({ type: "chat.record", chatId, ...write }, written, null),
     compact: (write) =>
       call({ type: "chat.compact", chatId, ...write }, written, null),
-    continuation: () =>
-      call({ type: "chat.continuation", chatId }, continuationNote.nullable()),
+    continuation: (memoryOff) =>
+      call(
+        { type: "chat.continuation", chatId, memoryOff },
+        continuationNote.nullable(),
+      ),
     launch: (choice) =>
       call({ type: "runtime.launch", ...choice }, launchTarget, 30_000),
     tasks: (op) => bus.call({ type: "task.op", chatId, op }, 20_000),

@@ -223,11 +223,17 @@ export function agentServices({
           sessionId: request.sessionId,
           continuation: request.continuation,
           at: request.at,
+          memoryOff: request.memoryOff,
         });
       case "chat.continuation":
         await scope(request.chatId);
-        return (await storage.chatContinuation(agentId, request.chatId))
-          .continuation;
+        return (
+          await storage.chatContinuation(
+            agentId,
+            request.chatId,
+            request.memoryOff,
+          )
+        ).continuation;
       case "chat.record":
         await scope(request.chatId);
         return storage.runtimes.write({

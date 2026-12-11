@@ -1050,6 +1050,7 @@ it.each(["claude", "codex"] as const)(
         sessionId: native,
         continuation: "Continuation note: the user said hello.",
         at: (done as { at: number }).at,
+        memoryOff: false,
       });
       k.frame.send.mockClear();
 
