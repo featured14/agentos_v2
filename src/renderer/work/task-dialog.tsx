@@ -185,7 +185,16 @@ export function WontDoDialog({
   done(next: TaskDetail): void;
 }) {
   return (
-    <Modal title="Move to Won’t Do?" kicker={task.title} close={cancel}>
+    <Modal
+      title="Move to Won’t Do?"
+      kicker={
+        // The kicker style is for system labels; a task title stays as typed.
+        <span className="text-xs font-normal tracking-normal normal-case">
+          {task.title}
+        </span>
+      }
+      close={cancel}
+    >
       <WontDoForm agentId={agentId} task={task} cancel={cancel} done={done} />
     </Modal>
   );
@@ -389,7 +398,9 @@ export function TaskDialog({
             </div>
             <div className="flex flex-col gap-1">
               <dt className="text-xs text-muted-foreground">Created</dt>
-              <dd>{dateText.format(task.createdAt)}</dd>
+              <dd className="tabular-nums">
+                {dateText.format(task.createdAt)}
+              </dd>
             </div>
           </dl>
           {!readOnly && task.status === "idea" && (
@@ -503,7 +514,7 @@ export function TaskDialog({
             className="flex flex-col gap-3 border-t pt-4"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="font-medium">
+              <h3 className="text-[13.5px] tracking-[-0.005em]">
                 Activity · {task.thread.length}{" "}
                 {task.thread.length === 1 ? "comment" : "comments"},{" "}
                 {task.history.length} status{" "}
@@ -526,14 +537,17 @@ export function TaskDialog({
                         <strong className="font-semibold text-foreground">
                           {authorName(item.entry.author, agent.name)}
                         </strong>
-                        <time dateTime={new Date(item.at).toISOString()}>
+                        <time
+                          dateTime={new Date(item.at).toISOString()}
+                          className="tabular-nums"
+                        >
                           {dateTimeText.format(item.at)}
                         </time>
                         {item.entry.kind === "wont_do_reason" && (
                           <StatusBadge status="wont_do" />
                         )}
                       </p>
-                      <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      <p className="font-read text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
                         {item.entry.body}
                       </p>
                     </li>
@@ -551,12 +565,15 @@ export function TaskDialog({
                         <StatusBadge status={item.entry.from} />
                         <ArrowRight aria-label="to" className="size-3" />
                         <StatusBadge status={item.entry.to} />
-                        <time dateTime={new Date(item.at).toISOString()}>
+                        <time
+                          dateTime={new Date(item.at).toISOString()}
+                          className="tabular-nums"
+                        >
                           {dateTimeText.format(item.at)}
                         </time>
                       </p>
                       {item.entry.reason && (
-                        <p className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+                        <p className="font-read text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
                           {item.entry.reason}
                         </p>
                       )}

@@ -69,7 +69,9 @@ export function ReplyTrace({
         >
           <ChevronRight className="text-muted-foreground" />
           <strong className="font-semibold">Trace</strong>
-          <span className="text-muted-foreground">{parts.join(" · ")}</span>
+          <span className="text-muted-foreground tabular-nums">
+            {parts.join(" · ")}
+          </span>
           {running && (
             <span
               data-elapsed={elapsed}

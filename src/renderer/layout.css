@@ -12,8 +12,8 @@
     font-size: 12px;
   }
   .eyebrow {
-    font: 600 12px/1.35 var(--font-mono);
-    letter-spacing: 0.085em;
+    font: 600 11px/1.35 var(--font-sans);
+    letter-spacing: 0.06em;
     text-transform: uppercase;
     color: var(--muted-foreground);
   }

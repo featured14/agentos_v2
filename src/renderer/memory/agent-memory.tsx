@@ -85,7 +85,7 @@ function Profile({
         </form>
       ) : (
         <>
-          <p className="text-sm whitespace-pre-wrap">
+          <p className="font-read text-sm whitespace-pre-wrap">
             {value || (
               <span className="text-muted-foreground">No profile yet.</span>
             )}

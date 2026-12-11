@@ -191,11 +191,11 @@ function CardBody({
     <>
       <span className="flex w-full items-center gap-2">
         <PriorityBadge priority={task.priority} />
-        <span className="ml-auto text-xs text-muted-foreground">
+        <span className="ml-auto text-xs text-muted-foreground tabular-nums">
           #{task.number}
         </span>
       </span>
-      <strong className="w-full text-sm font-medium [overflow-wrap:anywhere]">
+      <strong className="w-full text-sm font-medium tracking-[-0.01em] [overflow-wrap:anywhere]">
         {task.title}
       </strong>
       <span className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -371,11 +371,14 @@ function Board({
                 </span>
                 <h3
                   id={`lane-${status}`}
-                  className={cn("font-medium", statusTone[status].text)}
+                  className={cn(
+                    "text-[13.5px] tracking-[-0.005em]",
+                    statusTone[status].text,
+                  )}
                 >
                   {statusLabels[status]}
                 </h3>
-                <span className="text-xs text-muted-foreground">
+                <span className="text-xs font-medium text-muted-foreground tabular-nums">
                   {lane.length}
                 </span>
                 {status === "idea" && (

@@ -397,7 +397,7 @@ export function MemoryDetail({
         <EditForm memory={memory} done={finish("Saved a new revision.")} />
       ) : (
         <>
-          <p className="text-sm leading-6 whitespace-pre-wrap">
+          <p className="font-read text-sm leading-6 whitespace-pre-wrap">
             {memory.content}
           </p>
           {memory.why && (
