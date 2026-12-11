@@ -99,5 +99,12 @@ export const runtimeSchema: Schema = {
     DROP TABLE runtime_chat_sessions;
     ALTER TABLE runtime_chat_sessions_v5 RENAME TO runtime_chat_sessions;
   `,
+    // When the user last saw each chat: replies saved after it are unread.
+    // Existing chats count as seen. NULL (rows written outside the app's
+    // create path) means nothing is unread.
+    `
+    ALTER TABLE runtime_chats ADD COLUMN read_at INTEGER;
+    UPDATE runtime_chats SET read_at = CAST(unixepoch('subsec') * 1000 AS INTEGER);
+  `,
   ],
 };

@@ -17,6 +17,7 @@ import {
 import { taskReplies, type TaskRequest } from "../tasks/storage";
 import { chatInfo } from "../shared/tasks";
 import {
+  chatChanged,
   chatCreated,
   chatList,
   chatSession,
@@ -24,6 +25,7 @@ import {
   chatTurn,
   runtimeList,
   runtimeWrite,
+  unreadCount,
   type RuntimeRequest,
 } from "../runtimes/storage";
 
@@ -71,6 +73,10 @@ export function loadStorage(workerPath: string, databasePath: string) {
               | "runtime.chat.list"
               | "runtime.chat.create"
               | "runtime.chat.info"
+              | "runtime.chat.rename"
+              | "runtime.chat.discard"
+              | "runtime.chat.read"
+              | "runtime.chat.unread"
               | "runtime.chat.ofTurn"
               | "runtime.chat.page"
               | "runtime.chat.turn"
@@ -150,6 +156,40 @@ export function loadStorage(workerPath: string, databasePath: string) {
         ),
       info: (agentId: string, chatId: string) =>
         call({ type: "runtime.chat.info", agentId, chatId }, chatInfo),
+      /** Retitles a chat; with `ifTitle`, only while it has that title. */
+      rename: (
+        agentId: string,
+        chatId: string,
+        title: string,
+        ifTitle?: string,
+      ) =>
+        call(
+          {
+            type: "runtime.chat.rename",
+            agentId,
+            chatId,
+            title,
+            ...(ifTitle !== undefined && { ifTitle }),
+          },
+          chatChanged,
+          null,
+        ),
+      /** Removes a chat without messages (never the agent's only chat). */
+      discard: (agentId: string, chatId: string) =>
+        call(
+          { type: "runtime.chat.discard", agentId, chatId },
+          chatChanged,
+          null,
+        ),
+      read: (agentId: string, chatId: string) =>
+        call(
+          { type: "runtime.chat.read", agentId, chatId, now: Date.now() },
+          chatChanged,
+          null,
+        ),
+      /** Unread replies in the agent's chats of active projects. */
+      unread: (agentId: string) =>
+        call({ type: "runtime.chat.unread", agentId }, unreadCount),
       /** The chat of one of the agent's turns, or null. */
       ofTurn: (agentId: string, turnId: string) =>
         call({ type: "runtime.chat.ofTurn", agentId, turnId }, chatSession),

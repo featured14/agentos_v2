@@ -72,6 +72,12 @@ export function installChatIpc(
   /** Whether the Seatbelt check passed. Otherwise turns fail closed. */
   sandbox: () => boolean = () => false,
   sender?: WebContents,
+  hooks: {
+    /** The first message of an untitled chat was accepted. */
+    firstMessage?(agentId: string, chatId: string, prompt: string): void;
+    /** A turn ended: its reply, if any, is saved. */
+    settled?(agentId: string): void;
+  } = {},
 ) {
   type Active = ChatRequest & {
     sentAt: number;
@@ -170,6 +176,8 @@ export function installChatIpc(
     const scope = await storage.chats.info(agentId, chatId);
     if (!scope || scope.project.archivedAt !== null) throw new Error(busy);
     if (active.has(agentId) || held.has(agentId)) throw new Error(busy);
+    if (!scope.chat.title && !request.retryId)
+      hooks.firstMessage?.(agentId, chatId, request.prompt);
     const turn: Active = {
       ...request,
       sentAt: Date.now(),
@@ -258,6 +266,7 @@ export function installChatIpc(
       await work;
     } finally {
       active.delete(agentId);
+      hooks.settled?.(agentId);
     }
   });
   ipcMain.handle(channels.chatInterrupt, (event, ...args: unknown[]) => {

@@ -141,7 +141,14 @@ function kernel({
         if (chatId !== chatFor(agentId)) return null;
         const projectId = generals.get(agentId)!;
         return {
-          chat: { id: chatId, projectId, title: "", createdAt: 1, lastAt: 1 },
+          chat: {
+            id: chatId,
+            projectId,
+            title: "",
+            createdAt: 1,
+            lastAt: 1,
+            unread: 0,
+          },
           project: {
             id: projectId,
             name: "General",

@@ -71,6 +71,8 @@ export const chatSummary = z.strictObject({
   createdAt: z.number().int(),
   /** When the newest turn was sent, or the creation time. */
   lastAt: z.number().int(),
+  /** Replies saved since the user last saw the chat. */
+  unread: z.number().int().nonnegative(),
 });
 export type ChatSummary = z.infer<typeof chatSummary>;
 /** A chat with its project, or null when it is not the agent's. */
@@ -209,6 +211,26 @@ export const workRequest = z.discriminatedUnion("kind", [
     title: z.string().trim().max(120).optional(),
   }),
   z.strictObject({
+    kind: z.literal("chatRename"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+    title: z.string().trim().min(1).max(120),
+  }),
+  /** Removes a chat the user left without sending a message. */
+  z.strictObject({
+    kind: z.literal("chatDiscard"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+  }),
+  /** The user saw the chat's replies. */
+  z.strictObject({
+    kind: z.literal("chatRead"),
+    agentId: z.uuid(),
+    chatId: z.uuid(),
+  }),
+  /** Unread replies in the agent's active projects. */
+  z.strictObject({ kind: z.literal("unread"), agentId: z.uuid() }),
+  z.strictObject({
     kind: z.literal("board"),
     agentId: z.uuid(),
     filters: taskFilters,
@@ -250,6 +272,10 @@ export type WorkResponse = {
   chats: ChatSummary[];
   turnChat: string | null;
   chatCreate: ChatSummary;
+  chatRename: boolean;
+  chatDiscard: boolean;
+  chatRead: boolean;
+  unread: number;
   board: Task[];
   archive: ArchivePage;
   task: TaskDetail | null;

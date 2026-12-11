@@ -222,6 +222,27 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
       const env = await provider.chatEnvironment(account);
       return env && { bin: detected.path, env };
     },
+    /**
+     * A chat title from the user's own Claude account: the default
+     * connected one, else another connected one, never a work (Team or
+     * Enterprise) account. Undefined when none can make it.
+     */
+    async chatTitle(message: string) {
+      if (closed || !provider.title) return undefined;
+      const current = await state();
+      const bin = current.detection.claude;
+      if (!bin?.version) return undefined;
+      const account = connectedAccounts(current)
+        .filter(
+          (a) =>
+            a.runtime === "claude" &&
+            a.plan !== "team" &&
+            a.plan !== "enterprise",
+        )
+        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
+      if (!account) return undefined;
+      return provider.title(account, bin.path, message);
+    },
     async eligible(choice: Binding) {
       return eligible(await state(), choice);
     },

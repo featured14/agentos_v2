@@ -5,6 +5,7 @@ import { registryReplies, registryRequest } from "../agent-registry/protocol";
 import { taskReplies, taskRequest } from "../tasks/storage";
 import { chatInfo } from "../shared/tasks";
 import {
+  chatChanged,
   chatCreated,
   chatList,
   chatSession,
@@ -13,6 +14,7 @@ import {
   runtimeRequest,
   runtimeList,
   runtimeWrite,
+  unreadCount,
 } from "../runtimes/storage";
 
 export const storageRequest = z.union([
@@ -37,6 +39,8 @@ export const storageReply = z.union([
   chatList,
   chatCreated,
   chatInfo,
+  chatChanged,
+  unreadCount,
   ...Object.values(taskReplies),
   z.null(),
 ]);

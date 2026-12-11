@@ -10,6 +10,7 @@ import type {
 import { checkClaude, loginClaude } from "./claude";
 import { checkCodex, loginCodex } from "./codex";
 import type { Credentials } from "./credentials";
+import { claudeTitle } from "./titles";
 
 export type Profile = Pick<Account, "id" | "runtime">;
 export type Checked = Pick<Account, "identity" | "plan" | "status"> & {
@@ -25,6 +26,14 @@ export interface RuntimeProvider {
   signIn(profile: Profile, bin: string, login: Login): Promise<Checked>;
   check(profile: Profile, bin: string, signal?: AbortSignal): Promise<Checked>;
   chatEnvironment?(profile: Profile): Promise<NodeJS.ProcessEnv | undefined>;
+  /** A short chat title for a first message, from a Claude account's small
+   *  model; undefined when it cannot be made. */
+  title?(
+    profile: Profile,
+    bin: string,
+    message: string,
+    signal?: AbortSignal,
+  ): Promise<string | undefined>;
   clear(profile: Profile): Promise<void>;
 }
 export function provider(
@@ -94,6 +103,17 @@ export function provider(
       const token = await credentials.read(opts.cwd);
       if (!token) return undefined;
       return { ...opts.env, CLAUDE_CODE_OAUTH_TOKEN: token };
+    },
+    async title(profile, bin, message, signal) {
+      if (profile.runtime !== "claude") return undefined;
+      const opts = await options(profile, signal);
+      const token = await credentials.read(opts.cwd);
+      if (!token) return undefined;
+      return claudeTitle(
+        bin,
+        { ...opts, env: { ...opts.env, CLAUDE_CODE_OAUTH_TOKEN: token } },
+        message,
+      );
     },
     async clear(profile) {
       await rm(home(profile), { recursive: true, force: true });

@@ -27,6 +27,8 @@ export function installWorkIpc(
   storage: Storage,
   ready: () => boolean,
   sender?: WebContents,
+  /** The chat of the agent's running turn, if one runs. */
+  turnChat: (agentId: string) => string | undefined = () => undefined,
 ) {
   /** Tells the window an agent's board or projects changed. */
   function changed(agentId: string) {
@@ -74,6 +76,16 @@ export function installWorkIpc(
           request.projectId,
           request.title ?? "",
         );
+      case "chatRename":
+        return storage.chats.rename(agentId, request.chatId, request.title);
+      case "chatDiscard":
+        // Never while its first message is on its way.
+        if (turnChat(agentId) === request.chatId) return false;
+        return storage.chats.discard(agentId, request.chatId);
+      case "chatRead":
+        return storage.chats.read(agentId, request.chatId);
+      case "unread":
+        return storage.chats.unread(agentId);
       case "board":
         return storage.tasks({
           type: "task.board",
@@ -129,6 +141,7 @@ export function installWorkIpc(
     "projects",
     "chats",
     "turnChat",
+    "unread",
     "board",
     "archive",
     "task",

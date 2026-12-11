@@ -1,0 +1,335 @@
+import { randomUUID } from "node:crypto";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentRegistrySchema } from "../src/agent-registry/migrations";
+import { chatTitler } from "../src/main/chat-titles";
+import { runtimeSchema } from "../src/runtimes/migrations";
+import { claudeTitle, cleanTitle, titleModel } from "../src/runtimes/titles";
+import type { SavedChatTurn } from "../src/shared/chat";
+import { migrate } from "../src/storage/migrations";
+import { loadStorage } from "../src/storage/module";
+import { projectsSchema } from "../src/tasks/migrations";
+
+let root: string;
+let path: string;
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "agentos-chat-nav-"));
+  path = join(root, "agentos.db");
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+type Storage = ReturnType<typeof open>;
+const open = () => loadStorage(resolve("out/storage/worker.js"), path);
+
+async function withStorage<T>(run: (storage: Storage) => Promise<T>) {
+  const storage = open();
+  await storage.start();
+  try {
+    return await run(storage);
+  } finally {
+    await storage.stop();
+  }
+}
+
+async function addAgent(storage: Storage) {
+  const agentId = randomUUID();
+  await storage.registry.create({
+    author: "owner",
+    reason: "initial",
+    agentId,
+    revisionId: randomUUID(),
+    definition: { name: "Agent", kind: "main", keychainRef: randomUUID() },
+  });
+  const [general] = await storage.tasks({ type: "project.list", agentId });
+  return { agentId, general: general!.id };
+}
+
+function ok<T>(value: T | { error: string }): T {
+  if (value && typeof value === "object" && "error" in value)
+    throw new Error(value.error);
+  return value as T;
+}
+
+const turn = (repliedAt: number, prompt = "Hello"): SavedChatTurn => ({
+  turnId: randomUUID(),
+  prompt,
+  text: "Reply",
+  sentAt: repliedAt - 1,
+  repliedAt,
+  activities: [],
+});
+const record = (
+  storage: Storage,
+  agentId: string,
+  chatId: string,
+  saved: SavedChatTurn,
+) =>
+  storage.runtimes.write({
+    type: "runtime.chat.record",
+    agentId,
+    chatId,
+    turn: saved,
+  });
+const unreadOf = async (storage: Storage, agentId: string, chatId: string) =>
+  (await storage.chats.list(agentId)).find((chat) => chat.id === chatId)
+    ?.unread;
+
+describe("unread replies", () => {
+  it("counts replies saved after the chat was seen, per chat and per agent, until read", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const chatId = randomUUID();
+      ok(await storage.chats.create(agentId, chatId, general));
+      expect(await unreadOf(storage, agentId, chatId)).toBe(0);
+      const later = Date.now() + 60_000;
+      await record(storage, agentId, chatId, turn(later));
+      await record(storage, agentId, chatId, turn(later + 1));
+      expect(await unreadOf(storage, agentId, chatId)).toBe(2);
+      expect(await storage.chats.unread(agentId)).toBe(2);
+      // Read even when the saved reply carries a later clock than now.
+      expect(await storage.chats.read(agentId, chatId)).toBe(true);
+      expect(await unreadOf(storage, agentId, chatId)).toBe(0);
+      expect(await storage.chats.unread(agentId)).toBe(0);
+      // Another agent cannot read this agent's chat.
+      const other = await addAgent(storage);
+      await record(storage, agentId, chatId, turn(later + 10));
+      expect(await storage.chats.read(other.agentId, chatId)).toBe(false);
+      expect(await unreadOf(storage, agentId, chatId)).toBe(1);
+      expect(await storage.chats.unread(other.agentId)).toBe(0);
+    });
+  });
+
+  it("leaves archived projects out of the agent's count", async () => {
+    await withStorage(async (storage) => {
+      const { agentId } = await addAgent(storage);
+      const project = ok(
+        await storage.tasks({
+          type: "project.create",
+          agentId,
+          projectId: randomUUID(),
+          name: "Launch",
+        }),
+      );
+      const chatId = randomUUID();
+      ok(await storage.chats.create(agentId, chatId, project.id));
+      await record(storage, agentId, chatId, turn(Date.now() + 60_000));
+      expect(await storage.chats.unread(agentId)).toBe(1);
+      ok(
+        await storage.tasks({
+          type: "project.archive",
+          agentId,
+          projectId: project.id,
+          actor: "user",
+          changes: [],
+          now: Date.now(),
+        }),
+      );
+      expect(await storage.chats.unread(agentId)).toBe(0);
+      expect(await unreadOf(storage, agentId, chatId)).toBe(1);
+    });
+  });
+
+  it("marks chats of an older database seen when migrating", async () => {
+    const agentId = randomUUID();
+    const chatId = randomUUID();
+    const old = new DatabaseSync(path);
+    try {
+      migrate(
+        old,
+        [
+          agentRegistrySchema,
+          projectsSchema,
+          {
+            ...runtimeSchema,
+            migrations: runtimeSchema.migrations.slice(0, 5),
+          },
+        ],
+        join(root, "storage-backups"),
+      );
+      old.prepare("INSERT INTO agents (id) VALUES (?)").run(agentId);
+      old
+        .prepare(
+          "INSERT INTO runtime_chats (id, agent_id, project_id, title, created_at) SELECT ?, agent_id, id, 'Old', 0 FROM projects WHERE agent_id = ?",
+        )
+        .run(chatId, agentId);
+      const saved = turn(Date.now() - 1000);
+      old
+        .prepare(
+          "INSERT INTO runtime_chat_turns (turn_id, agent_id, data, chat_id) VALUES (?, ?, ?, ?)",
+        )
+        .run(saved.turnId, agentId, JSON.stringify(saved), chatId);
+    } finally {
+      old.close();
+    }
+    await withStorage(async (storage) => {
+      expect(await unreadOf(storage, agentId, chatId)).toBe(0);
+      expect(await storage.chats.unread(agentId)).toBe(0);
+    });
+  });
+});
+
+describe("chat titles and discarding", () => {
+  it("renames only while the expected title is still there", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const chatId = randomUUID();
+      ok(await storage.chats.create(agentId, chatId, general));
+      expect(await storage.chats.rename(agentId, chatId, "Draft", "")).toBe(
+        true,
+      );
+      expect(await storage.chats.rename(agentId, chatId, "Mine")).toBe(true);
+      // An automatic title never replaces the user's.
+      expect(
+        await storage.chats.rename(agentId, chatId, "Generated", "Draft"),
+      ).toBe(false);
+      expect((await storage.chats.list(agentId))[0]!.title).toBe("Mine");
+      const other = await addAgent(storage);
+      expect(await storage.chats.rename(other.agentId, chatId, "X")).toBe(
+        false,
+      );
+    });
+  });
+
+  it("removes only a chat without messages that is not the agent's only chat", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const only = randomUUID();
+      ok(await storage.chats.create(agentId, only, general));
+      expect(await storage.chats.discard(agentId, only)).toBe(false);
+      const empty = randomUUID();
+      ok(await storage.chats.create(agentId, empty, general));
+      const used = randomUUID();
+      ok(await storage.chats.create(agentId, used, general));
+      await record(storage, agentId, used, turn(Date.now()));
+      expect(await storage.chats.discard(agentId, used)).toBe(false);
+      const other = await addAgent(storage);
+      expect(await storage.chats.discard(other.agentId, empty)).toBe(false);
+      expect(await storage.chats.discard(agentId, empty)).toBe(true);
+      expect(
+        (await storage.chats.list(agentId)).map(({ id }) => id).sort(),
+      ).toEqual([only, used].sort());
+    });
+  });
+});
+
+describe("cleanTitle", () => {
+  it.each([
+    ['Title: "Launch plan review."', "Launch plan review"],
+    ["**Quarterly budget** draft!!", "Quarterly budget draft"],
+    ["  \n'Node.js upgrade path'\nExtra line", "Node.js upgrade path"],
+    ["One two three four five six", "One two three four"],
+    ["C++ build errors?", "C++ build errors"],
+    ["Rename snake_case fields", "Rename snake_case fields"],
+    ["Don't panic — deploy", "Don't panic deploy"],
+    ["   ", undefined],
+    ["!!! ...", undefined],
+  ])("cleans %j", (raw, expected) => {
+    expect(cleanTitle(raw)).toBe(expected);
+  });
+});
+
+describe("claudeTitle", () => {
+  function fakeCli(script: string) {
+    const bin = join(root, "claude");
+    writeFileSync(bin, `#!/usr/bin/env node\n${script}`);
+    chmodSync(bin, 0o755);
+    return bin;
+  }
+  const opts = () => ({
+    cwd: root,
+    env: { PATH: process.env.PATH, ARGS: join(root, "args.json") },
+  });
+
+  it("asks the small model with no tools and the message on stdin, and cleans its answer", async () => {
+    const bin = fakeCli(`
+      const fs = require("node:fs");
+      let input = "";
+      process.stdin.on("data", (chunk) => (input += chunk));
+      process.stdin.on("end", () => {
+        fs.writeFileSync(process.env.ARGS, JSON.stringify({ args: process.argv.slice(2), input }));
+        console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: '"Release checklist!"' }));
+      });`);
+    expect(await claudeTitle(bin, opts(), "Plan the release checklist")).toBe(
+      "Release checklist",
+    );
+    const { args, input } = JSON.parse(
+      (await import("node:fs")).readFileSync(join(root, "args.json"), "utf8"),
+    ) as { args: string[]; input: string };
+    expect(args).toEqual(
+      expect.arrayContaining(["--print", "--model", titleModel, "--tools", ""]),
+    );
+    expect(args.join(" ")).not.toContain("release checklist");
+    expect(input).toContain(
+      "<message>\nPlan the release checklist\n</message>",
+    );
+  });
+
+  it("gives up on an error result or a failing CLI", async () => {
+    const error = fakeCli(
+      `console.log(JSON.stringify({ type: "result", subtype: "success", is_error: true, result: "Invalid API key" }));`,
+    );
+    expect(await claudeTitle(error, opts(), "Hi")).toBeUndefined();
+    const failing = fakeCli(`console.log("Title"); process.exit(1);`);
+    expect(await claudeTitle(failing, opts(), "Hi")).toBeUndefined();
+  });
+});
+
+describe("chatTitler", () => {
+  function setup(generated: string | undefined | Error) {
+    const titles = new Map<string, string>([["chat", ""]]);
+    const rename = vi.fn(
+      async (_agent: string, chat: string, title: string, ifTitle: string) => {
+        if (titles.get(chat) !== ifTitle) return false;
+        titles.set(chat, title);
+        return true;
+      },
+    );
+    const generate = vi.fn(async () => {
+      if (generated instanceof Error) throw generated;
+      return generated;
+    });
+    const changed = vi.fn();
+    return {
+      titles,
+      generate,
+      changed,
+      title: chatTitler({ rename, generate, changed }),
+    };
+  }
+
+  it("titles the chat with the shortened message, then the generated title", async () => {
+    const { titles, generate, changed, title } = setup("Launch plan");
+    await title("agent", "chat", "Let's plan the launch for next week");
+    expect(generate).toHaveBeenCalledWith(
+      "Let's plan the launch for next week",
+    );
+    expect(titles.get("chat")).toBe("Launch plan");
+    expect(changed).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the shortened message when the model fails or has no account", async () => {
+    for (const result of [undefined, new Error("CLI failed")]) {
+      const { titles, title } = setup(result);
+      await title("agent", "chat", "Fix the flaky upload test\nmore detail");
+      expect(titles.get("chat")).toBe("Fix the flaky upload test");
+    }
+  });
+
+  it("never sends a message with private text to the model", async () => {
+    const { titles, generate, title } = setup("Leaked");
+    await title("agent", "chat", "Rotate <private>hunter2</private> today");
+    expect(generate).not.toHaveBeenCalled();
+    expect(titles.get("chat")).toBe("Rotate [private] today");
+  });
+
+  it("does not replace a title the user set meanwhile", async () => {
+    const { titles, title } = setup("Generated");
+    const pending = title("agent", "chat", "Something long to discuss");
+    titles.set("chat", "My name");
+    await pending;
+    expect(titles.get("chat")).toBe("My name");
+  });
+});
