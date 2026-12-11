@@ -232,8 +232,10 @@ test.describe("circadian theme", coverage, () => {
   });
 
   test("Circadian follows the local time", async () => {
-    await choose("Circadian");
+    // The renderer resolves the clock between these two samples, so a
+    // phase boundary in between still matches one of them.
     const before = clockPhase();
+    await choose("Circadian");
     const shown = await phase();
     expect([before, clockPhase()]).toContain(shown);
   });
