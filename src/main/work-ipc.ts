@@ -93,7 +93,7 @@ export function installWorkIpc(
         if (hooks.chatBusy?.(agentId, request.chatId)) return false;
         return storage.chats.discard(agentId, request.chatId);
       case "chatRead":
-        return storage.chats.read(agentId, request.chatId);
+        return storage.chats.read(agentId, request.chatId, request.after);
       case "unread":
         return storage.chats.unread(agentId);
       case "board":
@@ -172,7 +172,11 @@ export function installWorkIpc(
         const value = await run(request);
         if (value && typeof value === "object" && "error" in value)
           return { ok: false, error: String(value.error) };
-        if (!reads.has(request.kind)) changed(request.agentId);
+        if (
+          !reads.has(request.kind) &&
+          !(request.kind === "chatRead" && value === false)
+        )
+          changed(request.agentId);
         if (
           request.kind === "projectArchive" ||
           request.kind === "projectRestore"

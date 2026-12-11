@@ -12,7 +12,7 @@ import { transaction, type Schema } from "../storage/migrations";
 
 export const notificationsSchema: Schema = {
   id: "notifications",
-  dependencies: ["schedule"],
+  dependencies: ["agent_registry", "schedule"],
   migrations: [
     `
     CREATE TABLE notifications_inbox (
@@ -48,6 +48,18 @@ export const notificationsSchema: Schema = {
       WHERE s.id = NEW.schedule_id AND s.agent_id = NEW.agent_id AND s.action = 'notify'
       ON CONFLICT(event_key) DO NOTHING;
       DELETE FROM notifications_attempts WHERE schedule_id = NEW.schedule_id;
+    END;
+    `,
+    `
+    DELETE FROM notifications_inbox
+      WHERE json_extract(source, '$.agentId') IS NOT NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM agents WHERE id = json_extract(source, '$.agentId')
+        );
+    CREATE TRIGGER notifications_delete_agent
+    AFTER DELETE ON agents
+    BEGIN
+      DELETE FROM notifications_inbox WHERE json_extract(source, '$.agentId') = OLD.id;
     END;
     `,
   ],

@@ -73,7 +73,7 @@ export function AppSidebar({
   /** The selected agent's project folders, under the agents. */
   projects?: ReactNode;
 }) {
-  const { open, setOpen } = useSidebar();
+  const { open } = useSidebar();
   const notificationsLabel = notificationCount
     ? `Notifications, ${notificationCount} unread`
     : "Notifications";
@@ -195,10 +195,7 @@ export function AppSidebar({
                     data-unread={unread.has(agent.id) || undefined}
                     disabled={working}
                     tooltip={[agent.name, status].filter(Boolean).join(" · ")}
-                    onClick={() => {
-                      if (!open) setOpen(true);
-                      openAgent(agent);
-                    }}
+                    onClick={() => openAgent(agent)}
                   >
                     <span className="relative -m-0.5 flex shrink-0">
                       <AgentAvatar

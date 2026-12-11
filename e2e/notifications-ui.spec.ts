@@ -371,4 +371,51 @@ test.describe("notifications UI", coverage, () => {
     expect(await sounds()).toBe(before);
     expect(await nativeCount()).toBe(0);
   });
+  test("a reminder visit preserves existing unread replies and clears new replies", async () => {
+    await bell().click();
+    await inbox().getByRole("tab", { name: "All" }).click();
+    await inbox()
+      .getByRole("button", { name: /Send the weekly update/ })
+      .click();
+    await expect(
+      page.getByRole("article", {
+        name: /Reminder at .*Send the weekly update/,
+      }),
+    ).toBeFocused();
+    const folderButton = folder().getByRole("button", {
+      name: /Release project/,
+    });
+    if ((await folderButton.getAttribute("aria-expanded")) === "false")
+      await folderButton.click();
+    const notesRow = folder().getByRole("button", { name: /^Release notes/ });
+    await expect(notesRow.locator("[data-unread]")).toHaveAttribute(
+      "data-unread",
+      "1",
+    );
+
+    const prompt = "Check the release notes again";
+    await send(release.notes, prompt);
+    await expect(page.getByText(prompt, { exact: true })).toBeVisible();
+    await expect
+      .poll(async () => {
+        const chats = await page.evaluate(async (agentId) => {
+          const result = await (
+            window as unknown as { shell: Shell }
+          ).shell.work({
+            kind: "chats",
+            agentId,
+          });
+          if (!result.ok) throw new Error(result.error);
+          return result.value;
+        }, miraId);
+        return chats.find(({ id }) => id === release.notes)?.unread;
+      })
+      .toBe(1);
+    await expect(notesRow.locator("[data-unread]")).toHaveAttribute(
+      "data-unread",
+      "1",
+    );
+    await notesRow.click();
+    await expect(notesRow.locator("[data-unread]")).toHaveCount(0);
+  });
 });

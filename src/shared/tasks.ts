@@ -256,6 +256,7 @@ export const workRequest = z.discriminatedUnion("kind", [
     kind: z.literal("chatRead"),
     agentId: z.uuid(),
     chatId: z.uuid(),
+    after: z.number().int().nonnegative().optional(),
   }),
   /** Unread replies in the agent's active projects. */
   z.strictObject({ kind: z.literal("unread"), agentId: z.uuid() }),

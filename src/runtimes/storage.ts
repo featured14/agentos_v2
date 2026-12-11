@@ -60,6 +60,7 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     agentId: z.uuid(),
     chatId: z.uuid(),
     now: z.number().int(),
+    after: z.number().int().nonnegative().optional(),
   }),
   /** Unread replies in the agent's chats of active projects. */
   z.strictObject({ type: z.literal("runtime.chat.unread"), agentId: z.uuid() }),
@@ -289,7 +290,7 @@ export function runtimeRepository(db: DatabaseSync) {
     chat: string,
   ) => `(SELECT count(*) FROM runtime_chat_turns AS u
     WHERE u.chat_id = ${chat}.id AND ${chat}.read_at IS NOT NULL
-      AND json_extract(u.data, '$.repliedAt') > ${chat}.read_at
+      AND u.seen = 0 AND json_extract(u.data, '$.repliedAt') > ${chat}.read_at
       AND json_extract(u.data, '$.text') IS NOT 'NO_REPLY')`;
   const chatSelect = `SELECT c.id, c.project_id, c.title, c.created_at,
     coalesce((SELECT max(json_extract(t.data, '$.sentAt')) FROM runtime_chat_turns AS t WHERE t.chat_id = c.id), c.created_at) AS last_at,
@@ -358,7 +359,7 @@ export function runtimeRepository(db: DatabaseSync) {
         )
           throw new Error("Chat turn cannot be retried");
         db.prepare(
-          "UPDATE runtime_chat_turns SET turn_id = ?, data = ? WHERE agent_id = ? AND turn_id = ?",
+          "UPDATE runtime_chat_turns SET turn_id = ?, data = ?, seen = 0 WHERE agent_id = ? AND turn_id = ?",
         ).run(
           turn.turnId,
           JSON.stringify({ ...turn, sentAt: failed.sentAt }),
@@ -440,6 +441,21 @@ export function runtimeRepository(db: DatabaseSync) {
           ) > 0,
         );
       case "runtime.chat.read":
+        // A reminder visit preserves the existing unread replies. Record
+        // later replies individually without moving past the older ones.
+        if (req.after !== undefined)
+          return chatChanged.parse(
+            Number(
+              db
+                .prepare(
+                  `UPDATE runtime_chat_turns SET seen = 1
+                WHERE chat_id = ? AND agent_id = ? AND seen = 0
+                  AND json_extract(data, '$.repliedAt') > ?
+                  AND json_extract(data, '$.text') IS NOT 'NO_REPLY'`,
+                )
+                .run(req.chatId, req.agentId, req.after).changes,
+            ) > 0,
+          );
         // Never before a saved reply, whatever the clocks say.
         return chatChanged.parse(
           Number(

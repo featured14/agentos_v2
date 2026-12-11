@@ -856,6 +856,99 @@ describe("history and chat", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
+  it("removes a deleted agent's inbox items and preserves system notices", async () => {
+    const w = world();
+    const { agentId, caller } = w.agent();
+    const schemas = [
+      agentRegistrySchema,
+      projectsSchema,
+      tasksSchema,
+      runtimeSchema,
+      scheduleSchema,
+    ];
+    const backups = join(root, "backups");
+    migrate(
+      db,
+      [
+        ...schemas,
+        {
+          ...notificationsSchema,
+          migrations: notificationsSchema.migrations.slice(0, 1),
+        },
+      ],
+      backups,
+    );
+    const notifications = notificationRepository(db);
+    const list = () =>
+      notifications({ type: "notifications.inbox", request: { kind: "list" } });
+    const orphan = randomUUID();
+    db.prepare(
+      `INSERT INTO notifications_inbox (event_key, source, title, preview, at)
+      VALUES (?, ?, '', '', ?)`,
+    ).run(
+      "orphan",
+      JSON.stringify({
+        kind: "delivery",
+        agentId: orphan,
+        scheduleId: randomUUID(),
+      }),
+      t0,
+    );
+    await w.add(caller, { when: { inMinutes: 1 } });
+    await w.run(t0 + minute);
+    notifications({
+      type: "notifications.notice",
+      notice: { kind: "update", version: "3.0.0" },
+      at: t0,
+    });
+    migrate(db, [...schemas, notificationsSchema], backups);
+    expect(list()).toMatchObject({
+      items: [
+        { source: { kind: "reminder", agentId } },
+        { source: { kind: "update" } },
+      ],
+    });
+
+    registryRepository(db)({ type: "registry.delete", agentId });
+    expect(list()).toMatchObject({ items: [{ source: { kind: "update" } }] });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("reads replies after a reminder visit without clearing older unread replies", () => {
+    const w = world();
+    const { agentId, chatId } = w.agent();
+    function reply(repliedAt: number) {
+      w.runtimes({
+        type: "runtime.chat.record",
+        agentId,
+        chatId,
+        turn: {
+          turnId: randomUUID(),
+          prompt: "Question",
+          text: "Reply",
+          sentAt: repliedAt - 1,
+          repliedAt,
+          activities: [],
+        },
+      });
+    }
+    const unread = () => w.runtimes({ type: "runtime.chat.unread", agentId });
+    reply(t0 + 1);
+    reply(t0 + 3);
+    expect(unread()).toBe(2);
+    const read = {
+      type: "runtime.chat.read",
+      agentId,
+      chatId,
+      now: t0 + 4,
+    } as const;
+    expect(w.runtimes({ ...read, after: t0 + 2 })).toBe(true);
+    expect(unread()).toBe(1);
+    expect(w.runtimes({ ...read, after: t0 + 2 })).toBe(false);
+    expect(w.runtimes(read)).toBe(true);
+    expect(unread()).toBe(0);
+  });
+
   it("raises one delivery notice after three unavailable attempts and resets the incident on delivery", async () => {
     migrate(
       db,

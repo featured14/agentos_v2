@@ -101,7 +101,9 @@ The sidebar bell opens a chronological inbox for reminders and system notices.
 Opening an item marks it read once its source is located. Bulk marking covers
 the items present when confirmation opened. Chat replies and pending shared
 memory approvals use a separate sidebar marker, and viewing a chat only clears
-its unread replies.
+its unread replies. Opening a reminder preserves existing unread replies in
+that chat. Replies that arrive while the chat is visible and focused are marked
+read. Deleting an agent also removes its reminders and delivery notices.
 
 Settings → Notifications controls the Wood tap sound and offers a preview.
 Notification delivery stays inside AgentOS.

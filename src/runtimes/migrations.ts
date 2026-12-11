@@ -125,5 +125,8 @@ export const runtimeSchema: Schema = {
     ALTER TABLE runtime_chat_sessions ADD COLUMN context_tokens INTEGER;
     ALTER TABLE runtime_chat_sessions ADD COLUMN context_window INTEGER;
   `,
+    `
+    ALTER TABLE runtime_chat_turns ADD COLUMN seen INTEGER NOT NULL DEFAULT 0;
+  `,
   ],
 };

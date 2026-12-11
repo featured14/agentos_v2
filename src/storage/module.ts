@@ -224,9 +224,15 @@ export function loadStorage(workerPath: string, databasePath: string) {
           chatChanged,
           null,
         ),
-      read: (agentId: string, chatId: string) =>
+      read: (agentId: string, chatId: string, after?: number) =>
         call(
-          { type: "runtime.chat.read", agentId, chatId, now: Date.now() },
+          {
+            type: "runtime.chat.read",
+            agentId,
+            chatId,
+            now: Date.now(),
+            after,
+          },
           chatChanged,
           null,
         ),

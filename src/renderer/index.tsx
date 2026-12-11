@@ -102,6 +102,7 @@ function App() {
     runId?: string;
     chatId?: string;
     located?: boolean;
+    openedAt?: number;
   }>();
   const inboxOpen = useRef(0);
   const [working, setWorking] = useState(false);
@@ -185,14 +186,17 @@ function App() {
   const unseen = currentChat?.unread ?? 0;
   const windowActive = useWindowActive();
   useEffect(() => {
-    if (!agent || !currentChat || !unseen || !windowActive || sourceVisit)
-      return;
+    if (!agent || !currentChat || !unseen || !windowActive) return;
+    if (sourceVisit && !sourceVisit.chatId) return;
+    const after =
+      sourceVisit?.chatId === currentChat.id ? sourceVisit.openedAt : undefined;
     void work({
       kind: "chatRead",
       agentId: agent.id,
       chatId: currentChat.id,
+      ...(after !== undefined && { after }),
     }).catch(() => undefined);
-  }, [agent?.id, currentChat?.id, unseen, windowActive, sourceVisit]);
+  }, [agent?.id, currentChat, unseen, windowActive, sourceVisit]);
   // A chat left without a message is removed (the kernel keeps any chat
   // with a message, a running turn, or the agent's only chat).
   const shownChat = useRef<{ agentId: string; chatId: string }>(undefined);
@@ -350,6 +354,7 @@ function App() {
     const index = list.findIndex((entry) => entry.id === id);
     const next = list[index + 1] ?? list[index - 1];
     setAgents(list.filter((entry) => entry.id !== id));
+    void inbox.reload();
     // Freed once the card has animated out: until then it shows the image.
     setTimeout(() => agentAvatars.forget(id), 1000);
     // Focus moves to the neighbouring card, or to Add agent.
@@ -456,7 +461,12 @@ function App() {
       await chat.refreshCachedHistory(target.id, source.chatId);
       if (current !== inboxOpen.current) return;
       setReveal(undefined);
-      setSourceVisit({ id, chatId: source.chatId, runId: source.runId });
+      setSourceVisit({
+        id,
+        chatId: source.chatId,
+        runId: source.runId,
+        openedAt: Date.now(),
+      });
       selectChat(target.id, source.chatId);
       setScreen(target);
     } catch {
