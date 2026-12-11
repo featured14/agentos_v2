@@ -70,7 +70,13 @@ const prompt = fullPrompt
   .replace(/^<agentos_compacted>\n[\s\S]*?\n<\/agentos_compacted>\n\n/, "")
   .replace(/^<agentos_tools>\n[\s\S]*?\n<\/agentos_tools>\n\n/, "")
   // Recalled memories (and share decisions) come next.
-  .replace(/^<agentos_memories>\n[\s\S]*?\n<\/agentos_memories>\n\n/, "");
+  .replace(/^<agentos_memories>\n[\s\S]*?\n<\/agentos_memories>\n\n/, "")
+  // Reminders shown since the last turn, and a scheduled wake-up's note.
+  .replace(/^<agentos_reminders>\n[\s\S]*?\n<\/agentos_reminders>\n\n/, "")
+  .replace(
+    /^<agentos_scheduled_wakeup>\n[\s\S]*?\n<\/agentos_scheduled_wakeup>\n\n/,
+    "",
+  );
 // Runs without ever producing output, e.g. to crash its host meanwhile.
 if (prompt === "hang") await new Promise(() => setInterval(() => {}, 1000));
 // Replies after a pause: a reply that is still running, or one that ends

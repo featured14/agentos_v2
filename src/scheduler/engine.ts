@@ -310,7 +310,7 @@ export class SchedulerEngine {
               now,
             })
           : false;
-        if (cancelled) await this.changedFor(agentId);
+        if (cancelled) await this.changedFor(agentId, [caller.chatId]);
         return { cancelled };
       }
       case "add":
@@ -350,7 +350,7 @@ export class SchedulerEngine {
         definition: definition(value),
         now,
       });
-      await this.changedFor(agentId);
+      await this.changedFor(agentId, [caller.chatId]);
       if ("stopped" in result) {
         host.changed({
           agentIds: [agentId],
@@ -387,13 +387,13 @@ export class SchedulerEngine {
       now,
     });
     if ("error" in item) return item;
-    await this.changedFor(agentId);
+    await this.changedFor(agentId, [caller.chatId]);
     return { schedule: agentView(item) };
   }
 
-  private async changedFor(agentId: string) {
+  private async changedFor(agentId: string, chatIds: string[] = []) {
     await this.poke();
-    this.host.changed({ agentIds: [agentId], chatIds: [], events: [] });
+    this.host.changed({ agentIds: [agentId], chatIds, events: [] });
   }
 
   /** A Schedule tab request, for the agent the tab shows. */

@@ -120,7 +120,7 @@ export function ReminderCard({
               size="xs"
               onClick={() => openSchedule(mark.scheduleId)}
             >
-              Schedule
+              Open schedule
             </Button>
           )}
           <span className="text-[11px] text-muted-foreground">

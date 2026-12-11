@@ -41,6 +41,14 @@ Registered families today:
   to the agent and forwards it to the storage worker
   (`src/tasks/tools.ts`, `src/main/agent-services.ts`).
 
+- `schedule` (core, hot): `schedule_add`, `schedule_list` and
+  `schedule_cancel` with v1's arguments, on the agent's own schedule in the
+  project of the turn's chat. User and system turns only; the kernel decides
+  from its own record of the running turn whether a call may create wake-ups
+  (see [scheduler.md](scheduler.md#agent-tools)). The host sends each call as
+  a typed `schedule.op` host request; the kernel forwards it to the
+  scheduler process (`src/scheduler/tools.ts`).
+
 ## Tool-use preamble
 
 Every turn that gets the bridge starts with a short `<agentos_tools>` block,

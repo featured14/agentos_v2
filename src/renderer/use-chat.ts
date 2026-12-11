@@ -15,29 +15,46 @@ export function useChat(agentId?: string, chatId?: string) {
   // Each agent's message being sent, until the kernel has finished its turn.
   const pending = useRef(new Map<string, Promise<unknown>>());
   const loadingOlder = useRef(new Set<string>());
+  // The scheduler changed a loaded chat (a reminder, a wake-up, a schedule
+  // its agent set): reload its newest page, once a turn running there has
+  // been saved.
+  const loaded = useRef<Record<string, "ready" | "busy" | undefined>>({});
+  loaded.current = Object.fromEntries(
+    Object.entries(state).map(([id, chat]) => [
+      id,
+      chat.history !== "ready"
+        ? undefined
+        : chat.turns.some((turn) => turn.state === "streaming")
+          ? "busy"
+          : "ready",
+    ]),
+  );
+  const stale = useRef(new Set<string>());
+  const refresh = useRef((agent: string, id: string) => {
+    void window.shell.chatHistory(agent, id).then(
+      (page) => dispatch({ type: "refresh", chatId: id, page }),
+      () => undefined,
+    );
+  });
   useEffect(
     () =>
       window.shell.onChatEvent((event) => {
         dispatch({ type: "event", event, at: Date.now() });
+        if (
+          ["final", "error", "interrupted"].includes(event.type) &&
+          stale.current.delete(event.chatId)
+        )
+          refresh.current(event.agentId, event.chatId);
       }),
     [],
-  );
-  // The scheduler showed a reminder or ran a wake-up in a loaded chat:
-  // reload its newest page.
-  const loaded = useRef<Record<string, boolean>>({});
-  loaded.current = Object.fromEntries(
-    Object.entries(state).map(([id, chat]) => [id, chat.history === "ready"]),
   );
   useEffect(() => {
     if (!agentId) return;
     return window.shell.onScheduleChanged((change) => {
       if (change.agentId !== agentId) return;
       for (const id of change.chatIds)
-        if (loaded.current[id])
-          void window.shell.chatHistory(agentId, id).then(
-            (page) => dispatch({ type: "refresh", chatId: id, page }),
-            () => undefined,
-          );
+        if (loaded.current[id] === "busy") stale.current.add(id);
+        else if (loaded.current[id]) refresh.current(agentId, id);
     });
   }, [agentId]);
   useEffect(() => {
