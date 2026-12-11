@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { Recall } from "../memory/store";
 import { contextUsage, historyQuery, savedChatTurn } from "../shared/chat";
-import { continuationNote } from "../runtimes/storage";
 import { runtimeId, selection } from "../shared/runtimes";
 import { taskOp } from "../tasks/tools";
 
@@ -91,16 +90,6 @@ export const hostRequest = z.discriminatedUnion("type", [
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
     context: contextUsage.optional(),
-  }),
-  /** Compacts the chat: its session `sessionId` ends, and the next turn
-   *  starts a fresh one from `continuation`. */
-  z.strictObject({
-    type: z.literal("chat.compact"),
-    chatId,
-    sessionId: z.uuid(),
-    continuation: continuationNote,
-    at: z.number().int().nonnegative(),
-    memoryOff: z.boolean(),
   }),
   z.strictObject({
     type: z.literal("chat.continuation"),

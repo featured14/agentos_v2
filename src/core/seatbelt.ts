@@ -380,6 +380,9 @@ export function seatbeltLauncher(
     folders: Grant[];
     fullAccess: boolean;
     bridgeFiles?: string[];
+    /** The agent's home (its default workspace) is read-only for this run;
+     *  only its runtime state stays writable. */
+    readOnlyHome?: boolean;
   }) => {
     const data = await realpath(dataPath);
     const hostTemp = dirname(await realpath(host.tempDir));
@@ -469,7 +472,7 @@ export function seatbeltLauncher(
         ].map((path) => join(home, path)),
       )),
     ];
-    const privateRoots = [agentHome, state];
+    const privateRoots = turn.readOnlyHome ? [state] : [agentHome, state];
     const runtimeRoot = await runtimePackage(bin, home, [
       ...protectedRoots,
       ...privateRoots,
@@ -478,6 +481,9 @@ export function seatbeltLauncher(
       fullAccess: turn.fullAccess,
       grants: [
         ...grants,
+        ...(turn.readOnlyHome
+          ? [{ path: agentHome, mode: "read" as const }]
+          : []),
         ...[...dependencies, ...git].map((path) => ({
           path,
           mode: "read" as const,

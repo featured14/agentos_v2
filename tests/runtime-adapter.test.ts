@@ -3,10 +3,11 @@ import { memoryTools } from "../src/memory/tools";
 import { bridge } from "../src/tools/bridge";
 import { ToolCatalogue } from "../src/tools/catalogue";
 import { clockTools } from "../src/tools/clock";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { codexContext } from "../src/runtimes/codex-context";
 import {
   runtimeAdapter,
   unavailableRuntimeLaunch,
@@ -316,3 +317,30 @@ describe.each(["claude", "codex"] as const)(
     });
   },
 );
+
+it("never follows a linked Codex sessions folder", async () => {
+  const home = await mkdtemp(join(tmpdir(), "agentos-codex-home-"));
+  const elsewhere = await mkdtemp(join(tmpdir(), "agentos-elsewhere-"));
+  try {
+    const day = join(elsewhere, "2026", "01", "01");
+    await mkdir(day, { recursive: true });
+    const usage = { input_tokens: 1, output_tokens: 1 };
+    await writeFile(
+      join(day, "rollout-x-39d97b84-2c22-4df5-b6d1-1b4e655fbf51.jsonl"),
+      JSON.stringify({
+        type: "event_msg",
+        payload: {
+          type: "token_count",
+          info: { last_token_usage: usage, model_context_window: 10 },
+        },
+      }) + "\n",
+    );
+    await symlink(elsewhere, join(home, "sessions"));
+    expect(
+      await codexContext(home, "39d97b84-2c22-4df5-b6d1-1b4e655fbf51"),
+    ).toBeUndefined();
+  } finally {
+    await rm(home, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
+  }
+});

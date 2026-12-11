@@ -214,17 +214,6 @@ export function agentServices({
           ...(request.retryId && { retryId: request.retryId }),
           ...(request.context && { context: request.context }),
         });
-      case "chat.compact":
-        await scope(request.chatId);
-        return storage.runtimes.write({
-          type: "runtime.chat.compact",
-          agentId,
-          chatId: request.chatId,
-          sessionId: request.sessionId,
-          continuation: request.continuation,
-          at: request.at,
-          memoryOff: request.memoryOff,
-        });
       case "chat.continuation":
         await scope(request.chatId);
         return (

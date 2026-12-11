@@ -1076,35 +1076,26 @@ it.each(["claude", "codex"] as const)(
   },
 );
 
-it("reports a compaction its agent process committed before dying", async () => {
+it("swaps nothing when the agent process dies during a compaction", async () => {
   const agentId = randomUUID();
   const chatId = chatFor(agentId);
   const k = kernel({ enabled: new Set([agentId]) });
   try {
-    vi.mocked(k.storage.chatSession).mockResolvedValue(
-      "39d97b84-2c22-4df5-b6d1-1b4e655fbf51",
-    );
-    let committed: number | undefined;
-    k.write.mockImplementation(
-      async (request: { type: string; at: number }) => {
-        if (request.type !== "runtime.chat.compact") return true;
-        // The swap is committed, then the host dies before relaying it.
-        committed = request.at;
-        process.kill(k.supervisor.get(agentId)!.status.pid!, "SIGKILL");
-        await new Promise((resolve) => setTimeout(resolve, 200));
-        return true;
-      },
-    );
-    vi.mocked(k.storage.chatPage).mockImplementation(async () => ({
-      turns: [],
-      before: null,
-      compactions: committed ? [{ at: committed, after: randomUUID() }] : [],
-    }));
+    // The host dies while it looks up the session to compact.
+    vi.mocked(k.storage.chatSession).mockImplementation(async () => {
+      process.kill(k.supervisor.get(agentId)!.status.pid!, "SIGKILL");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      return "39d97b84-2c22-4df5-b6d1-1b4e655fbf51";
+    });
     await k.compact(agentId, chatId);
     const events = k.frame.send.mock.calls
       .map(([, payload]) => payload as ChatEvent)
       .filter((value) => value.agentId === agentId);
-    expect(events.at(-1)).toMatchObject({ type: "compacted", at: committed });
+    expect(events.at(-1)).toMatchObject({ type: "error" });
+    // Only the kernel swaps, after the host's note: none came.
+    expect(k.write).not.toHaveBeenCalledWith(
+      expect.objectContaining({ type: "runtime.chat.compact" }),
+    );
   } finally {
     await k.close();
   }

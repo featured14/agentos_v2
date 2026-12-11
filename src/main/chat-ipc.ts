@@ -352,8 +352,9 @@ export function installChatIpc(
         return;
       }
       turn.agent = agent;
+      let reply: Awaited<ReturnType<typeof agent.request>>;
       try {
-        await agent.request(
+        reply = await agent.request(
           {
             type: "compact.start",
             request: { agentId, chatId, turnId },
@@ -362,20 +363,38 @@ export function installChatIpc(
           null,
         );
       } catch {
-        if (turn.finished) return;
-        // The host died or dropped it. Storage may have committed the swap
-        // before: then the chat is compacted, as its next load shows.
-        turn.finished = true;
-        const page = await storage
-          .chatPage(agentId, chatId, { limit: 1 })
-          .catch(() => undefined);
-        const done = page?.compactions?.find(({ at }) => at >= turn.sentAt);
-        turn.emit(
-          done
-            ? { type: "compacted", at: done.at }
-            : { type: "error", message: compactFailed },
-        );
+        // The host died or dropped it: nothing was swapped.
+        if (!turn.finished) {
+          turn.finished = true;
+          turn.emit({ type: "error", message: compactFailed });
+        }
+        return;
       }
+      // The host reported why there is no note.
+      if (reply.type !== "compaction" || turn.finished) return;
+      turn.finished = true;
+      if (turn.canceled) {
+        turn.emit({ type: "interrupted" });
+        return;
+      }
+      // The swap happens here, so a host that dies can't leave it half
+      // known: only while the session is still the chat's.
+      const at = Date.now();
+      try {
+        await storage.runtimes.write({
+          type: "runtime.chat.compact",
+          agentId,
+          chatId,
+          sessionId: reply.sessionId,
+          continuation: reply.continuation,
+          memoryOff: reply.memoryOff,
+          at,
+        });
+      } catch {
+        turn.emit({ type: "error", message: compactFailed });
+        return;
+      }
+      turn.emit({ type: "compacted", at });
     })();
     turn.work = work;
     try {

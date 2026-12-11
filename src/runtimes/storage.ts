@@ -4,6 +4,7 @@ import { accountRecord, runtimeId, selection } from "../shared/runtimes";
 import {
   chatPage,
   contextUsage,
+  continuationNote,
   historyCursor,
   historyHits,
   historyQuery,
@@ -16,8 +17,6 @@ import { credentialCue } from "./credential-cue";
 import { chatInfo, chatSummary } from "../shared/tasks";
 import { orRule } from "../tasks/storage";
 
-/** A compacted chat's continuation note (the agent's own summary). */
-export const continuationNote = z.string().trim().min(1).max(32_000);
 export const chatContinuation = z.strictObject({
   continuation: continuationNote.nullable(),
 });

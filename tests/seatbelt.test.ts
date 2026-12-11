@@ -159,7 +159,11 @@ async function fixture() {
     outside,
     other,
     data,
-    prepare: (fullAccess = false, bin = process.execPath) =>
+    prepare: (
+      fullAccess = false,
+      bin = process.execPath,
+      extra: Partial<Parameters<typeof prepare>[0]> = {},
+    ) =>
       prepare({
         agentId: "selected",
         accountId: "account",
@@ -172,6 +176,7 @@ async function fixture() {
           { path: locked, mode: "read" },
         ],
         fullAccess,
+        ...extra,
       }),
   };
 }
@@ -365,6 +370,64 @@ it.skipIf(!available).each([false, true])(
     }
   },
 );
+
+it("keeps the agent home read-only for a summary run, and its runtime state writable", async () => {
+  const f = await fixture();
+  try {
+    const home = join(f.data, "agent-workspaces", "selected");
+    await mkdir(home, { recursive: true });
+    const readOnly = { cwd: home, folders: [], readOnlyHome: true };
+    const { launch, env } = await f.prepare(false, process.execPath, readOnly);
+    const context = { agentId: "selected", revisionId: "r", cwd: home };
+    const profile = launch({ bin: process.execPath, args: [] }, context)
+      .args[1]!;
+    const writes = profile
+      .split("\n")
+      .filter((line) => line.startsWith("(allow file-read* file-write*"));
+    expect(writes.join("\n")).not.toContain(`(subpath "${home}")`);
+    expect(
+      profile
+        .split("\n")
+        .some(
+          (line) =>
+            line.startsWith("(deny file-write* file-link") &&
+            line.includes(`(subpath "${home}")`),
+        ),
+    ).toBe(true);
+    // An ordinary run may write its home.
+    const normal = (
+      await f.prepare(false, process.execPath, { cwd: home, folders: [] })
+    ).launch({ bin: process.execPath, args: [] }, context).args[1]!;
+    expect(
+      normal
+        .split("\n")
+        .filter((line) => line.startsWith("(allow file-read* file-write*"))
+        .join("\n"),
+    ).toContain(`(subpath "${home}")`);
+    if (!available) return;
+    const script = `
+      const assert = require("node:assert/strict");
+      const fs = require("node:fs");
+      const path = require("node:path");
+      assert.throws(() => fs.writeFileSync(path.join(process.argv[1], "x"), "no"), { code: /^(EPERM|EACCES)$/ });
+      fs.readdirSync(process.argv[1]);
+      fs.writeFileSync(path.join(process.env.HOME, "session"), "ok");
+    `;
+    const command = launch(
+      { bin: process.execPath, args: ["-e", script, home] },
+      context,
+    );
+    const result = spawnSync(command.bin, command.args, {
+      cwd: home,
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    });
+    expect(result.status, result.stderr || result.error?.message).toBe(0);
+  } finally {
+    await rm(f.root, { recursive: true, force: true });
+  }
+});
 
 // A runtime installed inside a protected home folder, like standalone Codex
 // in ~/.codex/packages/standalone/releases/<version>/bin/codex.

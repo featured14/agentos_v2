@@ -106,10 +106,12 @@ and shows it in the chat bar. When a reply passes 85% of the window, or the
 user picks Compact conversation in the chat menu, the kernel sends
 `compact.start` to the agent host. The host resumes the chat's session with a
 request for a continuation note (no recall, persona or AgentOS tools;
-Claude runs it without tools, and every granted folder is read-only for it
-whatever the agent's grants; any tool use stops it), then
-`runtime.chat.compact` drops that session and stores the note with a
-compaction marker after the chat's newest turn, in one transaction. The next
+Claude runs it without tools, every granted folder and the agent's home are
+read-only for it whatever the agent's grants, and any tool use stops it) and
+returns the note in its reply. The kernel then writes `runtime.chat.compact`,
+which drops that session (only while it is still the chat's) and stores the
+note with a compaction marker after the chat's newest turn, in one
+transaction; a host that dies first leaves the chat as it was. The next
 turn starts a fresh native session whose first prompt carries the note; saving
 that turn clears it. A note from a memory-off session only opens another
 memory-off session. Every runtime compacts this same way, since their own

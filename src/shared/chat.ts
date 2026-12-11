@@ -47,6 +47,16 @@ export const compactThreshold = 0.85;
 /** Whether a reply's context usage calls for compaction. */
 export const needsCompaction = (usage: ContextUsage | null | undefined) =>
   !!usage && usage.tokens >= usage.window * compactThreshold;
+/** A compacted chat's continuation note (the agent's own summary). */
+export const continuationNote = z.string().trim().min(1).max(32_000);
+/** What a compaction's summary produced: the kernel swaps the session. */
+export const compactionNote = z.strictObject({
+  sessionId: z.uuid(),
+  continuation: continuationNote,
+  /** The session ran with memory off: its note only opens another. */
+  memoryOff: z.boolean(),
+});
+export type CompactionNote = z.infer<typeof compactionNote>;
 /** Where a chat was compacted: after its turn `after`, at `at`. */
 export const chatCompaction = z.strictObject({
   at: z.number().int().nonnegative(),

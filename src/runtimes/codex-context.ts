@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, opendir } from "node:fs/promises";
+import { lstat, open, opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { ContextUsage } from "../shared/chat";
@@ -55,6 +55,9 @@ const newestFirst = async (dir: string, pattern: RegExp) =>
  *  (sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl). */
 async function sessionLog(home: string, threadId: string) {
   const root = join(home, "sessions");
+  // A real folder, never a link out of the runtime's state (the folders
+  // below are listed without following links).
+  if (!(await lstat(root)).isDirectory()) return;
   let days = 0;
   for (const year of await newestFirst(root, /^\d{4}$/))
     for (const month of await newestFirst(join(root, year), /^\d{2}$/))

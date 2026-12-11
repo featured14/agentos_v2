@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { chatRequest, turnEvent } from "./chat";
+import { chatRequest, compactionNote, turnEvent } from "./chat";
 
 export const runSettings = z.strictObject({
   concurrent: z.number().int().min(1).max(16),
@@ -99,6 +99,8 @@ export const agentReply = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("echo"), text: z.string().max(4096) }),
   z.strictObject({ type: z.literal("stopped"), found: z.boolean() }),
   z.strictObject({ type: z.literal("turn.done") }),
+  /** A compaction's note; the kernel then swaps the chat's session. */
+  compactionNote.extend({ type: z.literal("compaction") }),
   z.strictObject({
     type: z.literal("title"),
     title: z.string().max(120).nullable(),

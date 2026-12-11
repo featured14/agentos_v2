@@ -10,7 +10,7 @@ import type { MemoryService } from "../memory/service";
 import type { Recall } from "../memory/store";
 import type { ChatSettings } from "../shared/agent-protocol";
 import { historyHits, savedChatTurn, type TurnEvent } from "../shared/chat";
-import { continuationNote } from "../runtimes/storage";
+import { continuationNote } from "../shared/chat";
 import {
   runCompaction,
   runTurn,
@@ -210,8 +210,6 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
       call({ type: "chat.save", chatId, ...write }, written, null),
     record: (write) =>
       call({ type: "chat.record", chatId, ...write }, written, null),
-    compact: (write) =>
-      call({ type: "chat.compact", chatId, ...write }, written, null),
     continuation: (memoryOff) =>
       call(
         { type: "chat.continuation", chatId, memoryOff },
@@ -284,10 +282,11 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           signal: current.abort.signal,
           emit: events.emit,
         };
+        let note: Awaited<ReturnType<typeof runCompaction>>;
         try {
           await cleanup.ready();
           if (request.type === "compact.start")
-            await runCompaction({ ...run, services });
+            note = await runCompaction({ ...run, services });
           else
             await runTurn({
               ...run,
@@ -302,7 +301,7 @@ export function serveAgent(sandboxFor: (chat: ChatSettings) => SandboxPrepare) {
           await cleanup.turnEnded();
           turn = undefined;
         }
-        return { type: "turn.done" };
+        return note ? { type: "compaction", ...note } : { type: "turn.done" };
       }
       case "title": {
         if (!chat || titling) return { type: "title", title: null };
