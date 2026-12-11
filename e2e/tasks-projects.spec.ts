@@ -325,13 +325,15 @@ test.describe("tasks and projects", coverage, () => {
     const dialog = page.getByRole("dialog", { name: "Archive project?" });
     await expect(dialog).toContainText("2 open tasks");
     await expect(dialog.getByRole("button", { name: "Archive" })).toBeVisible();
-    await pick(
-      page,
-      dialog.getByRole("combobox", {
-        name: "Status for Collect December planning notes",
-      }),
-      "Done",
-    );
+    const archiveStatus = dialog.getByRole("combobox", {
+      name: "Status for Collect December planning notes",
+    });
+    await archiveStatus.click();
+    await expectOnTop(page.getByRole("option", { name: "Done", exact: true }));
+    await capture(app, "23-archive-status-select-open");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await pick(page, archiveStatus, "Done");
     await expect(
       dialog.getByRole("button", { name: "Apply and archive" }),
     ).toBeVisible();
@@ -468,11 +470,15 @@ test.describe("tasks and projects", coverage, () => {
     });
     // An unsaved edit survives a status change.
     await detail.getByLabel("Description").fill("Bring the old permit.");
-    await pick(
-      page,
-      detail.getByRole("combobox", { name: "Status" }),
-      "In Progress",
+    await detail.getByRole("combobox", { name: "Status" }).click();
+    await expectOnTop(
+      page.getByRole("option", { name: "In Progress", exact: true }),
     );
+    await capture(app, "24-task-status-select-open");
+    await page
+      .getByRole("option", { name: "In Progress", exact: true })
+      .click();
+    await expect(page.getByRole("listbox")).toHaveCount(0);
     await expect(detail.getByRole("combobox", { name: "Status" })).toHaveText(
       "In Progress",
     );
