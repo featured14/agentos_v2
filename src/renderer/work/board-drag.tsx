@@ -71,11 +71,15 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
       next.preventDefault();
       next.stopPropagation();
     };
+    const disarm = () => {
+      window.removeEventListener("click", swallow, true);
+      window.removeEventListener("pointerdown", disarm, true);
+    };
     const released = () => {
       window.removeEventListener("pointerup", released, true);
       window.removeEventListener("pointercancel", released, true);
       // The click follows the release in the same task.
-      setTimeout(() => window.removeEventListener("click", swallow, true));
+      setTimeout(disarm);
     };
 
     const move = (next: PointerEvent) => {
@@ -88,6 +92,8 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
         window.addEventListener("click", swallow, true);
         window.addEventListener("pointerup", released, true);
         window.addEventListener("pointercancel", released, true);
+        // A release lost outside the window: the next press disarms it.
+        window.addEventListener("pointerdown", disarm, true);
         const rect = card.getBoundingClientRect();
         offset = { x: startX - rect.left, y: startY - rect.top };
         setDrag({
