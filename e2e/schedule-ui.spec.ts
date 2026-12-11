@@ -697,10 +697,19 @@ test.describe("schedule UI", coverage, () => {
     await expect(
       page.getByRole("status").filter({ hasText: "Stopping the run." }),
     ).toHaveCount(0, { timeout: 8_000 });
-    await nav("History")
-      .or(page.getByRole("button", { name: "Schedule", exact: true }))
-      .first()
-      .click();
+    // The run reads Stopped, not Failed, in Past runs and in History.
+    await expect(vis("Stopped", { exact: true })).toBeVisible();
+    await expect(vis("Failed", { exact: true })).toHaveCount(0);
+    await capture(app, "16c-stopped-detail");
+    await toUpcoming();
+    await nav("History").click();
+    await page
+      .getByRole("searchbox", { name: "Search history" })
+      .fill("slow 20");
+    await expect(vis("Stopped", { exact: true })).toBeVisible();
+    await expect(vis("Failed", { exact: true })).toHaveCount(0);
+    await capture(app, "16d-stopped-history");
+    await nav("Upcoming").click();
     void wake;
   });
 
