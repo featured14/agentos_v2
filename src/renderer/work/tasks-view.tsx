@@ -195,7 +195,7 @@ function CardBody({
           #{task.number}
         </span>
       </span>
-      <strong className="w-full text-sm font-medium tracking-[-0.01em] [overflow-wrap:anywhere]">
+      <strong className="w-full text-sm font-medium tracking-[-0.01em] break-words">
         {task.title}
       </strong>
       <span className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -328,109 +328,117 @@ function Board({
           Couldn’t move the task. {moveError}
         </Notice>
       )}
-      <section
-        aria-label="Task board"
-        data-dragging={drag ? "" : undefined}
-        className="grid grid-cols-5 items-start gap-3 max-[1180px]:grid-cols-3 max-[760px]:grid-cols-2"
-      >
-        {taskStatuses.map((status) => {
-          // Stable: the server order (newest first) within each priority.
-          const lane = tasks
-            .filter((task) => task.status === status)
-            .sort(
-              (a, b) => priorityRank[a.priority] - priorityRank[b.priority],
-            );
-          const dropHere = target === status && drag ? drag : undefined;
-          const slot = dropHere
-            ? lane.findIndex(
-                (task) =>
-                  task.id !== dropHere.task.id &&
-                  priorityRank[task.priority] >=
-                    priorityRank[dropHere.task.priority],
-              )
-            : -1;
-          const slotAt = slot === -1 ? lane.length : slot;
-          return (
-            <section
-              key={status}
-              aria-labelledby={`lane-${status}`}
-              data-lane={status}
-              data-drop-target={dropHere ? "" : undefined}
-              className={cn(
-                "flex min-w-0 flex-col gap-2 rounded-xl border border-t-2 bg-sidebar/40 p-2 transition-[background-color,border-color,box-shadow] duration-150",
-                statusTone[status].lane,
-                dropHere &&
-                  "border-primary/70 bg-primary/10 ring-2 ring-primary/30",
-              )}
-            >
-              <div className="flex h-8 items-center gap-2 px-1 text-sm">
-                <span
-                  className={cn("flex [&>svg]:size-4", statusTone[status].text)}
-                >
-                  {statusIcons[status]}
-                </span>
-                <h3
-                  id={`lane-${status}`}
-                  className={cn(
-                    "text-[13.5px] tracking-[-0.005em]",
-                    statusTone[status].text,
-                  )}
-                >
-                  {statusLabels[status]}
-                </h3>
-                <span className="text-xs font-medium text-muted-foreground tabular-nums">
-                  {lane.length}
-                </span>
-                {status === "idea" && (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="ml-auto"
-                    aria-label="Add idea"
-                    onClick={addIdea}
-                  >
-                    <Plus />
-                  </Button>
+      {/* Lanes keep a readable width; when the area beside the chat is
+          narrower than the five lanes, the board scrolls sideways. The
+          padding keeps a drop target's ring inside the scroller. */}
+      <div data-board-scroll className="-m-1 overflow-x-auto p-1">
+        <section
+          aria-label="Task board"
+          data-dragging={drag ? "" : undefined}
+          className="grid grid-cols-[repeat(5,minmax(11.5rem,1fr))] items-start gap-3"
+        >
+          {taskStatuses.map((status) => {
+            // Stable: the server order (newest first) within each priority.
+            const lane = tasks
+              .filter((task) => task.status === status)
+              .sort(
+                (a, b) => priorityRank[a.priority] - priorityRank[b.priority],
+              );
+            const dropHere = target === status && drag ? drag : undefined;
+            const slot = dropHere
+              ? lane.findIndex(
+                  (task) =>
+                    task.id !== dropHere.task.id &&
+                    priorityRank[task.priority] >=
+                      priorityRank[dropHere.task.priority],
+                )
+              : -1;
+            const slotAt = slot === -1 ? lane.length : slot;
+            return (
+              <section
+                key={status}
+                aria-labelledby={`lane-${status}`}
+                data-lane={status}
+                data-drop-target={dropHere ? "" : undefined}
+                className={cn(
+                  "flex min-w-0 flex-col gap-2 rounded-xl border border-t-2 bg-sidebar/40 p-2 transition-[background-color,border-color,box-shadow] duration-150",
+                  statusTone[status].lane,
+                  dropHere &&
+                    "border-primary/70 bg-primary/10 ring-2 ring-primary/30",
                 )}
-              </div>
-              {lane.map((task, index) => (
-                <Fragment key={task.id}>
-                  {dropHere && index === slotAt && (
-                    <DropPlaceholder
-                      ref={placeholder}
-                      height={dropHere.height}
-                    />
-                  )}
-                  <Button
-                    variant="outline"
-                    data-task={task.number}
+              >
+                <div className="flex h-8 items-center gap-2 px-1 text-sm">
+                  <span
                     className={cn(
-                      cardClass,
-                      drag?.task.id === task.id && "opacity-40",
+                      "flex [&>svg]:size-4",
+                      statusTone[status].text,
                     )}
-                    onPointerDown={(event) => start(event, task)}
-                    onClick={() => open(task)}
                   >
-                    <CardBody
-                      task={task}
-                      project={byId.get(task.projectId)}
-                      agent={agent}
-                    />
-                  </Button>
-                </Fragment>
-              ))}
-              {dropHere && slotAt === lane.length && (
-                <DropPlaceholder ref={placeholder} height={dropHere.height} />
-              )}
-              {!lane.length && !dropHere && (
-                <p className="px-1 py-3 text-xs text-muted-foreground">
-                  {narrowed ? "No matches" : "No tasks yet"}
-                </p>
-              )}
-            </section>
-          );
-        })}
-      </section>
+                    {statusIcons[status]}
+                  </span>
+                  <h3
+                    id={`lane-${status}`}
+                    className={cn(
+                      "text-[13.5px] tracking-[-0.005em]",
+                      statusTone[status].text,
+                    )}
+                  >
+                    {statusLabels[status]}
+                  </h3>
+                  <span className="text-xs font-medium text-muted-foreground tabular-nums">
+                    {lane.length}
+                  </span>
+                  {status === "idea" && (
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="ml-auto"
+                      aria-label="Add idea"
+                      onClick={addIdea}
+                    >
+                      <Plus />
+                    </Button>
+                  )}
+                </div>
+                {lane.map((task, index) => (
+                  <Fragment key={task.id}>
+                    {dropHere && index === slotAt && (
+                      <DropPlaceholder
+                        ref={placeholder}
+                        height={dropHere.height}
+                      />
+                    )}
+                    <Button
+                      variant="outline"
+                      data-task={task.number}
+                      className={cn(
+                        cardClass,
+                        drag?.task.id === task.id && "opacity-40",
+                      )}
+                      onPointerDown={(event) => start(event, task)}
+                      onClick={() => open(task)}
+                    >
+                      <CardBody
+                        task={task}
+                        project={byId.get(task.projectId)}
+                        agent={agent}
+                      />
+                    </Button>
+                  </Fragment>
+                ))}
+                {dropHere && slotAt === lane.length && (
+                  <DropPlaceholder ref={placeholder} height={dropHere.height} />
+                )}
+                {!lane.length && !dropHere && (
+                  <p className="px-1 py-3 text-xs text-muted-foreground">
+                    {narrowed ? "No matches" : "No tasks yet"}
+                  </p>
+                )}
+              </section>
+            );
+          })}
+        </section>
+      </div>
       {drag &&
         layer(
           <div

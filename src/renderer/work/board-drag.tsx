@@ -30,13 +30,20 @@ export const canDrop = (task: Task, to: TaskStatus | null): to is TaskStatus =>
  *  opens the task. */
 const threshold = 5;
 
+/** Within this distance (px) of the board scroller's left or right edge a
+ *  drag scrolls the board, faster the closer the pointer is to the edge. */
+const edge = 48;
+const maxStep = 16;
+
 /**
  * Pointer drag and drop of board cards between lanes (`[data-lane]`). The
  * card lifts into a floating copy that follows the pointer; the lane under
  * it is highlighted and shows a placeholder where the card will land. On a
  * valid drop the copy settles into the placeholder and `drop` runs; anywhere
- * else it glides back. Escape cancels. The keyboard alternative is the
- * Status select in the task dialog.
+ * else it glides back. Escape cancels. Near the left or right edge of the
+ * board's scroller (`[data-board-scroll]`) the board scrolls sideways, so
+ * lanes out of view can be reached. The keyboard alternative is the Status
+ * select in the task dialog.
  */
 export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
   const [drag, setDrag] = useState<BoardDrag>();
@@ -57,6 +64,9 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
     let dragging = false;
     let over: TaskStatus | null = task.status;
     let offset = { x: 0, y: 0 };
+    let pointer = { x: startX, y: startY };
+    let frame = 0;
+    const scroller = card.closest<HTMLElement>("[data-board-scroll]");
     // The lane under a point; the floating card ignores the pointer.
     const laneAt = (pointX: number, pointY: number) =>
       (document
@@ -104,13 +114,38 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
           height: rect.height,
         });
       }
+      pointer = { x: next.clientX, y: next.clientY };
       x.set(next.clientX - offset.x);
       y.set(next.clientY - offset.y);
-      const target = laneAt(next.clientX, next.clientY);
+      hover();
+      if (scroller && !frame) frame = requestAnimationFrame(scroll);
+    };
+    const hover = () => {
+      const target = laneAt(pointer.x, pointer.y);
       if (target !== over) {
         over = target;
         setDrag((current) => current && { ...current, over: target });
       }
+    };
+    // Scrolls the board while the pointer rests near its edge, then checks
+    // which lane is now under the pointer.
+    const scroll = () => {
+      frame = 0;
+      if (!scroller) return;
+      const box = scroller.getBoundingClientRect();
+      if (pointer.y < box.top || pointer.y > box.bottom) return;
+      const step =
+        pointer.x < box.left + edge
+          ? -Math.ceil(((box.left + edge - pointer.x) / edge) * maxStep)
+          : pointer.x > box.right - edge
+            ? Math.ceil(((pointer.x - (box.right - edge)) / edge) * maxStep)
+            : 0;
+      if (!step) return;
+      const before = scroller.scrollLeft;
+      scroller.scrollLeft += Math.max(-maxStep, Math.min(maxStep, step));
+      if (scroller.scrollLeft === before) return;
+      hover();
+      frame = requestAnimationFrame(scroll);
     };
     const finish = (cancelled: boolean) => {
       cleanup();
@@ -157,6 +192,8 @@ export function useBoardDrag(drop: (task: Task, to: TaskStatus) => void) {
       finish(true);
     };
     function cleanup() {
+      cancelAnimationFrame(frame);
+      frame = 0;
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", cancel);
