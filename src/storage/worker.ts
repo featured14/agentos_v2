@@ -16,6 +16,7 @@ import { projectsSchema, tasksSchema } from "../tasks/migrations";
 import { taskRepository } from "../tasks/repository";
 import { scheduleSchema } from "../scheduler/migrations";
 import { scheduleRepository } from "../scheduler/repository";
+import { usageRepository, usageSchema } from "../usage/storage";
 import { migrate, snapshot } from "./migrations";
 import { storageEvent, storageReply, storageRequest } from "./protocol";
 
@@ -58,12 +59,14 @@ function start(port: MessagePort) {
         runtimeSchema,
         scheduleSchema,
         notificationsSchema,
+        usageSchema,
       ],
       backups,
     );
     const registry = registryRepository(connection);
     const runtimes = runtimeRepository(connection);
     const tasks = taskRepository(connection);
+    const usage = usageRepository(connection);
     const schedules = scheduleRepository(connection);
     const notifications = notificationRepository(connection);
     bus.onRequest = (request) => {
@@ -79,6 +82,10 @@ function start(port: MessagePort) {
           connection.close();
           setImmediate(() => port.close());
           return null;
+        case "usage.history":
+        case "usage.latest":
+        case "usage.observe":
+          return usage.request(request);
         case "runtime.chat.page":
         case "runtime.chat.turn":
         case "runtime.chat.search":

@@ -10,6 +10,7 @@ import type { ScheduleMark } from "../shared/schedule";
 
 export type DisplayTurn = Omit<SavedChatTurn, "state"> & {
   state?: SavedChatTurn["state"] | "streaming";
+  queuedUntil?: number;
 };
 
 type Conversation = {
@@ -270,9 +271,11 @@ export function chatReducer(
           ),
         });
       switch (event.type) {
+        case "queued":
+          return patch({ queuedUntil: event.until });
         case "start":
           return patch(
-            { repliedAt: at },
+            { repliedAt: at, queuedUntil: undefined },
             {
               draft:
                 !chat.retried && chat.draft === turn.prompt ? "" : chat.draft,

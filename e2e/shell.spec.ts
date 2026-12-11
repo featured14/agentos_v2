@@ -275,7 +275,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     ).toBeVisible();
     await capture("01-startup", app);
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Collapse sidebar" }),
@@ -314,9 +314,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       let samples: Awaited<ReturnType<typeof sampleFrames>> = [];
       await captureSequence("seq-view-settings", app!, async () => {
         samples = await sampleFrames(page, () =>
-          page
-            .getByRole("button", { name: "Connect a runtime", exact: true })
-            .click(),
+          page.getByRole("button", { name: "Settings", exact: true }).click(),
         );
       });
       const settings = samples.filter(({ view }) => view === "settings");
@@ -1381,6 +1379,9 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           [real!, ...extra],
         );
         await reopened.reload();
+        await reopened
+          .getByRole("button", { name: "Agents", exact: true })
+          .click();
         await expect(
           reopened.getByRole("button", { name: "Add agent" }),
         ).toBeVisible();
@@ -1478,6 +1479,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await app!.close();
       app = await launch(directory);
       const view = await app.firstWindow();
+      await view.getByRole("button", { name: "Agents", exact: true }).click();
       view.on("console", (message) => {
         if (
           message.type() === "error" &&

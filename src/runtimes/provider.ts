@@ -8,7 +8,9 @@ import type {
   RuntimeId,
 } from "../shared/runtimes";
 import { checkClaude, loginClaude } from "./claude";
-import { checkCodex, loginCodex } from "./codex";
+import { readGeminiUsage } from "../usage/gemini";
+import type { Quota } from "../shared/usage";
+import { checkCodex, loginCodex, readCodexUsage } from "./codex";
 import type { Credentials } from "./credentials";
 
 export type Profile = Pick<Account, "id" | "runtime">;
@@ -25,6 +27,8 @@ export interface RuntimeProvider {
   signIn(profile: Profile, bin: string, login: Login): Promise<Checked>;
   check(profile: Profile, bin: string, signal?: AbortSignal): Promise<Checked>;
   chatEnvironment?(profile: Profile): Promise<NodeJS.ProcessEnv | undefined>;
+  readCodexUsage?(profile: Profile, bin: string): Promise<Quota[]>;
+  readGeminiUsage?(): Promise<Quota[]>;
   clear(profile: Profile): Promise<void>;
 }
 export function provider(
@@ -88,6 +92,10 @@ export function provider(
       return check(profile, bin, login.signal);
     },
     check,
+    readGeminiUsage,
+    async readCodexUsage(profile, bin) {
+      return readCodexUsage(bin, await options(profile));
+    },
     async chatEnvironment(profile) {
       const opts = await options(profile);
       if (profile.runtime === "codex") return opts.env;

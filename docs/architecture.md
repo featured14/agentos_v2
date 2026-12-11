@@ -310,3 +310,25 @@ Changing a default never changes a saved agent's account. Older agent revisions
 without an account binding remain readable and are not given an account
 automatically. Avatar previews use local object URLs, while validated clips
 are copied into userData under the activated agent ID and video state.
+
+## Account usage
+
+Control Center is the empty startup page. The sidebar Usage pill and System’s
+Usage tab read the same account history through the authorized shell IPC.
+Quota reads carry numeric metadata only. Claude reports subscription windows
+during turns. Codex uses the connected profile’s app-server quota call.
+The local Antigravity CLI supplies Gemini quota when installed and signed in.
+Codex and Gemini are polled at five-minute intervals while the window is visible.
+Codex turns also trigger a quota refresh, subject to a one-minute minimum interval.
+Codex-SU’s allowance displays as unlimited.
+
+The storage worker retains one quota reading per account and window per five
+minutes for 14 days. It stores reported token counts and provider-reported
+estimated cost alongside the saved turn transaction. Charts aggregate those
+counts over local calendar days. Values absent from a runtime’s response stay
+unknown. v2 can capture a local profile named Claude-RL, but has no Remote Lock
+runner connection to supply that account’s remote readings.
+
+Chat prompts receive the latest quota snapshot for their attached account.
+User turns queued against a fresh, exhausted window wait for its reset and can
+be stopped while waiting. Native sessions are bound to their account.

@@ -1,3 +1,5 @@
+import { codexReadings } from "../usage/readings";
+import type { Quota } from "../shared/usage";
 import { z } from "zod";
 import type { ModelInfo } from "../shared/runtimes";
 import { codexCatalog, jsonLines } from "./models";
@@ -105,6 +107,39 @@ export function checkCodex(bin: string, opts: ProcessOptions) {
         clientInfo: { name: "agentos", version: "2" },
         capabilities: null,
       });
+    },
+  );
+}
+
+export function readCodexUsage(bin: string, opts: ProcessOptions) {
+  return session<Quota[]>(
+    bin,
+    ["app-server", ...codexConfig],
+    { ...opts, timeout: 10_000 },
+    ({ write, stdout, finish }) => {
+      stdout(
+        jsonLines((message) => {
+          if (message.id === 1) {
+            if (!message.result) return finish([]);
+            write('{"method":"initialized"}\n');
+            write(
+              '{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}\n',
+            );
+          } else if (message.id === 2) {
+            finish(codexReadings(message.result, Date.now()));
+          }
+        }),
+      );
+      write(
+        JSON.stringify({
+          id: 1,
+          method: "initialize",
+          params: {
+            clientInfo: { name: "agentos", version: "2" },
+            capabilities: null,
+          },
+        }) + "\n",
+      );
     },
   );
 }

@@ -9,6 +9,8 @@ import {
   NotificationsPage,
   useInbox,
 } from "./notifications";
+import { useUsage, usageAccounts } from "./usage/data";
+import { UsagePage } from "./usage/usage-page";
 import { SettingsPage } from "./settings-page";
 import type {
   AgentEdit,
@@ -82,8 +84,15 @@ function App() {
     "loading",
   );
   const [screen, setScreen] = useState<
-    "agents" | "settings" | "memory" | "notifications" | "system" | ChatAgent
-  >("agents");
+    | "control-center"
+    | "agents"
+    | "settings"
+    | "memory"
+    | "notifications"
+    | "system"
+    | ChatAgent
+  >("control-center");
+  const usage = useUsage(!boot);
   // Where the Memory views are: the global page's tab and turn, and the
   // agent page's tab, its Memory tab and turn, and a reply to reveal.
   const [memoryTab, setMemoryTab] = useState<MemoryTab>("memories");
@@ -631,6 +640,7 @@ function App() {
       Back to Notifications
     </Button>
   );
+  const accounts = usageAccounts(runtimeState?.accounts ?? []);
   const form = editResult?.id === editId ? editResult?.form : undefined;
   const blocked =
     limited || listStatus !== "ready"
@@ -645,6 +655,10 @@ function App() {
     >
       <AppSidebar
         agents={agents}
+        accounts={accounts}
+        usage={usage}
+        showControlCenter={() => setScreen("control-center")}
+        controlCenterOpen={screen === "control-center"}
         selected={agent?.id}
         limited={limited}
         working={working}
@@ -868,6 +882,15 @@ function App() {
                   }}
                 />
               </ChatLayout>
+            ) : screen === "control-center" ? (
+              <SidebarInset className="min-w-0 overflow-hidden">
+                <header className="flex min-h-[70px] shrink-0 items-center border-b px-8 py-3 max-[900px]:px-4">
+                  <h1>Control Center</h1>
+                </header>
+                <p className="px-8 py-6 text-sm text-muted-foreground max-[900px]:px-4">
+                  Nothing to show yet.
+                </p>
+              </SidebarInset>
             ) : screen === "notifications" ? (
               <SidebarInset className="min-w-0 overflow-hidden">
                 <NotificationsPage
@@ -881,19 +904,12 @@ function App() {
               </SidebarInset>
             ) : screen === "system" ? (
               <SidebarInset className="min-w-0 overflow-hidden">
-                <header className="flex items-center justify-between gap-3 border-b px-6 py-4">
-                  <h1 className="text-xl font-semibold">System</h1>
-                  {backToInbox}
-                </header>
-                <section
-                  aria-label="Updates"
-                  className="m-6 flex flex-col gap-2 rounded-lg border bg-card p-5"
-                >
-                  <h2 className="text-lg font-semibold">Updates</h2>
-                  <p className="text-sm text-muted-foreground">
-                    {systemUpdate?.preview ?? "No update notices."}
-                  </p>
-                </section>
+                <UsagePage
+                  accounts={accounts}
+                  usage={usage}
+                  actions={backToInbox}
+                  updates={systemUpdate?.preview ?? "No update notices."}
+                />
               </SidebarInset>
             ) : screen === "memory" ? (
               <SidebarInset className="min-w-0 overflow-hidden">

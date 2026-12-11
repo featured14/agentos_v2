@@ -1,3 +1,4 @@
+import { quota, turnTelemetry } from "../shared/usage";
 import { z } from "zod";
 import type { Recall } from "../memory/store";
 import { contextUsage, historyQuery, savedChatTurn } from "../shared/chat";
@@ -94,6 +95,7 @@ export const hostRequest = z.discriminatedUnion("type", [
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
     context: contextUsage.optional(),
+    telemetry: turnTelemetry.optional(),
   }),
   z.strictObject({
     type: z.literal("chat.continuation"),
@@ -102,6 +104,7 @@ export const hostRequest = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("chat.record"),
+    telemetry: turnTelemetry.optional(),
     chatId,
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
@@ -138,5 +141,7 @@ export const launchTarget = z
   .strictObject({
     bin: z.string().min(1).max(4096),
     env: z.record(z.string(), z.string()),
+    usageReadings: z.array(quota).max(2).optional(),
+    waitUntil: z.number().int().positive().optional(),
   })
   .nullable();

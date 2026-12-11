@@ -118,6 +118,7 @@ export type ChatUnavailableCode =
 
 export type TurnEvent =
   | { type: "start" }
+  | { type: "queued"; until: number }
   | { type: "delta"; text: string }
   | {
       type: "activity";
@@ -161,6 +162,10 @@ const unavailableCode = z.enum([
 /** Runtime validation of a TurnEvent crossing a process boundary. */
 export const turnEvent = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("start") }),
+  z.strictObject({
+    type: z.literal("queued"),
+    until: z.number().int().positive(),
+  }),
   z.strictObject({ type: z.literal("delta"), text: z.string() }),
   chatActivity.extend({ type: z.literal("activity") }),
   z.strictObject({

@@ -4,6 +4,8 @@ import {
   type InboxRequest,
   type NoticeInput,
 } from "../shared/notifications";
+import { quota, usageHistory } from "../shared/usage";
+import { usageObservation } from "../usage/storage";
 import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import {
@@ -97,6 +99,12 @@ export function loadStorage(workerPath: string, databasePath: string) {
           inboxItem.nullable(),
         ),
     },
+    latestUsage: (account: string) =>
+      call({ type: "usage.latest", account }, z.array(quota)),
+    usageHistory: (now: number) =>
+      call({ type: "usage.history", now }, usageHistory),
+    observeUsage: (request: z.infer<typeof usageObservation>) =>
+      call({ type: "usage.observe", ...request }, z.boolean()),
     runtimes: {
       list: () => call({ type: "runtime.list" }, runtimeList),
       write: (

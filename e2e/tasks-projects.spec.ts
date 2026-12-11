@@ -158,7 +158,7 @@ test.describe("tasks and projects", coverage, () => {
     app = await launch(directory);
     page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     agentId = await activate(page);
     await app.close();
