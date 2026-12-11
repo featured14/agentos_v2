@@ -270,15 +270,30 @@ const ChatTurn = memo(function ChatTurn({
               <Notice icon={<TriangleAlert />} tone="fail" alert>
                 <p className="font-semibold">Reply failed</p>
                 <p>{turn.error}</p>
-                <Button
-                  className="mt-2"
-                  size="sm"
-                  variant="outline"
-                  disabled={retryDisabled}
-                  onClick={() => retry(turn)}
-                >
-                  Retry
-                </Button>
+                {wake ? (
+                  // A wake-up is not the user's message: it runs again from
+                  // its schedule (Run now), never as a retried user turn.
+                  openSchedule && (
+                    <Button
+                      className="mt-2"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openSchedule(wake.scheduleId)}
+                    >
+                      Open schedule
+                    </Button>
+                  )
+                ) : (
+                  <Button
+                    className="mt-2"
+                    size="sm"
+                    variant="outline"
+                    disabled={retryDisabled}
+                    onClick={() => retry(turn)}
+                  >
+                    Retry
+                  </Button>
+                )}
               </Notice>
             </div>
           </Reveal>

@@ -376,6 +376,8 @@ export function startApp(
             // A wake-up that waited for this turn may start now.
             scheduler.poke(agentId);
           },
+          isWake: (agentId, turnId) =>
+            storage.schedule({ type: "schedule.isWake", agentId, turnId }),
           notes: (agentId, chatId) =>
             storage.schedule({ type: "schedule.notes", agentId, chatId }),
           marks: (agentId, chatId, page) =>

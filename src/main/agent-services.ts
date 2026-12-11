@@ -146,6 +146,8 @@ export function agentServices({
       const config = await definition();
       return {
         ...who,
+        // A scheduled wake-up is a system turn, whatever the host claims.
+        ...(turnInfo?.(agentId)?.runId && { origin: "system" as const }),
         grants: config ? memoryGrants(config.memoryGrants) : [],
       };
     };

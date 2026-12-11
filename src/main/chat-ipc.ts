@@ -83,6 +83,9 @@ export function installChatIpc(
     firstMessage?(agentId: string, chatId: string, prompt: string): void;
     /** A turn ended: its reply, if any, is saved. */
     settled?(agentId: string): void;
+    /** Whether a turn was a scheduled wake-up (it can't be retried as the
+     *  user's own message). */
+    isWake?(agentId: string, turnId: string): Promise<boolean>;
     /** Reminders shown in the chat since its last turn, for the next one. */
     notes?(agentId: string, chatId: string): Promise<string[]>;
     /** The scheduler's cards and markers around a page of the chat. */
@@ -423,6 +426,14 @@ export function installChatIpc(
     // Only the agent's own chats, and only while their project is active.
     const scope = await storage.chats.info(agentId, chatId);
     if (!scope || scope.project.archivedAt !== null) throw new Error(busy);
+    if (active.has(agentId) || held.has(agentId)) throw new Error(busy);
+    // A failed wake-up's prompt is the schedule's, not the user's: retrying
+    // it as a user turn would give it the user's authority.
+    if (
+      request.retryId &&
+      (await (hooks.isWake?.(agentId, request.retryId) ?? false))
+    )
+      throw new Error(busy);
     if (active.has(agentId) || held.has(agentId)) throw new Error(busy);
     if (!scope.chat.title && !request.retryId)
       hooks.firstMessage?.(agentId, chatId, request.prompt);

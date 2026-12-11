@@ -184,6 +184,45 @@ describe("the scheduler process", () => {
   });
 });
 
+describe("wake-up turns in the kernel", () => {
+  it("gives a wake-up's memory calls the system origin, whatever the host claims", async () => {
+    const agentId = randomUUID();
+    const logged: { origin: string }[] = [];
+    let running: { chatId: string; turnId: string; runId?: string } = {
+      chatId: randomUUID(),
+      turnId: randomUUID(),
+      runId: "x:1",
+    };
+    const serve = agentServices({
+      storage: {
+        registry: { get: async () => null },
+      } as never,
+      runtimes: { chatLaunch: async () => undefined },
+      memory: {
+        recall: async () => ({}) as never,
+        call: async (op: { who?: { origin: string } }) => {
+          if (op.who) logged.push(op.who);
+          return null;
+        },
+      } as never,
+      turnInfo: () => running,
+    });
+    const who = {
+      agentId,
+      turnId: running.turnId,
+      session: randomUUID(),
+      origin: "user" as const,
+      runtime: "codex",
+      model: "m",
+      grants: [],
+    };
+    await serve(agentId, { type: "memory.log", who });
+    running = { chatId: running.chatId, turnId: running.turnId };
+    await serve(agentId, { type: "memory.log", who });
+    expect(logged.map((entry) => entry.origin)).toEqual(["system", "user"]);
+  });
+});
+
 describe("notification events", () => {
   it("publishes typed, content-free events and isolates listeners", () => {
     const events = new NotificationEvents();

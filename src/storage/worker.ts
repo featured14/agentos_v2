@@ -128,6 +128,7 @@ function start(port: MessagePort) {
         case "schedule.unblock":
         case "schedule.nextWake":
         case "schedule.recover":
+        case "schedule.isWake":
         case "schedule.running":
           // Validated against scheduleReplies by the caller.
           return schedules(request) as z.infer<typeof storageReply>;

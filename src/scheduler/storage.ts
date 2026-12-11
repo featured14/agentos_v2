@@ -214,6 +214,8 @@ export const scheduleRequest = z.discriminatedUnion("type", [
     now: epoch,
     live: z.array(runId).max(100),
   }),
+  /** Whether one of the agent's turns was a scheduled wake-up. */
+  z.strictObject({ type: z.literal("schedule.isWake"), agentId, turnId: uuid }),
   /** The agent's running wake-up of a schedule, for Stop. */
   z.strictObject({ type: z.literal("schedule.running"), ...scope }),
 ]);
@@ -267,6 +269,7 @@ export const scheduleReplies = {
   "schedule.unblock": z.number().int().nonnegative(),
   "schedule.nextWake": epoch.nullable(),
   "schedule.recover": changes,
+  "schedule.isWake": z.boolean(),
   "schedule.running": z
     .strictObject({ runId, chatId: uuid.nullable(), turnId: uuid.nullable() })
     .nullable(),

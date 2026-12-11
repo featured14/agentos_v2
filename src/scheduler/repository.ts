@@ -1478,6 +1478,12 @@ export function scheduleRepository(db: DatabaseSync) {
         return nextWake();
       case "schedule.recover":
         return recover(request);
+      case "schedule.isWake":
+        return !!db
+          .prepare(
+            "SELECT 1 FROM schedule_runs WHERE agent_id = ? AND turn_id = ?",
+          )
+          .get(request.agentId, request.turnId);
       case "schedule.running":
         return running(request);
     }
