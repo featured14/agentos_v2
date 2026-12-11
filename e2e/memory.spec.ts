@@ -539,6 +539,7 @@ test(
         await expect(tabs.getByRole("tab")).toHaveText([
           "Projects",
           "Tasks",
+          "Schedule",
           "Memory",
           "Overview",
         ]);

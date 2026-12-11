@@ -299,8 +299,12 @@ test.describe("schedule", coverage, () => {
     await expect(page.getByText("Mira only")).toHaveCount(0);
     await page.getByRole("button", { name: "History" }).click();
     await expect(page.getByText("Nothing has run yet")).toBeVisible();
+    // Mira's tab is where it was: on that schedule.
     await openAgent("Mira");
-    await page.getByRole("button", { name: "Upcoming" }).click();
+    await expect(
+      page.getByRole("heading", { name: "Mira only" }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "Schedule", exact: true }).click();
     await expect(page.getByRole("button", { name: /Mira only/ })).toBeVisible();
   });
 

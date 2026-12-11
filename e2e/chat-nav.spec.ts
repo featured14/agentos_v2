@@ -185,9 +185,15 @@ test.describe("chat and project navigation", coverage, () => {
 
   test("the chat stays on the right beside every agent tab", async () => {
     await expect(page.getByRole("tablist", { name: "Mira page" })).toHaveText(
-      /^Projects\s*Tasks\s*Memory\s*Overview$/,
+      /^Projects\s*Tasks\s*Schedule\s*Memory\s*Overview$/,
     );
-    for (const name of ["Projects", "Tasks", "Memory", "Overview"]) {
+    for (const name of [
+      "Projects",
+      "Tasks",
+      "Schedule",
+      "Memory",
+      "Overview",
+    ]) {
       await tab(name).click();
       await expect(tab(name)).toHaveAttribute("aria-selected", "true");
       await expect(chat()).toBeVisible();

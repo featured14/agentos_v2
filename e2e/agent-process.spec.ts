@@ -23,7 +23,8 @@ async function hostPids(app: ElectronApplication) {
     .split("\n")
     .flatMap((line) => {
       const [pid, ppid, ...command] = line.trim().split(/\s+/);
-      return Number(ppid) === parent && command.join(" ").includes("host.js")
+      return Number(ppid) === parent &&
+        command.join(" ").includes("agent/host.js")
         ? [Number(pid)]
         : [];
     })
