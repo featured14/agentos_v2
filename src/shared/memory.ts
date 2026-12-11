@@ -10,6 +10,7 @@ export const memoryRequest = z.discriminatedUnion("kind", [
       "memory_save",
       "memory_update",
       "memory_forget",
+      "memory_move",
       "memory_proposals",
     ]),
     args: z.unknown(),
@@ -72,6 +73,20 @@ export const memoryKinds = [
 ] as const;
 export type MemoryKind = (typeof memoryKinds)[number];
 
+/** The shared scope every main agent reads and writes unless its definition
+ *  grants it otherwise. Writing to it stays an explicit act of a user turn. */
+export const commonScope = "everyone";
+
+/** A main agent's effective memory grants: its definition's, plus the common
+ *  scope when the definition does not mention it. */
+export function memoryGrants(
+  grants: readonly { scope: string; write: boolean }[] = [],
+) {
+  return grants.some((grant) => grant.scope === commonScope)
+    ? [...grants]
+    : [...grants, { scope: commonScope, write: true }];
+}
+
 /** Where an entry is stored: an agent's private store or a shared scope. */
 export type MemoryOwner =
   { type: "agent"; agentId: string } | { type: "shared"; scope: string };
@@ -84,6 +99,9 @@ export interface MemoryRecord {
   why?: string;
   kind: MemoryKind;
   scope: string;
+  /** The project a private entry is limited to; absent when it holds in
+   *  every project. */
+  project?: string;
   status: "active" | "obsolete";
   pinned: boolean;
   tags: string[];
@@ -185,7 +203,7 @@ export interface MemoryViewResponse {
 /** One engine operation, as it starts and as it ends. */
 export interface MemoryActivity {
   id: string;
-  operation: "recall" | "save" | "update" | "forget";
+  operation: "recall" | "save" | "update" | "forget" | "move";
   phase: "started" | "completed" | "failed";
   agentId: string;
   at: number;
@@ -198,5 +216,6 @@ export interface MemoryActivity {
 export const memoryWriteResult = z.looseObject({
   refused: z.string().optional(),
   saved: z.looseObject({ id: memoryId }).nullable().optional(),
+  moved: z.looseObject({ id: memoryId }).nullable().optional(),
   similar: z.array(z.looseObject({ title: z.string() })).optional(),
 });

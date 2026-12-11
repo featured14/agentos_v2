@@ -12,6 +12,7 @@ const writes: Record<string, MemoryActivity["operation"] | undefined> = {
   memory_save: "save",
   memory_update: "update",
   memory_forget: "forget",
+  memory_move: "move",
 };
 
 /** Memory page reads, served by the read-only lane. */

@@ -13,6 +13,7 @@ import {
   filterMemories,
   graphModel,
   matchedFields,
+  moveTargets,
   ownerLabel,
   scopeLabel,
   scoreLabel,
@@ -182,6 +183,58 @@ describe("memory display helpers", () => {
     expect(scoreLabel({ semantic: 0.913 })).toBe("0.91");
     expect(scoreLabel({ terms: 1 })).toBe("1 term");
     expect(scoreLabel({})).toBe("—");
+  });
+
+  it("offers moves the store allows: a private entry through its owner, a shared one through its writers", () => {
+    const team = [
+      {
+        id: "mira",
+        name: "Mira",
+        grants: [
+          { scope: "everyone", write: true },
+          { scope: "notes", write: false },
+        ],
+      },
+      {
+        id: "nico",
+        name: "Nico",
+        grants: [{ scope: "everyone", write: true }],
+      },
+    ];
+    const labels = (memory: Parameters<typeof moveTargets>[0]) =>
+      moveTargets(memory, team).map(({ label, agentId, to }) => [
+        label,
+        agentId,
+        to,
+      ]);
+    expect(labels(record({ id: "a" }))).toEqual([
+      ["Shared · Everyone", "mira", "everyone"],
+    ]);
+    expect(labels(record({ id: "b", project: "p1" }))).toEqual([
+      ["Mira · Private, every project", "mira", "private"],
+      ["Shared · Everyone", "mira", "everyone"],
+    ]);
+    expect(
+      labels(
+        record({
+          id: "c",
+          scope: "everyone",
+          owner: { type: "shared", scope: "everyone" },
+        }),
+      ),
+    ).toEqual([
+      ["Mira · Private", "mira", "private"],
+      ["Nico · Private", "nico", "private"],
+    ]);
+    expect(
+      labels(
+        record({
+          id: "d",
+          scope: "notes",
+          owner: { type: "shared", scope: "notes" },
+        }),
+      ),
+    ).toEqual([]);
   });
 
   it("groups the graph by agent or scope and keeps only links inside the set", () => {

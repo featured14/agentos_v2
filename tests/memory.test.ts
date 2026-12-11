@@ -16,6 +16,7 @@ import { memoryTools } from "../src/memory/tools";
 import { ToolCatalogue } from "../src/tools/catalogue";
 import { memoryService } from "../src/memory/service";
 import { safeText, type Identity } from "../src/memory/protocol";
+import { commonScope, memoryGrants } from "../src/shared/memory";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { runtimeSchema } from "../src/runtimes/migrations";
 import { projectsSchema } from "../src/tasks/migrations";
@@ -316,6 +317,225 @@ describe("memory", () => {
         superseded_by: local.id,
       }),
     ).toEqual({ refused: "invalid_replacement" });
+  });
+
+  it("moves an agent's own memory to the common scope and keeps its history", async () => {
+    const mira: Identity = {
+      ...identity(),
+      grants: memoryGrants(),
+      project: randomUUID(),
+    };
+    const nico: Identity = { ...identity(), grants: memoryGrants() };
+    expect(commonScope).toBe("everyone");
+    const own = await save(store, mira, {
+      ...entry,
+      title: "Task numbers",
+      content:
+        "Task numbers count per agent, so a new project can start at #2.",
+    });
+    expect(own.project).toBe(mira.project);
+    const result = await store.tool(mira, "memory_move", {
+      id: own.id,
+      to: "everyone",
+      reason: "Bogdan asked that every agent knows it",
+    });
+    expect(result).toMatchObject({
+      moved: { scope: "everyone", rev: 1, shareable: false, links: [] },
+      retired: own.id,
+    });
+    const moved = (result as { moved: { id: string; project?: string } }).moved;
+    expect(moved.id).not.toBe(own.id);
+    expect(moved.project).toBeUndefined();
+    // Another agent sees the moved entry, in any project, but not the original.
+    expect(
+      await store.tool({ ...nico, project: randomUUID() }, "memory_search", {
+        query: "task numbers project",
+      }),
+    ).toMatchObject({ hits: [{ id: moved.id, scope: "everyone" }] });
+    expect(await store.tool(nico, "memory_get", { ids: [own.id] })).toEqual({
+      memories: [],
+    });
+    // The original is retired with a pointer, never deleted.
+    expect(
+      await store.tool(mira, "memory_get", { ids: [own.id] }),
+    ).toMatchObject({
+      memories: [{ status: "obsolete", superseded_by: moved.id, rev: 2 }],
+    });
+    const operator = { ...mira, operator: true };
+    expect(
+      store
+        .revisions(operator, own.id)
+        .map((row: Record<string, unknown>) => row.change_note),
+    ).toEqual([
+      "Moved to everyone: Bogdan asked that every agent knows it",
+      "Created",
+    ]);
+    expect(store.revisions(operator, moved.id)).toMatchObject([
+      {
+        change_note:
+          "Moved from a private store: Bogdan asked that every agent knows it",
+      },
+    ]);
+    expect(
+      await store.tool(nico, "memory_get", { ids: [moved.id] }),
+    ).toMatchObject({
+      memories: [
+        {
+          provenance: {
+            author: mira.agentId,
+            sources: [
+              { type: "turn", ref: mira.turnId },
+              { type: "memory", ref: own.id },
+            ],
+          },
+        },
+      ],
+    });
+    // A retired original can't move again; a copy keeps the original active.
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: own.id,
+        to: "everyone",
+        reason: "again",
+      }),
+    ).toEqual({ moved: null, refused: "not_active" });
+    const other = await save(store, mira, {
+      ...entry,
+      title: "Board columns",
+      content: "The board has todo, in progress and done columns.",
+    });
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: other.id,
+        to: "everyone",
+        copy: true,
+        reason: "share it",
+      }),
+    ).toMatchObject({ moved: { scope: "everyone" } });
+    expect(
+      await store.tool(mira, "memory_get", { ids: [other.id] }),
+    ).toMatchObject({ memories: [{ status: "active", rev: 1 }] });
+    // The same content again is refused as a duplicate.
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: other.id,
+        to: "everyone",
+        copy: true,
+        reason: "share it twice",
+      }),
+    ).toMatchObject({ moved: null, refused: "duplicate" });
+  });
+
+  it("lets only the owner move a private memory, and only from a user turn", async () => {
+    const owner: Identity = { ...identity(), grants: memoryGrants() };
+    const other: Identity = { ...identity(), grants: memoryGrants() };
+    const mine = await save(store, owner);
+    const move = (who: Identity, args: object) =>
+      store.tool(who, "memory_move", { reason: "test", ...args });
+    // Another agent can't reach it, even with the same grants.
+    expect(await move(other, { id: mine.id, to: "everyone" })).toEqual({
+      moved: null,
+      refused: "scope_denied",
+    });
+    // A delegated identity never reaches the private store.
+    expect(
+      await move(
+        { ...owner, delegated: true },
+        { id: mine.id, to: "everyone" },
+      ),
+    ).toEqual({ moved: null, refused: "scope_denied" });
+    // A read-only grant or an ungranted scope is no target.
+    expect(
+      await move(
+        { ...owner, grants: [{ scope: "everyone", write: false }] },
+        { id: mine.id, to: "everyone" },
+      ),
+    ).toEqual({ moved: null, refused: "scope_denied" });
+    expect(await move(owner, { id: mine.id, to: "team" })).toEqual({
+      moved: null,
+      refused: "scope_denied",
+    });
+    // Scheduled and untrusted turns don't get the tool; a scheduled turn
+    // can't save to a shared scope either.
+    for (const origin of ["system", "untrusted"] as const)
+      await expect(
+        move({ ...owner, origin }, { id: mine.id, to: "everyone" }),
+      ).rejects.toThrow("unavailable");
+    expect(
+      await store.tool({ ...owner, origin: "system" }, "memory_save", {
+        ...entry,
+        title: "Scheduled share",
+        content: "A scheduled turn tries to share this.",
+        scope: "everyone",
+      }),
+    ).toEqual({ saved: null, refused: "scope_denied" });
+    // An agent can't move a shared memory, even with a write grant.
+    const shared = (
+      (await move(owner, { id: mine.id, to: "everyone" })) as {
+        moved: { id: string };
+      }
+    ).moved;
+    expect(await move(other, { id: shared.id, to: "private" })).toEqual({
+      moved: null,
+      refused: "scope_denied",
+    });
+    // The operator can move it into one agent's private store.
+    const back = await move(
+      { ...other, operator: true },
+      { id: shared.id, to: "private", global: true },
+    );
+    expect(back).toMatchObject({ moved: { scope: "private" } });
+    const id = (back as { moved: { id: string } }).moved.id;
+    expect(await store.tool(other, "memory_get", { ids: [id] })).toMatchObject({
+      memories: [{ id }],
+    });
+    expect(await store.tool(owner, "memory_get", { ids: [id] })).toEqual({
+      memories: [],
+    });
+  });
+
+  it("moves a private memory between one project and every project in place", async () => {
+    const owner = identity();
+    const home = { ...owner, project: randomUUID() };
+    const work = { ...owner, project: randomUUID(), turnId: randomUUID() };
+    const local = await save(store, home);
+    const move = (who: Identity, args: object) =>
+      store.tool(who, "memory_move", {
+        id: local.id,
+        to: "private",
+        reason: "test",
+        ...args,
+      });
+    // Another project can't see it, so can't move it either.
+    expect(await move(work, { global: true })).toMatchObject({
+      refused: "scope_denied",
+    });
+    expect(await move(home, {})).toEqual({
+      moved: null,
+      refused: "invalid_target",
+    });
+    expect(await move(home, { global: true })).toMatchObject({
+      moved: { id: local.id, rev: 2 },
+    });
+    expect(
+      await store.tool(work, "memory_get", { ids: [local.id] }),
+    ).toMatchObject({ memories: [{ id: local.id }] });
+    // From another project's chat it can be limited to that project.
+    expect(await move(work, { global: false })).toMatchObject({
+      moved: { id: local.id, rev: 3, project: work.project },
+    });
+    expect(await store.tool(home, "memory_get", { ids: [local.id] })).toEqual({
+      memories: [],
+    });
+    // Without a project chat there is no project to limit it to.
+    expect(await move({ ...owner, operator: true }, { global: false })).toEqual(
+      { moved: null, refused: "no_project" },
+    );
+    expect(
+      store
+        .revisions({ ...owner, operator: true }, local.id)
+        .map((row: Record<string, unknown>) => row.change_note),
+    ).toEqual(["Limited to one project: test", "Made global: test", "Created"]);
   });
 
   it("records escaped bounded recall and repeats it only after a revision changes", async () => {

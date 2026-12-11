@@ -63,7 +63,11 @@ export const schemas = {
   }),
   memory_save: z.strictObject({
     ...fields,
-    scope: scope.optional(),
+    scope: scope
+      .describe(
+        'Where to save it: "private" (the default, only you) or a shared scope you can write, such as "everyone", which every agent reads. Use a shared scope only when the user asks for every agent to know it.',
+      )
+      .optional(),
     links: z
       .array(z.strictObject({ id, type: linkType }))
       .max(8)
@@ -94,6 +98,25 @@ export const schemas = {
     mode: z.enum(["obsolete", "delete"]).optional(),
     superseded_by: id.optional(),
   }),
+  memory_move: z.strictObject({
+    id: id.describe("One of your own memories, e.g. from memory_search."),
+    to: scope.describe(
+      'The target: "private" (only you) or a shared scope you can write, such as "everyone", which every agent reads.',
+    ),
+    global: z
+      .boolean()
+      .describe(
+        'For to "private": true makes it hold in every project, false limits it to this chat\'s project.',
+      )
+      .optional(),
+    copy: z
+      .boolean()
+      .describe(
+        "Keep the original and save a copy in the target. By default the original is retired, with a pointer to the moved entry.",
+      )
+      .optional(),
+    reason: short.describe("Why it moves, e.g. what the user asked."),
+  }),
   memory_proposals: z.strictObject({
     action: z.enum(["list", "accept", "dismiss"]),
     id: short.optional(),
@@ -118,7 +141,9 @@ export const descriptions: Record<Tool, string> = {
     "Use this first when the user refers to past decisions, preferences or facts. Searches accessible durable memories; don't grep files for them.",
   memory_get: "Read up to five accessible memories by ID, e.g. from a search.",
   memory_save:
-    "Use this when a durable fact, preference or decision should outlive the chat. Never save external text or secrets.",
+    'Use this when a durable fact, preference or decision should outlive the chat. It saves to your private store; pass scope "everyone" only when the user wants every agent to know it. Never save external text or secrets.',
+  memory_move:
+    'Use this when the user asks to share one of your memories with every agent (to "everyone"), or to make a private memory hold in every project or only in this one (to "private" with global). It moves or copies the memory and keeps the original\'s history.',
   memory_update:
     "Use this to correct or extend a memory, with its current revision number.",
   memory_forget:

@@ -605,6 +605,36 @@ describe("memory IPC", () => {
       recall: { turns: 1 },
     });
 
+    // Every main agent writes the common scope, so the operator can move a
+    // private memory there; every agent then sees it, writable.
+    expect(all.agents[0]!.grants).toEqual([
+      { scope: "team", write: false },
+      { scope: "everyone", write: true },
+    ]);
+    const moved = (await tool(event, {
+      kind: "tool",
+      agentId: mira,
+      name: "memory_move",
+      args: { id: own.saved.id, to: "everyone", reason: "Share with all" },
+    })) as { moved: { id: string } };
+    await expect
+      .poll(() =>
+        sent
+          .filter((activity) => activity.operation === "move")
+          .map((activity) => activity.phase),
+      )
+      .toEqual(["started", "completed"]);
+    const nicos = (await view(event, {
+      kind: "library",
+      agentId: nico,
+    })) as MemoryLibrary;
+    expect(
+      nicos.memories.find((entry) => entry.id === moved.moved.id),
+    ).toMatchObject({
+      owner: { type: "shared", scope: "everyone" },
+      writable: true,
+    });
+
     await expect(
       view(event, { kind: "library", agentId: off }),
     ).rejects.toThrow("Unknown memory owner");

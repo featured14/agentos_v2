@@ -127,6 +127,7 @@ export function memoryTools(
     viaEngine("memory_save"),
     viaEngine("memory_update"),
     viaEngine("memory_forget"),
+    viaEngine("memory_move"),
     defineTool({
       ...base("memory_proposals"),
       // A scheduled (system) turn may list proposals, never act on them.

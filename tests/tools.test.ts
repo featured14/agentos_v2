@@ -226,6 +226,7 @@ describe("memory family", () => {
       "memory_save",
       "memory_update",
       "memory_forget",
+      "memory_move",
       "memory_proposals",
       "history_search",
       "history_get",
@@ -243,6 +244,30 @@ describe("memory family", () => {
     expect(
       names(tools.list({ who: who("untrusted"), families: memory })),
     ).toEqual(["memory_search", "memory_get"]);
+  });
+
+  it("tells the model how to share a memory or change its project scope", () => {
+    const listed = catalogue().list({ who: who(), families: memory });
+    const schema = (name: string) =>
+      listed.find((tool) => tool.name === name)?.inputSchema as {
+        properties: Record<string, { description?: string }>;
+        required?: string[];
+      };
+    const move = listed.find((tool) => tool.name === "memory_move");
+    expect(move?.description).toMatch(/every agent.*"everyone"/);
+    expect(schema("memory_move").required).toEqual(["id", "to", "reason"]);
+    expect(Object.keys(schema("memory_move").properties)).toEqual([
+      "id",
+      "to",
+      "global",
+      "copy",
+      "reason",
+    ]);
+    for (const field of ["to", "global", "copy"])
+      expect(schema("memory_move").properties[field]?.description).toBeTruthy();
+    expect(schema("memory_save").properties.scope?.description).toContain(
+      '"everyone"',
+    );
   });
 
   it("loads the clock and memory search and get up front, the rest on demand", () => {

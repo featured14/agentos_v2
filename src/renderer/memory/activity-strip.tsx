@@ -15,6 +15,10 @@ const running: Record<MemoryActivity["operation"], [string, string]> = {
   ],
   update: ["Updating a memory", "Writing a new revision"],
   forget: ["Retiring a memory", "Marking it obsolete and keeping its history"],
+  move: [
+    "Moving a memory",
+    "Writing it to its new scope and keeping its history",
+  ],
 };
 
 function outcome(activity: MemoryActivity) {
@@ -24,9 +28,12 @@ function outcome(activity: MemoryActivity) {
       ? "Recall skipped: over the time budget"
       : `Recalled ${activity.injected ?? 0} ${activity.injected === 1 ? "memory" : "memories"}`;
   if (activity.refused) return "Memory refused the change";
-  return { save: "Saved", update: "Updated", forget: "Retired" }[
-    activity.operation
-  ];
+  return {
+    save: "Saved",
+    update: "Updated",
+    forget: "Retired",
+    move: "Moved",
+  }[activity.operation];
 }
 
 /** What the memory engine is doing right now. It animates only while an

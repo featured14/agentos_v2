@@ -166,6 +166,7 @@ export function shapeLibrary(
         ...(memory.why && { why: memory.why }),
         kind: memory.kind,
         scope: memory.scope,
+        ...(memory.project && { project: memory.project }),
         status: memory.status,
         pinned: memory.pinned,
         tags: memory.tags ?? [],

@@ -1,6 +1,7 @@
 import { ipcMain, type WebContents } from "electron";
 import { channels } from "../shared/shell";
 import {
+  memoryGrants,
   memoryRequest,
   memoryViewRequest,
   type MemoryAgentSummary,
@@ -24,7 +25,7 @@ async function memoryAgents(registry: Registry, only?: string) {
         id,
         name: definition.name,
         ...(definition.config?.color && { color: definition.config.color }),
-        grants: definition.config?.memoryGrants ?? [],
+        grants: memoryGrants(definition.config?.memoryGrants),
       });
   };
   if (only) {
@@ -60,7 +61,7 @@ export function installMemoryIpc(
       throw new Error("Unknown memory owner");
     const who = operator(
       input.agentId,
-      entry.revision.definition.config?.memoryGrants ?? [],
+      memoryGrants(entry.revision.definition.config?.memoryGrants),
       input.kind === "recallLog" ? input.turnId : undefined,
     );
     switch (input.kind) {

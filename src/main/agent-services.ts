@@ -2,6 +2,7 @@ import type { HostRequest } from "../agent/protocol";
 import type { MemoryService } from "../memory/service";
 import type { Runtimes } from "../runtimes/module";
 import type { loadStorage } from "../storage/module";
+import { memoryGrants } from "../shared/memory";
 import { agentView, type TaskOp } from "../tasks/tools";
 
 /**
@@ -131,7 +132,11 @@ export function agentServices({
     // definition rather than whatever the host claims.
     const own = async <T extends { agentId: string }>(who: T) => {
       if (who.agentId !== agentId) throw new Error("Wrong agent");
-      return { ...who, grants: (await definition())?.memoryGrants ?? [] };
+      const config = await definition();
+      return {
+        ...who,
+        grants: config ? memoryGrants(config.memoryGrants) : [],
+      };
     };
     // The turn's chat, which must be this agent's, and its project: the only
     // scope the agent's history and board tools see.

@@ -320,6 +320,21 @@ export class Store {
     }
   }
 
+  /** Whether the agent used up its saves for this turn or day. The operator
+   *  has no quota. */
+  private overQuota(who: Identity, quota: DatabaseSync, day: string) {
+    if (who.operator) return false;
+    const count = (column: "turn" | "day", value: string) =>
+      Number(
+        quota
+          .prepare(
+            `SELECT count(*) n FROM memory_saves WHERE author=? AND ${column}=?`,
+          )
+          .get(who.agentId, value)?.n,
+      );
+    return count("turn", who.turnId) >= 5 || count("day", day) >= 20;
+  }
+
   private write(db: DatabaseSync, memory: Memory, note: string, who: Identity) {
     const value = JSON.stringify(memory);
     db.prepare(
@@ -596,7 +611,10 @@ export class Store {
         const selected = this.scopes(who, true).find(
           (store) => store.scope === scope,
         );
-        if (!selected) return { saved: null, refused: "scope_denied" };
+        // Writing for every agent is the user's explicit act, never a
+        // scheduled or report turn's.
+        if (!selected || (scope !== "private" && who.origin !== "user"))
+          return { saved: null, refused: "scope_denied" };
         const refused = refusal({
           title: fields.title,
           content: fields.content,
@@ -627,23 +645,7 @@ export class Store {
         const updated = now(),
           day = updated.slice(0, 10);
         const quota = this.open(who.delegated ? selected.key : who.agentId);
-        if (
-          !who.operator &&
-          (Number(
-            quota
-              .prepare(
-                "SELECT count(*) n FROM memory_saves WHERE author=? AND turn=?",
-              )
-              .get(who.agentId, who.turnId)?.n,
-          ) >= 5 ||
-            Number(
-              quota
-                .prepare(
-                  "SELECT count(*) n FROM memory_saves WHERE author=? AND day=?",
-                )
-                .get(who.agentId, day)?.n,
-            ) >= 20)
-        )
+        if (this.overQuota(who, quota, day))
           return { saved: null, refused: "rate_limited" };
         const neighbors = await this.search(
           { ...who, operator: true },
@@ -818,6 +820,8 @@ export class Store {
         );
         return { status: input.mode === "delete" ? "forgotten" : "obsolete" };
       }
+      case "memory_move":
+        return this.move(who, schemas.memory_move.parse(args));
       case "memory_proposals": {
         const input = schemas.memory_proposals.parse(args);
         // M2 populates proposals after explicit-save detection and distillation.
@@ -828,6 +832,127 @@ export class Store {
       default:
         throw new Error("History belongs to the host storage service");
     }
+  }
+
+  /** Moves or copies a memory to another store, or between one project and
+   *  every project within the private store. An agent moves only its own
+   *  private memories; the operator may also move shared ones. Nothing is
+   *  deleted: a moved original is retired with a pointer to its successor. */
+  private move(who: Identity, input: Input<"memory_move">) {
+    const found = this.lookup(who, input.id);
+    const writable = this.scopes(who, true);
+    if (
+      !found ||
+      !writable.some((store) => store.scope === found.memory.scope) ||
+      (!who.operator && found.memory.scope !== "private")
+    )
+      return { moved: null, refused: "scope_denied" };
+    const { db, memory } = found;
+    if (!active(memory)) return { moved: null, refused: "not_active" };
+    const target = writable.find((store) => store.scope === input.to);
+    if (!target || who.origin !== "user")
+      return { moved: null, refused: "scope_denied" };
+    const refused = refusal(input.reason);
+    if (refused) return { moved: null, refused };
+    // Without a project chat, a private memory can only hold everywhere.
+    const project =
+      target.scope === "private" && input.global === false
+        ? who.project
+        : undefined;
+    if (target.scope === "private" && input.global === false && !project)
+      return { moved: null, refused: "no_project" };
+    const updated = now();
+
+    if (target.scope === memory.scope) {
+      // Same store: only a private memory's project changes, in place.
+      if (
+        input.copy ||
+        memory.scope !== "private" ||
+        input.global === undefined
+      )
+        return { moved: null, refused: "invalid_target" };
+      if (project === memory.project) return { moved: memory, unchanged: true };
+      // Undefined fields drop out when the entry is serialized.
+      const next: Memory = {
+        ...memory,
+        project,
+        rev: memory.rev + 1,
+        updated,
+      };
+      transaction(db, () =>
+        this.write(
+          db,
+          next,
+          (project ? "Limited to one project: " : "Made global: ") +
+            input.reason,
+          who,
+        ),
+      );
+      return { moved: next };
+    }
+
+    const destination = this.open(target.key);
+    const day = updated.slice(0, 10);
+    const quota = who.operator ? undefined : this.open(who.agentId);
+    if (quota && this.overQuota(who, quota, day))
+      return { moved: null, refused: "rate_limited" };
+    const twin = destination
+      .prepare("SELECT data FROM memories WHERE status='active' AND kind=?")
+      .all(memory.kind)
+      .map((row) => JSON.parse(String(row.data)) as Memory)
+      .find((m) => m.content.toLowerCase() === memory.content.toLowerCase());
+    if (twin)
+      return {
+        moved: null,
+        refused: "duplicate",
+        similar: [{ id: twin.id, title: twin.title }],
+      };
+    const source = provenance(who, updated);
+
+    const next: Memory = {
+      ...memory,
+      id: "mem-" + randomBytes(4).toString("hex"),
+      scope: target.scope,
+      rev: 1,
+      // Sharing needs the operator's fresh review before untrusted turns
+      // see it; links into the old store would not resolve there.
+      shareable: false,
+      links: [],
+      valid_from: updated,
+      updated,
+      provenance: {
+        ...source,
+        sources: [...source.sources, { type: "memory", ref: memory.id }],
+      },
+      project,
+      valid_to: undefined,
+      superseded_by: undefined,
+    };
+    const note =
+      (input.copy ? "Copied from " : "Moved from ") +
+      (memory.scope === "private" ? "a private store" : memory.scope) +
+      ": " +
+      input.reason;
+    // Two stores cannot share a transaction. The copy is written first, so a
+    // failure in between leaves both active, never neither. An agent only
+    // moves out of its private store, so its quota is never the destination.
+    transaction(destination, () => this.write(destination, next, note, who));
+    if (quota)
+      quota
+        .prepare("INSERT INTO memory_saves VALUES(?,?,?,?)")
+        .run(next.id, who.turnId, who.agentId, day);
+    if (!input.copy)
+      transaction(db, () =>
+        this.retire(
+          db,
+          memory,
+          who,
+          "Moved to " + target.scope + ": " + input.reason,
+          false,
+          next.id,
+        ),
+      );
+    return { moved: next, ...(!input.copy && { retired: memory.id }) };
   }
 
   revisions(who: Identity, id: string) {

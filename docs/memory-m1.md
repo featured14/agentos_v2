@@ -4,7 +4,21 @@ The app starts a dedicated SQLite worker on demand. It keeps private stores
 under `userData/memory/<agent-id>.sqlite` and explicitly granted stores under
 `userData/memory/shared-<scope>.sqlite`. The app chooses both files and
 provenance from the active definition and turn, never from MCP claims.
-Shared grants default to none. Only the operator can mark a shared entry
+Every main agent reads and writes the common shared scope `everyone`, unless
+its definition grants that scope differently; other shared scopes need an
+explicit grant. Only user turns (and the operator) write to a shared scope:
+scheduled and report turns keep to the private store.
+
+`memory_move` changes where a memory lives. An agent moves only its own
+private memories: to a shared scope it may write (a new entry in that store;
+the original is retired as obsolete with a pointer to it, or kept with `copy`),
+or between the chat's project and every project (`to: "private"` with
+`global`; the same entry gets a new revision). Moves to a shared store count
+against the save quota and refuse an identical active entry there. The
+operator may also move a shared entry into a private store. A moved entry
+starts unshareable and without links, and its provenance names the original.
+
+Only the operator can mark a shared entry
 shareable for untrusted reads. Editing the content clears that approval. Revision snapshots are immutable. Retirement
 and soft deletion keep the revision trail. Removing an agent removes its
 private store and snapshots but does not touch shared stores.

@@ -89,6 +89,7 @@ describe.each(["claude", "codex"] as const)(
       "memory_save",
       "memory_update",
       "memory_forget",
+      "memory_move",
       "memory_proposals",
       "history_search",
       "history_get",
