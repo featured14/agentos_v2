@@ -927,11 +927,12 @@ export class Store {
       .all(memory.kind)
       .map((row) => JSON.parse(String(row.data)) as Memory)
       .filter((m) => !m.project || m.project === project);
-    // An earlier copy of this very revision, with exactly the visibility
-    // asked for: a copy, or a move interrupted before the original was
-    // retired. Finish from it instead of refusing.
+    // An earlier, unedited copy of this very revision, with exactly the
+    // visibility asked for: a copy, or a move interrupted before the original
+    // was retired. Finish from it instead of refusing.
     const earlier = present.find(
       (m) =>
+        m.rev === 1 &&
         m.project === project &&
         m.provenance.sources.some(
           (ref) =>

@@ -591,6 +591,36 @@ describe("memory", () => {
     const moved = (await share({})).moved!;
     expect(moved.id).not.toBe(copy.id);
     expect(moved.content).toBe("Use a third canary for validation.");
+    // A copy edited in its new store is not reused either: the move keeps
+    // the original's text.
+    const later: Identity = { ...who, turnId: randomUUID() };
+    const second = await save(store, later, {
+      ...entry,
+      title: "Blue canary",
+      content: "Use the blue canary.",
+    });
+    const blue = (await store.tool(later, "memory_move", {
+      id: second.id,
+      to: "everyone",
+      copy: true,
+      reason: "share",
+    })) as { moved: { id: string } };
+    await store.tool(later, "memory_update", {
+      id: blue.moved.id,
+      expected_rev: 1,
+      patch: { content: "Use the green canary." },
+      change_note: "Edited the copy",
+    });
+    expect(
+      await store.tool(later, "memory_move", {
+        id: second.id,
+        to: "everyone",
+        reason: "move it",
+      }),
+    ).toMatchObject({
+      moved: { content: "Use the blue canary." },
+      retired: second.id,
+    });
     // A global copy is not reused for a move limited to one project.
     const operator: Identity = { ...who, operator: true };
     const global = (await store.tool(operator, "memory_move", {
