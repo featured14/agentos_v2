@@ -80,7 +80,6 @@ async function capture(app: ElectronApplication, name: string) {
   await writeFile(join(output, `schedule-ui-${name}.png`), Buffer.from(png));
 }
 
-const minute = 60_000;
 /** An ISO time with the offset the app parses, for a time `at` ms from now. */
 const iso = (at: number) => new Date(at).toISOString();
 
