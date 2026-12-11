@@ -96,8 +96,7 @@ export type Activation = { agent: ChatAgent } | { error: string };
 /** A deleted agent, with a warning when its home folder stayed in place. */
 export type Deletion = { deleted: true; warning?: string } | { error: string };
 
-export type InboxEvent =
-  { kind: "changed"; sound: boolean } | { kind: "activate"; id: number };
+export type InboxEvent = { kind: "changed"; sound: boolean };
 
 export interface Shell {
   inbox<R extends InboxRequest>(

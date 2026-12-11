@@ -104,7 +104,6 @@ function App() {
     located?: boolean;
   }>();
   const inboxOpen = useRef(0);
-  const handledActivation = useRef<typeof inbox.activation>(undefined);
   const [working, setWorking] = useState(false);
   const agent = typeof screen === "object" ? screen : undefined;
   // The add or edit wizard opens as a dialog over the Agents view.
@@ -186,28 +185,14 @@ function App() {
   const unseen = currentChat?.unread ?? 0;
   const windowActive = useWindowActive();
   useEffect(() => {
-    if (
-      !agent ||
-      !currentChat ||
-      !unseen ||
-      !windowActive ||
-      sourceVisit ||
-      inbox.activation !== handledActivation.current
-    )
+    if (!agent || !currentChat || !unseen || !windowActive || sourceVisit)
       return;
     void work({
       kind: "chatRead",
       agentId: agent.id,
       chatId: currentChat.id,
     }).catch(() => undefined);
-  }, [
-    agent?.id,
-    currentChat?.id,
-    unseen,
-    windowActive,
-    sourceVisit,
-    inbox.activation,
-  ]);
+  }, [agent?.id, currentChat?.id, unseen, windowActive, sourceVisit]);
   // A chat left without a message is removed (the kernel keeps any chat
   // with a message, a running turn, or the agent's only chat).
   const shownChat = useRef<{ agentId: string; chatId: string }>(undefined);
@@ -478,18 +463,6 @@ function App() {
       if (current === inboxOpen.current) sourceUnavailable(id);
     }
   }
-
-  useEffect(() => {
-    if (
-      !inbox.activation ||
-      listStatus !== "ready" ||
-      handledActivation.current === inbox.activation
-    )
-      return;
-    handledActivation.current = inbox.activation;
-    setScreen("notifications");
-    void openNotification(inbox.activation.id);
-  }, [inbox.activation, listStatus]);
 
   useEffect(() => {
     if (sourceVisit && !sourceVisit.chatId && !sourceVisit.located)

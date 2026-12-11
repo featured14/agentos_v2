@@ -104,6 +104,6 @@ memory approvals use a separate sidebar marker, and viewing a chat only clears
 its unread replies.
 
 Settings → Notifications controls the Wood tap sound and offers a preview.
-Background macOS banners use generic copy and open the same source as the inbox.
+Notification delivery stays inside AgentOS.
 The update notice hook accepts a version from a future updater. The Electron
 fixture can publish version notices through the same hook.

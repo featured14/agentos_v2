@@ -1,8 +1,7 @@
-import { ipcMain, Notification, type BrowserWindow } from "electron";
+import { ipcMain, type BrowserWindow } from "electron";
 import {
   inboxRequest,
   noticeInput,
-  type InboxItem,
   type NoticeInput,
 } from "../shared/notifications";
 import { channels, type InboxEvent } from "../shared/shell";
@@ -23,8 +22,6 @@ export function installNotificationIpc(
   },
   events: NotificationEvents,
   window: BrowserWindow,
-  // Presence can suppress either local presentation channel independently.
-  presentation = () => ({ sound: true, banner: true }),
 ) {
   function send(event: InboxEvent) {
     if (!window.isDestroyed() && !window.webContents.isLoadingMainFrame())
@@ -32,67 +29,26 @@ export function installNotificationIpc(
   }
 
   let soundAt = -Infinity;
-  let bannerAt = -Infinity;
-  const banners = new Set<Notification>();
-  async function arrival(item: InboxItem, live: boolean) {
+  async function arrival(live: boolean) {
+    // Future OS delivery can attach here for newly persisted, live arrivals.
     const now = performance.now();
-    const policy = presentation();
     const sound =
       live &&
-      policy.sound &&
       !(await store.muted().catch(() => true)) &&
       now - soundAt >= burstMs;
     if (sound) soundAt = now;
     send({ kind: "changed", sound });
-
-    if (
-      !live ||
-      !policy.banner ||
-      window.isDestroyed() ||
-      window.isFocused() ||
-      process.platform !== "darwin" ||
-      !Notification.isSupported() ||
-      now - bannerAt < burstMs
-    )
-      return;
-
-    bannerAt = now;
-    try {
-      const banner = new Notification({
-        title: "AgentOS",
-        body: "You have a new notification.",
-        silent: true,
-      });
-      banners.add(banner);
-      banner.once("close", () => banners.delete(banner));
-      banner.once("failed", () => banners.delete(banner));
-      banner.once("click", () => {
-        banners.delete(banner);
-        if (window.isDestroyed()) return;
-        send({ kind: "activate", id: item.id });
-        if (window.isMinimized()) window.restore();
-        window.show();
-        window.focus();
-      });
-      banner.show();
-    } catch {
-      // The inbox stays available when native delivery fails.
-    }
   }
 
   const unsubscribe = events.subscribe((event) => {
     if (event.type !== "schedule.reminder.delivered") return;
     void store
       .delivered(event.agentId, event.scheduleId, event.runId)
-      .then((item) => item && arrival(item, !event.late))
+      .then((item) => item && arrival(!event.late))
       .catch(() => send({ kind: "changed", sound: false }));
   });
 
-  window.once("closed", () => {
-    unsubscribe();
-    for (const banner of banners) banner.close();
-    banners.clear();
-  });
+  window.once("closed", unsubscribe);
 
   ipcMain.handle(channels.inbox, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
@@ -114,6 +70,6 @@ export function installNotificationIpc(
 
   return async (input: NoticeInput) => {
     const item = await store.notice(noticeInput.parse(input), Date.now());
-    if (item) await arrival(item, true);
+    if (item) await arrival(true);
   };
 }

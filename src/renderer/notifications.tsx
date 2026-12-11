@@ -13,7 +13,6 @@ import { dateTimeText } from "./work/api";
 export function useInbox(active: boolean) {
   const [data, setData] = useState<{ items: InboxItem[]; muted: boolean }>();
   const [failed, setFailed] = useState(false);
-  const [activation, setActivation] = useState<{ id: number }>();
   const request = useRef(0);
   const reload = useCallback(async () => {
     const current = ++request.current;
@@ -29,11 +28,8 @@ export function useInbox(active: boolean) {
   useEffect(() => {
     if (!active) return;
     const unsubscribe = window.shell.onInboxEvent((event) => {
-      if (event.kind === "activate") setActivation({ id: event.id });
-      else {
-        if (event.sound) void playNotificationSound();
-        void reload();
-      }
+      if (event.sound) void playNotificationSound();
+      void reload();
     });
     void reload();
     return () => {
@@ -42,7 +38,7 @@ export function useInbox(active: boolean) {
     };
   }, [active, reload]);
 
-  return { data, failed, reload, activation };
+  return { data, failed, reload };
 }
 
 const labels = {
