@@ -861,3 +861,112 @@ describe("plan", () => {
     ).toMatchObject({ plannedAt: anchor + 55 * minute, nextAt: null });
   });
 });
+
+describe("review fixes", () => {
+  it("re-checks a started wake-up at the last barrier: expired or cancelled runs don't happen", async () => {
+    const w = world();
+    const a = w.agent();
+    await w.add(a.caller, {
+      action: "wake",
+      payload: "Check it",
+      importance: "droppable",
+      expiryMinutes: 1,
+      when: { inMinutes: 10 },
+    });
+    w.busy.add(a.agentId);
+    w.clock.now = t0 + 10 * minute;
+    db.prepare("UPDATE schedule_items SET next_at = ?").run(t0 + 10 * minute);
+    w.repo({ type: "schedule.due", now: w.clock.now, limit: 10 });
+    await w.run();
+    const [run] = w.runs() as { id: string }[];
+    // Claimed just before expiry; the agent took long to open.
+    db.prepare(
+      "UPDATE schedule_runs SET state = 'pending', retry_at = NULL WHERE id = ?",
+    ).run(run!.id);
+    expect(
+      w.repo({ type: "schedule.begin", runId: run!.id, now: w.clock.now }),
+    ).toHaveProperty("run");
+    const delivered = w.repo({
+      type: "schedule.deliver",
+      agentId: a.agentId,
+      runId: run!.id,
+      chatId: a.chatId,
+      turnId: randomUUID(),
+      newChat: false,
+      fallback: null,
+      now: t0 + 12 * minute,
+    });
+    expect(delivered).toBe(false);
+    expect(w.runs()).toMatchObject([{ state: "skipped", reason: "expired" }]);
+  });
+
+  it("charges Run now to the ordinary budget and ends it with its repeat", async () => {
+    const w = world();
+    const a = w.agent();
+    await w.add(a.caller, {
+      action: "wake",
+      payload: "Watch",
+      when: { everyMinutes: 30 },
+      until: new Date(t0 + 2 * hour).toISOString(),
+    });
+    const scheduleId = idOf(w, a.agentId, 1);
+    db.prepare(
+      `INSERT INTO schedule_runs (id, schedule_id, agent_id, kind, planned_at, state, started_at, ended_at, rate, created_at)
+      VALUES (?, ?, ?, 'now', ?, 'finished', ?, ?, 'ordinary', ?)`,
+    ).run(`${scheduleId}:x1`, scheduleId, a.agentId, t0, t0, t0, t0);
+    for (const n of [2, 3])
+      db.prepare(
+        `INSERT INTO schedule_runs (id, schedule_id, agent_id, kind, planned_at, state, started_at, ended_at, rate, created_at)
+        VALUES (?, ?, ?, 'now', ?, 'finished', ?, ?, 'ordinary', ?)`,
+      ).run(`${scheduleId}:x${n}`, scheduleId, a.agentId, t0, t0, t0, t0);
+    expect(
+      await engine!.ui({ kind: "runNow", agentId: a.agentId, scheduleId }),
+    ).toHaveProperty("error");
+    db.prepare("DELETE FROM schedule_runs WHERE id LIKE ?").run(
+      `${scheduleId}:x%`,
+    );
+    w.busy.add(a.agentId);
+    expect(
+      await engine!.ui({ kind: "runNow", agentId: a.agentId, scheduleId }),
+    ).toBe(true);
+    // The repeat ends while the agent is busy: the manual run ends with it.
+    await w.run(t0 + 3 * hour);
+    expect(w.runs().find((run) => run.kind === "now")).toMatchObject({
+      state: "skipped",
+      reason: "ended",
+    });
+  });
+
+  it("keeps what a delivered reminder said after an edit", async () => {
+    const w = world();
+    const a = w.agent();
+    await w.add(a.caller, {
+      payload: "Stand up",
+      when: { cron: "0 9 * * *", timeZone: "UTC" },
+    });
+    await w.run(Date.parse("2026-12-12T09:00:30Z"));
+    const scheduleId = idOf(w, a.agentId, 1);
+    await engine!.ui({
+      kind: "edit",
+      agentId: a.agentId,
+      scheduleId,
+      chatId: a.chatId,
+      input: {
+        action: "notify",
+        payload: "Take medication",
+        importance: "important",
+        when: { cron: "0 9 * * *", timeZone: "UTC" },
+      },
+    });
+    const marks = w.repo({
+      type: "schedule.marks",
+      agentId: a.agentId,
+      chatId: a.chatId,
+      turnIds: [],
+      head: true,
+    }) as { kind: string; text?: string }[];
+    expect(marks.find((mark) => mark.kind === "reminder")?.text).toBe(
+      "Stand up",
+    );
+  });
+});

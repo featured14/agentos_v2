@@ -146,6 +146,20 @@ describe("daylight saving (Bucharest)", () => {
       "2026-03-30T00:30:00.000Z",
     );
   });
+  it("still finds the shifted run when asked during the shifted hour", () => {
+    // 04:15 local on the spring day: 03:30 runs at 04:30, still ahead.
+    expect(
+      iso(nextCron(cron("30 3 * * *"), zone, at("2026-03-29T01:15:00Z"))),
+    ).toBe("2026-03-29T01:30:00.000Z");
+    // And an hourly pattern across the gap runs once per instant, in order.
+    const runs = upcomingRuns(
+      { type: "cron", cron: "30 * * * *", timeZone: zone },
+      at("2026-03-28T23:00:00Z"),
+      4,
+    );
+    for (let i = 1; i < runs.length; i++)
+      expect(runs[i]!).toBeGreaterThan(runs[i - 1]!);
+  });
   it("runs once, at the first occurrence, in the fall overlap", () => {
     // 25 Oct 2026: 04:00 EEST goes back to 03:00 EET; 03:30 happens twice.
     const first = nextCron(

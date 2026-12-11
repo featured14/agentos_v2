@@ -158,7 +158,7 @@ export function scheduleRepository(db: DatabaseSync) {
     return found!;
   }
 
-  const runSelect = `SELECT r.*, s.payload, s.action, s.number, s.timing, s.project_id,
+  const runSelect = `SELECT r.*, coalesce(r.payload, s.payload) AS payload, s.action, s.number, s.timing, s.project_id,
     p.name AS project_name, s.chain_hop, ch.max_hops AS chain_max
     FROM schedule_runs AS r
     JOIN schedule_items AS s ON s.id = r.schedule_id
@@ -725,19 +725,20 @@ export function scheduleRepository(db: DatabaseSync) {
             : "Resume it first to run it.",
         );
       if (found.running) rule("It is running now.");
-      if (found.action === "wake") {
-        const rate = String(
-          db
-            .prepare("SELECT rate FROM schedule_items WHERE id = ?")
-            .get(found.id)!.rate,
-        );
-        if (startsInHour(agentId, rate, now).count >= rateLimit(rate))
-          rule("This hour's wake-up starts are used. Try again later.");
-      }
+      if (found.until !== null && found.until <= now)
+        rule("Its repeat has ended.");
+      // A manual start counts as an ordinary wake-up start.
+      if (
+        found.action === "wake" &&
+        startsInHour(agentId, "ordinary", now).count >=
+          scheduleLimits.wakeStartsPerHour
+      )
+        rule("This hour's wake-up starts are used. Try again later.");
       db.prepare(
         `INSERT OR IGNORE INTO schedule_runs (id, schedule_id, agent_id, kind,
-          planned_at, state, created_at) VALUES (?, ?, ?, 'now', ?, 'pending', ?)`,
-      ).run(`${found.id}:now:${now}`, found.id, agentId, now, now);
+          planned_at, expires_at, state, created_at)
+        VALUES (?, ?, ?, 'now', ?, ?, 'pending', ?)`,
+      ).run(`${found.id}:now:${now}`, found.id, agentId, now, found.until, now);
       return true;
     });
   }
@@ -767,7 +768,7 @@ export function scheduleRepository(db: DatabaseSync) {
         .filter(([, note]) => note.toLowerCase().includes(search))
         .map(([reason]) => reason);
       where.push(
-        `(lower(s.payload) LIKE ? ESCAPE '\\' OR r.reason IN (SELECT value FROM json_each(?)))`,
+        `(lower(coalesce(r.payload, s.payload)) LIKE ? ESCAPE '\\' OR r.reason IN (SELECT value FROM json_each(?)))`,
       );
       values.push(like(search), JSON.stringify(reasons));
     }
@@ -814,7 +815,7 @@ export function scheduleRepository(db: DatabaseSync) {
     const ids = JSON.stringify(request.turnIds);
     const rows = db
       .prepare(
-        `SELECT r.*, s.payload, s.timing, s.action, s.chain_hop, ch.max_hops AS chain_max,
+        `SELECT r.*, coalesce(r.payload, s.payload) AS payload, s.timing, s.action, s.chain_hop, ch.max_hops AS chain_max,
           t.turn_id AS after_turn, c.read_at
         FROM schedule_runs AS r
         JOIN schedule_items AS s ON s.id = r.schedule_id
@@ -914,7 +915,7 @@ export function scheduleRepository(db: DatabaseSync) {
   function notes(request: Request<"schedule.notes">) {
     return db
       .prepare(
-        `SELECT r.ended_at, s.payload FROM schedule_runs AS r
+        `SELECT r.ended_at, coalesce(r.payload, s.payload) AS payload FROM schedule_runs AS r
         JOIN schedule_items AS s ON s.id = r.schedule_id
         WHERE r.agent_id = ? AND r.chat_id = ? AND r.state = 'delivered'
           AND s.action = 'notify'
@@ -1144,7 +1145,7 @@ export function scheduleRepository(db: DatabaseSync) {
       if (row.retry_at !== null && Number(row.retry_at) > now)
         return { blocked: Number(row.retry_at) };
       const wake = row.action === "wake";
-      const rate = String(row.schedule_rate);
+      const rate = row.kind === "now" ? "ordinary" : String(row.schedule_rate);
       if (
         wake &&
         row.kind === "planned" &&
@@ -1176,10 +1177,11 @@ export function scheduleRepository(db: DatabaseSync) {
         }
       }
       const late = now - Number(row.planned_at) >= scheduleLimits.lateMs;
+      // What it said when it ran: later edits don't rewrite past cards.
       db.prepare(
         `UPDATE schedule_runs SET state = 'started', started_at = ?, late = ?,
-          rate = ?, retry_at = NULL, limited = 0 WHERE id = ?`,
-      ).run(now, late ? 1 : 0, wake ? rate : null, runId);
+          rate = ?, retry_at = NULL, limited = 0, payload = ? WHERE id = ?`,
+      ).run(now, late ? 1 : 0, wake ? rate : null, String(row.payload), runId);
       const run: DueRun = {
         runId,
         agentId,
@@ -1225,12 +1227,48 @@ export function scheduleRepository(db: DatabaseSync) {
     return transaction(db, () => {
       const run = db
         .prepare(
-          `SELECT r.schedule_id, s.action FROM schedule_runs AS r
+          `SELECT r.schedule_id, r.expires_at, s.action, s.state AS schedule_state,
+            s.paused_at, s.repeat_until, p.archived_at, s.chain_id,
+            ch.state AS chain_state
+          FROM schedule_runs AS r
           JOIN schedule_items AS s ON s.id = r.schedule_id
-          WHERE r.id = ? AND r.agent_id = ? AND r.state = 'started'`,
+          JOIN projects AS p ON p.id = s.project_id
+          LEFT JOIN schedule_chains AS ch ON ch.id = s.chain_id
+          WHERE r.id = ? AND r.agent_id = ? AND r.state = 'started'
+            AND r.turn_id IS NULL`,
         )
         .get(runId, agentId);
       if (!run) return false;
+      // The last barrier before the card or the turn: a run whose schedule
+      // was cancelled, paused or archived, or whose expiry passed while the
+      // agent was being opened, does not happen.
+      const scheduleId = String(run.schedule_id);
+      const stopped =
+        run.schedule_state === "cancelled" ||
+        (run.chain_id !== null && run.chain_state !== "active");
+      const expired = run.expires_at !== null && Number(run.expires_at) <= now;
+      if (stopped || expired) {
+        const target = noticeTarget(scheduleId);
+        db.prepare(
+          `UPDATE schedule_runs SET state = ?, reason = ?, ended_at = ?,
+            chat_id = coalesce(chat_id, ?), after_row = coalesce(after_row, ?)
+          WHERE id = ?`,
+        ).run(
+          stopped ? "cancelled" : "skipped",
+          stopped
+            ? "cancelled"
+            : run.repeat_until !== null &&
+                Number(run.expires_at) === Number(run.repeat_until)
+              ? "ended"
+              : "expired",
+          now,
+          target.chatId,
+          target.afterRow,
+          runId,
+        );
+        return false;
+      }
+      if (run.paused_at !== null || run.archived_at !== null) return false;
       const chat = db
         .prepare("SELECT 1 FROM runtime_chats WHERE id = ? AND agent_id = ?")
         .get(chatId, agentId);

@@ -369,17 +369,22 @@ export function installChatIpc(
       emit: broadcast({ agentId, chatId, turnId }),
     };
     active.set(agentId, turn);
+    // A wake-up that never started frees the agent without telling anyone
+    // a turn ended (that would retry it at once).
+    const unreserve = () => {
+      if (active.get(agentId) === turn) active.delete(agentId);
+    };
     const release = () => {
-      active.delete(agentId);
+      unreserve();
       hooks.settled?.(agentId);
     };
     const agent = await open(agentId).catch(() => undefined);
     if (!agent || turn.canceled) {
-      release();
+      unreserve();
       return "unavailable";
     }
     if (!(await wake.started(turnId).catch(() => false))) {
-      release();
+      unreserve();
       return "unavailable";
     }
     broadcast({ agentId, chatId, turnId })({
@@ -440,6 +445,11 @@ export function installChatIpc(
       }
       if (!agent) throw new Error(busy);
       const notes = await hooks.notes?.(agentId, chatId).catch(() => []);
+      // Stopped while the notes loaded: nothing was sent to the host yet.
+      if (turn.canceled) {
+        turn.emit({ type: "interrupted", beforeStart: true });
+        return;
+      }
       await launch(turn, request, agent, notes?.length ? { notes } : {});
     })();
     turn.work = work.then(

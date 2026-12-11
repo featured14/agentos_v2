@@ -91,6 +91,8 @@ export const scheduleSchema: Schema = {
       after_row INTEGER,
       new_chat INTEGER NOT NULL DEFAULT 0 CHECK (new_chat IN (0, 1)),
       fallback TEXT,
+      -- The text as it was when the run started (edits don't rewrite it).
+      payload TEXT,
       created_at INTEGER NOT NULL,
       FOREIGN KEY (schedule_id, agent_id) REFERENCES schedule_items(id, agent_id) ON DELETE CASCADE
     ) STRICT;

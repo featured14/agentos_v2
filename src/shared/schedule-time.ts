@@ -155,22 +155,28 @@ export function nextCron(
   timeZone: string,
   after: number,
 ): number | null {
-  const start = wallOf(after, timeZone);
+  // Start a few hours of wall time back: a wall time in a spring gap runs
+  // shifted forward, so it can still be ahead of `after`.
+  const back = 3 * 3_600_000;
+  const start = wallOf(after, timeZone) - back;
   const first = start - (start % day);
+  let best: { at: number; wall: number } | undefined;
   for (let index = 0; index < horizonDays; index++) {
     const date = first + index * day;
+    if (best && date > best.wall + back) break;
     if (!dayMatches(cron, date)) continue;
     for (const hour of cron.hours)
       for (const minuteOfHour of cron.minutes) {
         const wall = date + hour * 3_600_000 + minuteOfHour * minute;
         if (wall < start) continue;
+        if (best && wall > best.wall + back) return best.at;
         // A wall time whose first occurrence has passed is not run again
         // in a repeated hour.
         const at = instantOf(wall, timeZone);
-        if (at > after) return at;
+        if (at > after && (!best || at < best.at)) best = { at, wall };
       }
   }
-  return null;
+  return best?.at ?? null;
 }
 
 /** The latest run of `cron` at or before `atOrBefore` and not before
