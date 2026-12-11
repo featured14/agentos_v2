@@ -347,6 +347,37 @@ describe("task recall index", () => {
     store.close();
   });
 
+  it("keeps a long reason without spaces, cut to the budget", async () => {
+    const store = new Store(root);
+    const agent = randomUUID();
+    const project = randomUUID();
+    const reason = "電池の消費が大きすぎるため".repeat(40).slice(0, 500);
+    await store.indexTasks(agent, {
+      cursor: ++clock,
+      projects: [{ id: project, archived: false }],
+      tasks: [
+        task(
+          project,
+          1,
+          "Nightly mirror sync",
+          "毎晩すべてのリポジトリを同期する".repeat(30),
+          "wont_do",
+          [{ kind: "wont_do_reason", body: reason }],
+        ),
+      ],
+    });
+    const recall = await store.recall(
+      who(agent, project),
+      "nightly mirror sync",
+      "",
+    );
+    const [item] = injected(recall.prompt).tasks ?? [];
+    expect(item).toMatchObject({ task: 1, status: "wont_do" });
+    expect(String(item?.wont_do_reason)).toMatch(/^電池の消費が.+…$/);
+    expect(recall.tokens).toBeLessThanOrEqual(700);
+    store.close();
+  });
+
   it("redacts secrets before they reach the index", async () => {
     const store = new Store(root);
     const agent = randomUUID();
@@ -474,6 +505,31 @@ describe("task recall sync", () => {
         expect.objectContaining({
           title: "Nightly vector reindex",
           wont_do_reason: "Too slow on battery; reindex on change instead.",
+        }),
+      ]);
+      // Reopened and rejected again, stamped before the first rejection
+      // (the clock went back): the reason written last is the current one.
+      for (const [status, at] of [
+        ["idea", now + 250],
+        ["wont_do", now - 7_200_000],
+      ] as const)
+        await tasks({
+          type: "task.update",
+          agentId,
+          taskId: created.id,
+          actor: "user",
+          patch: {
+            status,
+            ...(status === "wont_do" && {
+              reason: "Drains the battery overnight.",
+            }),
+          },
+          now: at,
+        });
+      await sync.idle();
+      expect(injected((await ask()).prompt).tasks).toEqual([
+        expect.objectContaining({
+          wont_do_reason: "Drains the battery overnight.",
         }),
       ]);
       // Every filler idea was indexed across pages.

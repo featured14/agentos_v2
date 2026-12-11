@@ -1565,10 +1565,33 @@ export class Store {
         !relevant(candidate, count)
       )
         continue;
-      // Shortened until it fits, rather than dropped.
-      const item = [0, 1, 2, 3]
+      // Shortened until it fits, rather than dropped; at the shortest, the
+      // Won't Do reason is cut to what the budget has room for.
+      const fits = (form: object) =>
+        estimatedTokens(reference([...tasks, form])) <= 350;
+      let item = [0, 1, 2, 3]
         .map((level) => taskItem(candidate, level))
-        .find((form) => estimatedTokens(reference([...tasks, form])) <= 350);
+        .find(fits);
+      const shortest = taskItem(candidate, 3);
+      if (!item && shortest.wont_do_reason) {
+        const reason = [...shortest.wont_do_reason];
+        let low = 0;
+        let high = reason.length;
+        while (low < high) {
+          const middle = Math.ceil((low + high) / 2);
+          const form = {
+            ...shortest,
+            wont_do_reason: reason.slice(0, middle).join("") + "…",
+          };
+          if (fits(form)) low = middle;
+          else high = middle - 1;
+        }
+        const form = {
+          ...shortest,
+          wont_do_reason: reason.slice(0, low).join("") + "…",
+        };
+        if (low > 0 && fits(form)) item = form;
+      }
       if (!item) continue;
       tasks.push(item);
       (result.tasks ??= []).push({ id: candidate.id, rev: candidate.hash });
