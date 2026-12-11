@@ -142,6 +142,19 @@ export function ScheduleNotice({
   openSchedule?(scheduleId: string): void;
 }) {
   const reason = mark.reason ? runNotes[mark.reason] : "";
+  // Stopped by the user: not a failure, a plain line.
+  if (mark.notice === "failed" && mark.reason === "stopped")
+    return (
+      <div
+        role="note"
+        className="flex items-center gap-3 text-xs text-muted-foreground before:h-px before:flex-1 before:bg-border after:h-px after:flex-1 after:bg-border"
+      >
+        <span className="flex items-center gap-1.5 text-center">
+          <CircleSlash aria-hidden="true" className="size-3.5" />
+          {hm(mark.at)} wake-up stopped by you: {mark.title}
+        </span>
+      </div>
+    );
   if (mark.notice === "skipped")
     return (
       <div

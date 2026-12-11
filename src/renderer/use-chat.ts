@@ -48,15 +48,18 @@ export function useChat(agentId?: string, chatId?: string) {
       }),
     [],
   );
-  useEffect(() => {
-    if (!agentId) return;
-    return window.shell.onScheduleChanged((change) => {
-      if (change.agentId !== agentId) return;
-      for (const id of change.chatIds)
-        if (loaded.current[id] === "busy") stale.current.add(id);
-        else if (loaded.current[id]) refresh.current(agentId, id);
-    });
-  }, [agentId]);
+  // Every loaded chat, whichever agent is on screen: conversations stay
+  // loaded when the user switches agents.
+  useEffect(
+    () =>
+      window.shell.onScheduleChanged(({ agentId: owner, chatIds }) => {
+        if (!owner) return;
+        for (const id of chatIds)
+          if (loaded.current[id] === "busy") stale.current.add(id);
+          else if (loaded.current[id]) refresh.current(owner, id);
+      }),
+    [],
+  );
   useEffect(() => {
     if (!agentId || !chatId || requested.current.has(chatId)) return;
     requested.current.add(chatId);

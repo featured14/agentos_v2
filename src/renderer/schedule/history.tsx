@@ -162,7 +162,11 @@ export function ScheduleHistory({
         />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="sm" aria-label="Filter by outcome">
+            <Button
+              variant="outline"
+              size="sm"
+              aria-label={`Filter by outcome, ${filters.outcomes.length} of ${historyOutcomes.length} shown`}
+            >
               Outcome
               {filters.outcomes.length !== historyOutcomes.length &&
                 ` · ${filters.outcomes.length}`}

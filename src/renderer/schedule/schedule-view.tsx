@@ -66,6 +66,12 @@ export function ScheduleView({
   const [history, setHistory] = useState<HistoryFilters>(defaultHistory);
   const [cancelDamaged, setCancelDamaged] = useState<string>();
   const process = useSchedulerState();
+  // A short confirmation, then it goes.
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(undefined), 4000);
+    return () => clearTimeout(timer);
+  }, [notice]);
   const refresh = useCallback(() => setVersion((value) => value + 1), []);
   useScheduleChanged(agent.id, refresh);
   const unavailable = useCallback((error: unknown) => {

@@ -610,9 +610,8 @@ test.describe("schedule UI", coverage, () => {
     });
     await expect(sidebar().locator("[data-unread-dot]")).toBeVisible();
     await capture(app, "13-sidebar-unread");
-    // A reload first: a reminder delivered to a loaded chat of an agent that
-    // isn't selected can be missing from its transcript until then.
-    await page.reload();
+    // No reload: the chat was loaded while another agent was on screen, and
+    // it must still show the card.
     await mira.click();
     await errandsChat().click();
     const card = chat()
