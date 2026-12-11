@@ -223,26 +223,28 @@ test.describe("schedule UI", coverage, () => {
     const now = Date.now();
     const tomorrow = new Date(now + 26 * 3_600_000);
     const later = new Date(now + 4 * 86_400_000);
-    const groupOf = (at: number) => {
+    const groupOf = (at: number, from: number) => {
       const day = (offset: number) => {
-        const date = new Date(now);
+        const date = new Date(from);
         date.setDate(date.getDate() + offset);
         return date.toDateString();
       };
       const key = new Date(at).toDateString();
       return key === day(0) ? "Today" : key === day(1) ? "Tomorrow" : "Later";
     };
+    const soon = now + 20 * 60_000;
+    const inAWhile = now + 90 * 60_000;
     await create(
       errands.id,
       errands.chat,
-      { inMinutes: 20 },
+      { at: iso(soon) },
       "notify",
       "Call Ana",
     );
     await create(
       notes.id,
       notes.chat,
-      { inMinutes: 90 },
+      { at: iso(inAWhile) },
       "wake",
       "Summarise the notes",
     );
@@ -307,17 +309,29 @@ test.describe("schedule UI", coverage, () => {
     ).toHaveAttribute("aria-current", "true");
 
     // Groups by day: each row sits under the group of its next run.
+    // The renderer's clock moves on (it re-reads it every 30 s), so across
+    // midnight a row may sit in either day's group for a moment.
     for (const [title, at] of [
-      ["Call Ana", now + 20 * 60_000],
-      ["Summarise the notes", now + 90 * 60_000],
+      ["Call Ana", soon],
+      ["Summarise the notes", inAWhile],
       ["Pick up the parcel", tomorrow.getTime()],
       ["Weekly digest", later.getTime()],
     ] as const)
-      await expect(
-        page
-          .getByRole("region", { name: groupOf(at) })
-          .getByRole("button", { name: new RegExp(title) }),
-      ).toBeVisible();
+      await expect(async () => {
+        const allowed = new Set(
+          [Date.now(), Date.now() - 35_000].map((from) => groupOf(at, from)),
+        );
+        let shown: ReturnType<typeof groupOf> | undefined;
+        for (const group of ["Today", "Tomorrow", "Later"] as const)
+          if (
+            await page
+              .getByRole("region", { name: group })
+              .getByRole("button", { name: new RegExp(title) })
+              .isVisible()
+          )
+            shown = group;
+        expect(shown && allowed.has(shown), `${title} in ${shown}`).toBe(true);
+      }).toPass();
     await capture(app, "01-upcoming-strip");
 
     // Kind filter.
