@@ -302,6 +302,16 @@ export function shapeReviews(
       const replaced = review.supersedes
         ? byId.get(review.supersedes)
         : undefined;
+      const moved =
+        state === "approved" && review.request === "move" && review.source
+          ? byId.get(review.source.id)
+          : undefined;
+      const original =
+        moved?.status === "obsolete" && moved.superseded_by === memory.id
+          ? "retired"
+          : moved?.status === "active" && moved.rev !== review.source?.rev
+            ? "kept"
+            : undefined;
       return [
         {
           id: memory.id,
@@ -324,6 +334,7 @@ export function shapeReviews(
               title: replaced?.title ?? review.supersedes,
             },
           }),
+          ...(original && { original }),
         },
       ];
     })

@@ -28,8 +28,14 @@ request (`agentId` of the asking agent, `id`, the `rev` they saw, `approve` or
 `stale_revision`, so an edited entry needs a fresh decision. Approve makes it
 active, retires the entry it supersedes, and for a move retires the private
 original with a pointer (unless the original changed after the request: it
-then stays). Reject soft-deletes the shared entry; the original is untouched.
-Approving again finishes a move whose original was not retired yet. An agent
+then stays, and the card says so). Reject soft-deletes the shared entry; the
+original is untouched. Approving again, or the agent's next recall, finishes
+a move whose original was not retired yet. A replacement is approved only
+while the entry it supersedes is still active at the revision the agent saw
+(`stale_replacement` otherwise), so two corrections never both go live. A
+withdrawn or rejected request stays hidden from other agents. Moving a memory
+whose exact revision the user already approved as a copy only retires the
+original, with no new request. An agent
 cannot edit a shared entry other agents already read
 (`approval_required`): it saves a replacement with `supersedes`, which may
 name any active entry of that store, for the user to approve. On the agent's

@@ -169,6 +169,9 @@ export interface ShareReview {
   decided?: string;
   /** The shared memory it would replace, on approval. */
   replaces?: { id: string; title: string };
+  /** After an approved move: the private original was retired with a
+   *  pointer, or kept because the agent changed it after asking. */
+  original?: "retired" | "kept";
 }
 
 export interface MemoryAgentSummary {

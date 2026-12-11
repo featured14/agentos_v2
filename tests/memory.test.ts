@@ -15,8 +15,13 @@ import { Store } from "../src/memory/store";
 import { memoryTools } from "../src/memory/tools";
 import { ToolCatalogue } from "../src/tools/catalogue";
 import { memoryService } from "../src/memory/service";
+import { memoryView } from "../src/memory/view";
 import { safeText, type Identity } from "../src/memory/protocol";
-import { commonScope, memoryGrants } from "../src/shared/memory";
+import {
+  commonScope,
+  memoryGrants,
+  type ShareReview,
+} from "../src/shared/memory";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
 import { runtimeSchema } from "../src/runtimes/migrations";
 import { projectsSchema } from "../src/tasks/migrations";
@@ -752,10 +757,18 @@ describe("memory", () => {
     expect(
       await store.tool(mira, "memory_get", { ids: [own.id] }),
     ).toMatchObject({ memories: [{ status: "active", rev: 2 }] });
+    // The card says so, after a restart too.
+    const cards = memoryView(store, {
+      request: { kind: "reviews", agentId: mira.agentId },
+      agents: [{ id: mira.agentId, name: "Mira", grants: memoryGrants() }],
+      times: [],
+    }) as ShareReview[];
+    expect(cards).toMatchObject([{ state: "approved", original: "kept" }]);
   });
 
-  it("lets the agent withdraw its pending share", async () => {
+  it("lets the agent withdraw its pending share, still unseen by others", async () => {
     const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const nico: Identity = { ...identity(), grants: memoryGrants() };
     const asked = await save(store, mira, { ...entry, scope: "everyone" });
     expect(
       await store.tool(mira, "memory_forget", {
@@ -767,6 +780,106 @@ describe("memory", () => {
     expect(store.review(operator, asked.id, 2, "approve")).toEqual({
       refused: "decided",
       state: "withdrawn",
+    });
+    // Never approved, so never shown to another agent, in any status.
+    expect(await store.tool(nico, "memory_get", { ids: [asked.id] })).toEqual({
+      memories: [],
+    });
+    expect(
+      await store.tool(nico, "memory_search", {
+        query: entry.content,
+        status: "any",
+      }),
+    ).toMatchObject({ hits: [] });
+    expect(
+      await store.tool(nico, "memory_save", {
+        ...entry,
+        scope: "everyone",
+      }),
+    ).not.toHaveProperty("similar");
+  });
+
+  it("refuses to approve a replacement whose target changed since the request", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const nico: Identity = { ...identity(), grants: memoryGrants() };
+    const operator: Identity = { ...mira, operator: true };
+    const rule = await save(store, operator, { ...entry, scope: "everyone" });
+    const propose = async (who: Identity, content: string) =>
+      (
+        (await store.tool(who, "memory_save", {
+          ...entry,
+          content,
+          scope: "everyone",
+          supersedes: rule.id,
+        })) as { saved: { id: string } }
+      ).saved.id;
+    const first = await propose(mira, "Use a third canary for validation.");
+    const second = await propose(nico, "Use a fourth canary for validation.");
+    expect(approve(store, mira, first)).toEqual({ state: "approved" });
+    expect(approve(store, nico, second)).toEqual({
+      refused: "stale_replacement",
+    });
+    expect(
+      store.review({ ...nico, operator: true }, second, 1, "reject"),
+    ).toEqual({ state: "rejected" });
+  });
+
+  it("finishes a move cut short after publishing, on the agent's next recall", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const own = await save(store, mira);
+    const asked = (await store.tool(mira, "memory_move", {
+      id: own.id,
+      to: "everyone",
+      reason: "share",
+    })) as { moved: { id: string } };
+    const cut = vi
+      .spyOn(
+        Store.prototype as unknown as { finishMove(): unknown },
+        "finishMove",
+      )
+      .mockImplementationOnce(() => {
+        throw new Error("crash after publishing");
+      });
+    expect(() => approve(store, mira, asked.moved.id)).toThrow("crash");
+    cut.mockRestore();
+    store.close();
+    store = new Store(path);
+    expect(
+      await store.tool(mira, "memory_get", { ids: [own.id] }),
+    ).toMatchObject({ memories: [{ status: "active" }] });
+    await store.recall({ ...mira, turnId: randomUUID() }, "hello friend", "");
+    expect(
+      await store.tool(mira, "memory_get", { ids: [own.id] }),
+    ).toMatchObject({
+      memories: [{ status: "obsolete", superseded_by: asked.moved.id }],
+    });
+  });
+
+  it("moves after an approved copy without asking again", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    const own = await save(store, mira);
+    const copy = (await store.tool(mira, "memory_move", {
+      id: own.id,
+      to: "everyone",
+      copy: true,
+      reason: "share",
+    })) as { moved: { id: string } };
+    approve(store, mira, copy.moved.id);
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: own.id,
+        to: "everyone",
+        reason: "move it now",
+      }),
+    ).toMatchObject({
+      moved: { id: copy.moved.id },
+      unchanged: true,
+      retired: own.id,
+    });
+    expect(
+      await store.tool(mira, "memory_get", { ids: [own.id] }),
+    ).toMatchObject({
+      memories: [{ status: "obsolete", superseded_by: copy.moved.id }],
     });
   });
 

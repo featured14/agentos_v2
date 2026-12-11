@@ -16,9 +16,11 @@ const asked: Record<ShareReview["request"], string> = {
 function outcome(review: ShareReview, state: ShareReview["state"]) {
   const original = review.request !== "save";
   if (state === "approved")
-    return review.request === "move"
+    return review.original === "retired"
       ? "Approved: every agent can now recall it, and the private original points to it."
-      : "Approved: every agent can now recall it.";
+      : review.original === "kept"
+        ? "Approved: every agent can now recall it. The private original stays, because the agent changed it after asking."
+        : "Approved: every agent can now recall it.";
   if (state === "rejected")
     return original
       ? "Rejected: the shared copy was discarded and the private original stays."

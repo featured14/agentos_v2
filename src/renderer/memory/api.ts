@@ -136,7 +136,9 @@ export async function reviewShare(
         message:
           result.refused === "stale_revision"
             ? "The agent changed this memory since you looked. Review the new text."
-            : "This share request is no longer open.",
+            : result.refused === "stale_replacement"
+              ? "The memory this would replace changed since the agent asked. Reject it; the agent can ask again."
+              : "This share request is no longer open.",
       };
     return { ok: true, state: result.state };
   } catch {

@@ -93,8 +93,10 @@ export type Review = {
   request: "save" | "move" | "copy";
   /** The private original of a move or copy, at the revision copied. */
   source?: { id: string; rev: number };
-  /** The shared memory it replaces on approval. */
+  /** The shared memory it replaces on approval, at the revision the agent
+   *  saw: if that changed, the approval is refused. */
   supersedes?: string;
+  supersedesRev?: number;
   requested: string;
   decision?: "approved" | "rejected";
   decided?: string;
@@ -323,12 +325,15 @@ export class Store {
     ];
   }
 
-  /** A pending share is the asking agent's and the user's only. */
+  /** A share request the user has not approved is the asking agent's and the
+   *  user's only. */
   private hidden(who: Identity, memory: Memory) {
+    // Withdrawn or rejected requests were never approved either.
+    const unapproved =
+      memory.status === "pending" ||
+      (memory.review !== undefined && memory.review.decision !== "approved");
     return (
-      memory.status === "pending" &&
-      !who.operator &&
-      memory.provenance.author !== who.agentId
+      unapproved && !who.operator && memory.provenance.author !== who.agentId
     );
   }
 
@@ -788,7 +793,10 @@ export class Store {
           ...(pending && {
             review: {
               request: "save" as const,
-              ...(supersedes && { supersedes }),
+              ...(previous && {
+                supersedes: previous.memory.id,
+                supersedesRev: previous.memory.rev,
+              }),
               requested: updated,
             },
           }),
@@ -1015,6 +1023,33 @@ export class Store {
             ref.rev === memory.rev,
         ),
     );
+    // The user already approved a copy of this very revision: moving it only
+    // retires the private original, with nothing new to approve.
+    const published =
+      pending && !input.copy
+        ? present.find(
+            (m) =>
+              active(m) &&
+              m.rev === 2 &&
+              m.project === project &&
+              m.review?.decision === "approved" &&
+              m.review.source?.id === memory.id &&
+              m.review.source.rev === memory.rev,
+          )
+        : undefined;
+    if (published) {
+      transaction(db, () =>
+        this.retire(
+          db,
+          memory,
+          who,
+          "Moved to " + target.scope + ": " + input.reason,
+          false,
+          published.id,
+        ),
+      );
+      return { moved: published, unchanged: true, retired: memory.id };
+    }
     let next: Memory;
     if (earlier) next = earlier;
     else {
@@ -1132,6 +1167,22 @@ export class Store {
       };
     }
     if (memory.rev !== rev) return { refused: "stale_revision" };
+    const replaced = review.supersedes
+      ? db
+          .prepare("SELECT data FROM memories WHERE id=?")
+          .get(review.supersedes)
+      : undefined;
+    const previous = replaced
+      ? (JSON.parse(String(replaced.data)) as Memory)
+      : undefined;
+    // The entry it replaces changed (or was replaced) since the request: two
+    // corrections must never both go live. The user rejects it instead.
+    if (
+      decision === "approve" &&
+      review.supersedes &&
+      (!previous || !active(previous) || previous.rev !== review.supersedesRev)
+    )
+      return { refused: "stale_replacement" };
     const decided = now();
     if (decision === "reject") {
       // Soft-deleted with its history; a moved original never retired.
@@ -1162,20 +1213,12 @@ export class Store {
       review: { ...review, decision: "approved", decided },
     };
     transaction(db, () => {
-      const replaced = review.supersedes
-        ? db
-            .prepare("SELECT data FROM memories WHERE id=?")
-            .get(review.supersedes)
-        : undefined;
-      const previous = replaced
-        ? (JSON.parse(String(replaced.data)) as Memory)
-        : undefined;
-      if (previous && active(previous))
+      if (previous)
         this.retire(db, previous, who, "Superseded", false, memory.id);
       this.write(db, next, "Approved by the user", who);
     });
-    // Published first: a failure in between leaves both active, and approving
-    // again finishes the move.
+    // Published first: a failure in between leaves both active; approving
+    // again, or the agent's next recall, finishes the move.
     return { state: "approved", ...this.finishMove(who, next) };
   }
 
@@ -1183,7 +1226,7 @@ export class Store {
    *  after the request: then the agent's newer text stays. */
   private finishMove(who: Identity, shared: Memory) {
     const source = shared.review?.request === "move" && shared.review.source;
-    if (!source) return {};
+    if (!source || !active(shared)) return {};
     const original = this.lookup(who, source.id);
     if (
       !original ||
@@ -1222,6 +1265,26 @@ export class Store {
               .filter((m) => m.provenance.author === who.agentId)
           : [],
       );
+  }
+
+  /** Finishes approved moves of the agent's whose private original was not
+   *  retired yet, e.g. after a failure right after publishing. */
+  private finishMoves(who: Identity) {
+    const since = new Date(
+      Date.now() - reviewNoticeDays * 86_400_000,
+    ).toISOString();
+    const self: Identity = { ...who, operator: true };
+    for (const { key, scope } of this.scopes(who))
+      if (scope !== "private" && existsSync(this.path(key)))
+        for (const row of this.open(key)
+          .prepare(
+            "SELECT data FROM memories WHERE status='active' AND json_extract(data,'$.review.request')='move' AND json_extract(data,'$.review.decided') >= ?",
+          )
+          .all(since)) {
+          const shared = JSON.parse(String(row.data)) as Memory;
+          if (shared.provenance.author === who.agentId)
+            this.finishMove(self, shared);
+        }
   }
 
   /** The user's share decisions the agent has not been told yet. */
@@ -1463,6 +1526,7 @@ export class Store {
     )
       result.profile = profile;
     // The user's decisions on what this agent asked to share, told once.
+    this.finishMoves(who);
     const decisions = this.decisions(who, db);
     if (decisions.length) result.reviews = decisions.map((d) => d.key);
     if (items.length || result.profile || decisions.length)
