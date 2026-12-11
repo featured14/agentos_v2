@@ -190,6 +190,15 @@ function refusal(value: unknown): "private_span" | "secret" | undefined {
   if (safeText(serialized) !== serialized) return "secret";
   return undefined;
 }
+/** The text of a memory that every agent would read once it is shared. */
+function sharedText(memory: Memory) {
+  return {
+    title: memory.title,
+    content: memory.content,
+    why: memory.why,
+    tags: memory.tags,
+  };
+}
 function similarity(a: number[], b: number[]) {
   if (a.length !== b.length || !a.length) return 0;
   let dot = 0,
@@ -954,7 +963,12 @@ export class Store {
     // memory global first, as its own explicit step.
     if (target.scope !== "private" && memory.project && !who.operator)
       return { moved: null, refused: "project_limited" };
-    const refused = refusal(input.reason);
+    // Every agent reads a shared memory, so its stored text passes today's
+    // secret check too, even if an older check let it in.
+    const refused = refusal([
+      input.reason,
+      ...(target.scope !== "private" ? [sharedText(memory)] : []),
+    ]);
     if (refused) return { moved: null, refused };
     // Without a project chat, a private memory can only hold everywhere.
     const project =
@@ -1193,6 +1207,10 @@ export class Store {
       (!previous || !active(previous) || previous.rev !== review.supersedesRev)
     )
       return { refused: "stale_replacement" };
+    if (decision === "approve") {
+      const refused = refusal(sharedText(memory));
+      if (refused) return { refused };
+    }
     const decided = now();
     if (decision === "reject") {
       // Soft-deleted with its history; a moved original never retired.

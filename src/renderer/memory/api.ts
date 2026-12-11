@@ -139,7 +139,9 @@ export async function reviewShare(
             ? "The agent changed this memory since you looked. Review the new text."
             : result.refused === "stale_replacement"
               ? "The memory this would replace changed since the agent asked. Reject it; the agent can ask again."
-              : "This share request is no longer open.",
+              : result.refused === "secret" || result.refused === "private_span"
+                ? "This memory now looks like it holds a secret or private text. Reject it."
+                : "This share request is no longer open.",
       };
     return { ok: true, state: result.state };
   } catch {

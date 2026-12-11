@@ -834,6 +834,63 @@ describe("memory", () => {
     ).toEqual({ state: "rejected" });
   });
 
+  it("never shares stored text that today's secret check refuses", async () => {
+    const mira: Identity = { ...identity(), grants: memoryGrants() };
+    // Entries an older, narrower check let in: written behind the store.
+    const plant = (key: string, id: string) => {
+      const db = new DatabaseSync(join(path, key + ".sqlite"));
+      try {
+        db.prepare(
+          "UPDATE memories SET data=json_set(data,'$.content',?) WHERE id=?",
+        ).run("Staging uses DB_PASSWORD=fixture-value-1.", id);
+      } finally {
+        db.close();
+      }
+    };
+    const old = await save(store, mira);
+    plant(mira.agentId, old.id);
+    for (const who of [mira, { ...mira, operator: true }])
+      expect(
+        await store.tool(who, "memory_move", {
+          id: old.id,
+          to: "everyone",
+          reason: "share",
+        }),
+      ).toEqual({ moved: null, refused: "secret" });
+    // Its project can still change: it stays private.
+    expect(
+      await store.tool(mira, "memory_move", {
+        id: old.id,
+        to: "private",
+        global: true,
+        reason: "everywhere",
+      }),
+    ).toMatchObject({ unchanged: true });
+
+    const clean = await save(store, mira, {
+      ...entry,
+      content: "Use a fifth canary for validation.",
+    });
+    const asked = (await store.tool(mira, "memory_move", {
+      id: clean.id,
+      to: "everyone",
+      reason: "share",
+    })) as { moved: { id: string } };
+    plant("shared-everyone", asked.moved.id);
+    expect(approve(store, mira, asked.moved.id)).toEqual({
+      refused: "secret",
+    });
+    expect(
+      await store.tool(
+        { ...identity(), grants: memoryGrants() },
+        "memory_get",
+        {
+          ids: [asked.moved.id],
+        },
+      ),
+    ).not.toMatchObject({ memories: [{ status: "active" }] });
+  });
+
   it("finishes a move cut short after publishing, on the agent's next recall", async () => {
     const mira: Identity = { ...identity(), grants: memoryGrants() };
     const own = await save(store, mira);
