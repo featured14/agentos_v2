@@ -677,6 +677,15 @@ test(
           }),
         ).toBeVisible();
         await capture(app!, info, "11-moved-to-everyone");
+        // The operator's own move needs no approval: no pending state, no
+        // share-request card, and the Inbox stays empty.
+        await expect(detail).not.toContainText(/waiting for approval/i);
+        await expect(
+          page.getByRole("group", { name: /^Share request:/ }),
+        ).toHaveCount(0);
+        await expect(
+          page.getByRole("tab", { name: "Inbox", exact: true }),
+        ).toBeVisible();
         // The original stays in history as obsolete, pointing at the move.
         const moved = await (
           await shell(page)
