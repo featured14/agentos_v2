@@ -712,7 +712,11 @@ export class Store {
           updated,
           confirmed: updated,
           provenance: provenance(who, updated),
-          ...(who.project && !global && { project: who.project }),
+          // Only private memories belong to a project: shared stores serve
+          // other agents, whose projects are their own.
+          ...(who.project &&
+            !global &&
+            scope === "private" && { project: who.project }),
         };
         transaction(db, () => {
           if (previous)

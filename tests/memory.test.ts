@@ -253,6 +253,13 @@ describe("memory", () => {
     });
     expect(local.project).toBe(home.project);
     expect(shared.project).toBeUndefined();
+    // A shared store's memory stays readable by the other agents it serves.
+    const team = await save(
+      store,
+      { ...home, grants: [{ scope: "team", write: true }] },
+      { ...entry, title: "Team canary", scope: "team" },
+    );
+    expect(team.project).toBeUndefined();
     const ids = async (who: Identity) =>
       (
         (await store.tool(who, "memory_search", {
