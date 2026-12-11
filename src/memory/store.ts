@@ -146,7 +146,11 @@ function provenance(who: Identity, created: string) {
     origin: who.operator ? "user_explicit" : "agent_saved",
     turn_origin: who.origin,
     created,
-    sources: [{ type: "turn", ref: who.turnId }],
+    sources: [{ type: "turn", ref: who.turnId }] as {
+      type: string;
+      ref: string;
+      rev?: number;
+    }[],
   };
 }
 function refusal(value: unknown): "private_span" | "secret" | undefined {
@@ -923,12 +927,18 @@ export class Store {
       .all(memory.kind)
       .map((row) => JSON.parse(String(row.data)) as Memory)
       .filter((m) => !m.project || m.project === project);
-    // An earlier copy of this very memory: a copy, or a move interrupted
-    // before the original was retired. Finish from it instead of refusing.
-    const earlier = present.find((m) =>
-      m.provenance.sources.some(
-        (ref) => ref.type === "memory" && ref.ref === memory.id,
-      ),
+    // An earlier copy of this very revision, with exactly the visibility
+    // asked for: a copy, or a move interrupted before the original was
+    // retired. Finish from it instead of refusing.
+    const earlier = present.find(
+      (m) =>
+        m.project === project &&
+        m.provenance.sources.some(
+          (ref) =>
+            ref.type === "memory" &&
+            ref.ref === memory.id &&
+            ref.rev === memory.rev,
+        ),
     );
     let next: Memory;
     if (earlier) next = earlier;
@@ -958,7 +968,10 @@ export class Store {
         updated,
         provenance: {
           ...source,
-          sources: [...source.sources, { type: "memory", ref: memory.id }],
+          sources: [
+            ...source.sources,
+            { type: "memory", ref: memory.id, rev: memory.rev },
+          ],
         },
         project,
         valid_to: undefined,

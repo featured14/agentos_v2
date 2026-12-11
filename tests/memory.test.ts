@@ -403,7 +403,7 @@ describe("memory", () => {
             author: mira.agentId,
             sources: [
               { type: "turn", ref: mira.turnId },
-              { type: "memory", ref: own.id },
+              { type: "memory", ref: own.id, rev: 2 },
             ],
           },
         },
@@ -567,6 +567,49 @@ describe("memory", () => {
         change_note: "retitle",
       }),
     ).toMatchObject({ updated: { shareable: false } });
+  });
+
+  it("reuses an earlier copy only for the same revision and visibility", async () => {
+    const who: Identity = { ...identity(), grants: memoryGrants() };
+    const original = await save(store, who);
+    const share = (args: object) =>
+      store.tool(who, "memory_move", {
+        id: original.id,
+        to: "everyone",
+        reason: "share",
+        ...args,
+      }) as Promise<{ moved: { id: string; content: string } | null }>;
+    const copy = (await share({ copy: true })).moved!;
+    // The original is corrected after the copy: the move carries the
+    // correction instead of retiring it in favour of the stale copy.
+    await store.tool(who, "memory_update", {
+      id: original.id,
+      expected_rev: 1,
+      patch: { content: "Use a third canary for validation." },
+      change_note: "Corrected",
+    });
+    const moved = (await share({})).moved!;
+    expect(moved.id).not.toBe(copy.id);
+    expect(moved.content).toBe("Use a third canary for validation.");
+    // A global copy is not reused for a move limited to one project.
+    const operator: Identity = { ...who, operator: true };
+    const global = (await store.tool(operator, "memory_move", {
+      id: moved.id,
+      to: "private",
+      global: true,
+      copy: true,
+      reason: "keep a private copy",
+    })) as { moved: { id: string } };
+    const limited = await store.tool(
+      { ...operator, project: randomUUID() },
+      "memory_move",
+      { id: moved.id, to: "private", global: false, reason: "one project" },
+    );
+    expect(limited).toMatchObject({ moved: null, refused: "duplicate" });
+    expect(
+      await store.tool(operator, "memory_get", { ids: [moved.id] }),
+    ).toMatchObject({ memories: [{ status: "active" }] });
+    expect(global.moved.id).toBeDefined();
   });
 
   it("counts moves to a shared store against the save quota, once each", async () => {
