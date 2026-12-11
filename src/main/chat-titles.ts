@@ -1,5 +1,6 @@
 import { privateSpans, safeText } from "../memory/protocol";
 import { chatTitle } from "../runtimes/storage";
+import { cleanTitle } from "../runtimes/titles";
 
 /**
  * Titles a new chat after its first message, in the background. The chat
@@ -34,7 +35,8 @@ export function chatTitler({
       if (!fallback) return;
       if (await rename(agentId, chatId, fallback, "")) changed(agentId);
       if (spans.length) return;
-      const generated = await generate(message.trim());
+      // Whatever the model answered is cleaned to at most four words.
+      const generated = cleanTitle((await generate(message.trim())) ?? "");
       if (
         generated &&
         generated !== fallback &&

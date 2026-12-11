@@ -301,7 +301,7 @@ describe("chatTitler", () => {
   }
 
   it("titles the chat with the shortened message, then the generated title", async () => {
-    const { titles, generate, changed, title } = setup("Launch plan");
+    const { titles, generate, changed, title } = setup('Title: "Launch plan!"');
     await title("agent", "chat", "Let's plan the launch for next week");
     expect(generate).toHaveBeenCalledWith(
       "Let's plan the launch for next week",
