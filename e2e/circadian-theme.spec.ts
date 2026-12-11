@@ -322,41 +322,34 @@ test.describe("circadian theme", coverage, () => {
 
   test("the options and the switch work by keyboard with a visible focus ring", async () => {
     await openAppearance();
-    const aurora = themes().getByRole("button", {
-      name: "Aurora",
+    const zenith = themes().getByRole("button", {
+      name: "Zenith",
       exact: true,
     });
-    await aurora.focus();
-    await page.keyboard.press("Tab"); // Zenith
-    await expect(
-      themes().getByRole("button", { name: "Zenith", exact: true }),
-    ).toBeFocused();
-    await page.keyboard.press("Space");
-    await expect(
-      themes().getByRole("button", { name: "Zenith", exact: true }),
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(await phase()).toBe("zenith");
-    const ring = async (locator: ReturnType<typeof waveSwitch>) =>
+    // Outline and shadow together: both controls have a resting shadow, so
+    // the ring shows as a change from the unfocused style.
+    const ring = (locator: ReturnType<typeof waveSwitch>) =>
       locator.evaluate((element) => {
         const style = getComputedStyle(element);
-        return {
-          focusVisible: element.matches(":focus-visible"),
-          outline:
-            style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0,
-          shadow: style.boxShadow !== "none",
-        };
+        return `${style.outlineStyle} ${style.outlineWidth} ${style.boxShadow}`;
       });
-    const zenith = await ring(
-      themes().getByRole("button", { name: "Zenith", exact: true }),
-    );
-    expect(zenith.focusVisible).toBe(true);
-    expect(zenith.outline || zenith.shadow).toBe(true);
+    const focusVisible = (locator: ReturnType<typeof waveSwitch>) =>
+      locator.evaluate((element) => element.matches(":focus-visible"));
+    const restingOption = await ring(zenith);
+    const restingSwitch = await ring(waveSwitch());
+    await themes().getByRole("button", { name: "Aurora", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(zenith).toBeFocused();
+    expect(await focusVisible(zenith)).toBe(true);
+    await expect.poll(() => ring(zenith)).not.toBe(restingOption);
+    await page.keyboard.press("Space");
+    await expect(zenith).toHaveAttribute("aria-pressed", "true");
+    expect(await phase()).toBe("zenith");
     await capture(app, "appearance-keyboard-focus-option");
     await waveSwitch().focus();
     await expect(waveSwitch()).toBeFocused();
-    const switchRing = await ring(waveSwitch());
-    expect(switchRing.focusVisible).toBe(true);
-    expect(switchRing.outline || switchRing.shadow).toBe(true);
+    expect(await focusVisible(waveSwitch())).toBe(true);
+    await expect.poll(() => ring(waveSwitch())).not.toBe(restingSwitch);
     await capture(app, "appearance-keyboard-focus-switch");
     await page.keyboard.press("Space");
     await expect(waveSwitch()).toHaveAttribute("aria-checked", "false");
