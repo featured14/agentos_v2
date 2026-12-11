@@ -1,9 +1,9 @@
 import { build } from "esbuild";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { copyFile, cp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { replaceDir, replaceFile } from "./assets.mjs";
 import { compileNative } from "./native.mjs";
 
 await build({
@@ -73,13 +73,12 @@ await build({
   minify: true,
   define: { "process.env.NODE_ENV": '"production"' },
 });
-await copyFile("src/renderer/index.html", "out/renderer/index.html");
+// Copied assets are replaced atomically, so builds running at the same time
+// in one checkout don't collide (see scripts/assets.mjs).
+await replaceFile("src/renderer/index.html", "out/renderer/index.html");
 // The bundled fonts and their OFL licences, loaded by index.css as ./fonts/*.
 // Replaced, not merged, so a font removed from the sources leaves the build.
-await rm("out/renderer/fonts", { recursive: true, force: true });
-await cp("src/renderer/assets/fonts", "out/renderer/fonts", {
-  recursive: true,
-});
+await replaceDir("src/renderer/assets/fonts", "out/renderer/fonts");
 // Tailwind v4 compiles the shadcn theme and every utility class used in src/renderer.
 const tailwindCli = join(
   dirname(
