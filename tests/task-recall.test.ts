@@ -190,6 +190,18 @@ describe("task recall index", () => {
     expect(injected((await ask()).prompt).tasks?.map((t) => t.task)).toEqual([
       1,
     ]);
+    // The kernel's own archived flag wins over a stale index.
+    expect(
+      injected(
+        (
+          await store.recall(
+            { ...who(agent, project), projectArchived: true },
+            "planning checklist status",
+            "",
+          )
+        ).prompt,
+      ).tasks,
+    ).toBeUndefined();
     store.close();
   });
 
