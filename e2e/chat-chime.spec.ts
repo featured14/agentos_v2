@@ -88,9 +88,25 @@ test.describe("message chime", coverage, () => {
     directory = await mkdtemp(join(tmpdir(), "agentos-chime-"));
     app = await launch();
     page = await app.firstWindow();
+    // The app opens on Control Center; the runtime heading only renders on
+    // Agents. Open Agents the way the shell spec does: expand a collapsed
+    // sidebar for the click, then collapse it again.
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+    await expect(expand.or(collapse)).toBeVisible();
+    const wasCollapsed = await expand.isVisible();
+    if (wasCollapsed) {
+      await expand.click();
+      await expect(collapse).toBeVisible();
+    }
+    await page.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "Connect a runtime first" }),
     ).toBeVisible();
+    if (wasCollapsed) {
+      await collapse.click();
+      await expect(expand).toBeVisible();
+    }
     await page.evaluate(async () => {
       const shell = (window as unknown as { shell: Shell }).shell;
       for (const [runtime, label] of [
