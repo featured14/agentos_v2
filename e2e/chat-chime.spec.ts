@@ -134,6 +134,11 @@ test.describe("message chime", coverage, () => {
     await app.close();
     app = await launch();
     page = await app.firstWindow();
+    expect(
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]!.webContents.isAudioMuted(),
+      ),
+    ).toBe(true);
     await setWindowActive(true);
     await sidebar().getByRole("button", { name: "Open Mira" }).click();
     await expect(chat()).toBeVisible();
