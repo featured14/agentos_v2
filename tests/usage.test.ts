@@ -9,11 +9,7 @@ import {
   usageInterval,
   type Quota,
 } from "../src/shared/usage";
-import {
-  claudeReadings,
-  codexReadings,
-  geminiReadings,
-} from "../src/usage/readings";
+import { claudeReadings, codexReadings } from "../src/usage/readings";
 import { usageRepository, usageSchema } from "../src/usage/storage";
 import { usageService } from "../src/usage/service";
 
@@ -86,7 +82,6 @@ it("lists connected account labels in personal-first order and filters totals by
     unlimitedAccounts: [work.id, signedOut.id],
     unlimitedReadAt: {},
     attempts: {},
-    geminiAvailable: false,
   };
   expect(usageAccounts([])).toEqual([]);
   const configured = [
@@ -131,22 +126,9 @@ it("lists connected account labels in personal-first order and filters totals by
     },
   ]);
   expect(tokenTotals(accounts, history)).toEqual({ today: 30, week: 30 });
-  expect(
-    usageAccounts(configured, { ...history, geminiAvailable: true }),
-  ).toEqual([
-    ...accounts.slice(0, 3),
-    { id: "gemini", name: "Gemini", source: "gemini", unlimited: false },
-    ...accounts.slice(3),
-  ]);
-  expect(
-    usageAccounts([personal, { ...workClaude, isDefault: true }], {
-      ...history,
-      geminiAvailable: true,
-    }).map(({ id }) => id),
-  ).toEqual([personal.id, "gemini", workClaude.id]);
 });
 
-it("maps the personal Claude and Codex, Gemini, and both SponsorUnited accounts once", () => {
+it("maps the personal Claude and Codex and both SponsorUnited accounts once", () => {
   const personalCodex = {
     ...configuredAccount,
     label: "Personal",
@@ -180,7 +162,6 @@ it("maps the personal Claude and Codex, Gemini, and both SponsorUnited accounts 
       unlimitedAccounts: [sponsorCodex.id],
       unlimitedReadAt: { [sponsorCodex.id]: now },
       attempts: {},
-      geminiAvailable: true,
     },
   );
   expect(
@@ -193,7 +174,6 @@ it("maps the personal Claude and Codex, Gemini, and both SponsorUnited accounts 
   ).toEqual([
     [personalClaude.id, "Claude · Personal", "claude", false],
     [personalCodex.id, "Codex · Personal", "codex", false],
-    ["gemini", "Gemini", "gemini", false],
     [sponsorClaude.id, "Claude · SponsorUnited", "claude", false],
     [sponsorCodex.id, "Codex · SponsorUnited", "codex", true],
   ]);
@@ -271,35 +251,6 @@ describe("usage sources", () => {
     ).toEqual([]);
     expect(codexReadings(undefined, now)).toEqual([]);
   });
-
-  it("extracts Gemini quota from the Gemini pool only", () => {
-    const group = (name: string, remaining_fraction: number) => ({
-      name,
-      buckets: [{ window: "weekly", remaining_fraction }],
-    });
-    expect(
-      geminiReadings(
-        {
-          status: "SUCCESS",
-          command: {
-            name: "usage",
-            data: {
-              groups: [group("Claude/GPT", 0), group("Gemini Models", 0.75)],
-            },
-          },
-        },
-        now,
-      ),
-    ).toEqual([
-      {
-        window: "sevenDay",
-        used: 0.25,
-        at: now,
-        resets: null,
-        rejected: false,
-      },
-    ]);
-  });
 });
 
 it("displays remaining allowances and unlimited accounts", () => {
@@ -314,11 +265,16 @@ it("displays remaining allowances and unlimited accounts", () => {
   expect(quotaView(undefined, true)).toMatchObject({ text: "∞", left: 100 });
 });
 
-it("keeps Codex quota reads and turns on the same account apart", async () => {
+it("polls only connected Codex accounts and keeps reads and turns on each account apart", async () => {
   const account = configuredAccount;
   const other = { ...account, id: randomUUID(), label: "Work" };
+  const signedOut = {
+    ...other,
+    id: randomUUID(),
+    status: "needs-sign-in" as const,
+  };
   const state: RuntimeState = {
-    accounts: [account],
+    accounts: [account, signedOut],
     detection: { codex: { path: "/fixture/codex" }, claude: null },
     checking: [],
     defaults: {},
@@ -394,12 +350,6 @@ it("records sanitized poll failures by account and clears them after a usable re
         )
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([base]),
-      readGeminiUsage: vi
-        .fn()
-        .mockResolvedValueOnce([base])
-        .mockRejectedValueOnce(new Error("Unexpected CLI output"))
-        .mockResolvedValueOnce(undefined)
-        .mockResolvedValueOnce([base]),
       detect: vi.fn(),
       signIn: vi.fn(),
       check: vi.fn(),
@@ -417,15 +367,14 @@ it("records sanitized poll failures by account and clears them after a usable re
   );
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
-    expect(await usage.read()).toMatchObject({
+    expect(await usage.read()).toEqual({
+      readings: [],
+      days: [],
+      totals: [],
       unlimitedAccounts: [account.id],
       unlimitedReadAt: { [account.id]: now },
-      attempts: { [account.id]: { at: now }, gemini: { at: now } },
-      geminiAvailable: true,
+      attempts: { [account.id]: { at: now } },
     });
-    expect(observeUsage.mock.calls).toEqual([
-      [{ account: "gemini", readings: [base] }],
-    ]);
     clock.mockReturnValue(now + usageInterval);
     expect(await usage.read()).toEqual(
       expect.objectContaining({
@@ -436,13 +385,7 @@ it("records sanitized poll failures by account and clears them after a usable re
             at: now + usageInterval,
             error: "Codex quota request failed.",
           },
-          gemini: {
-            at: now + usageInterval,
-            error: "Gemini CLI quota request failed.",
-          },
         },
-        geminiAvailable: true,
-        readings: [{ ...base, account: "gemini" }],
       }),
     );
     clock.mockReturnValue(now + 2 * usageInterval);
@@ -453,14 +396,9 @@ it("records sanitized poll failures by account and clears them after a usable re
           at: now + 2 * usageInterval,
           error: "Codex returned no usable quota reading.",
         },
-        gemini: {
-          at: now + 2 * usageInterval,
-          error: "Gemini CLI was not found.",
-        },
       },
-      geminiAvailable: true,
     });
-    expect(observeUsage).toHaveBeenCalledOnce();
+    expect(observeUsage).not.toHaveBeenCalled();
     clock.mockReturnValue(now + 3 * usageInterval);
     expect(await usage.read()).toEqual(
       expect.objectContaining({
@@ -468,7 +406,6 @@ it("records sanitized poll failures by account and clears them after a usable re
         unlimitedReadAt: {},
         attempts: {
           [account.id]: { at: now + 3 * usageInterval },
-          gemini: { at: now + 3 * usageInterval },
         },
       }),
     );

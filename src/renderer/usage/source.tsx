@@ -10,7 +10,6 @@ import { windowLabel } from "./data";
 const sources = {
   claude: "From Claude turns run in AgentOS",
   codex: "Polled from Codex every 5 min",
-  gemini: "Read from the Gemini CLI",
 };
 
 function readingAge(at: number, now: number) {
