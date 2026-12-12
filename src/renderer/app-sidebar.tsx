@@ -263,7 +263,7 @@ export function AppSidebar({
         <SidebarUsage
           accounts={accounts}
           usage={usage}
-          navigate={showUsage}
+          navigate={showSystem}
           expanded={open}
         />
       </SidebarFooter>

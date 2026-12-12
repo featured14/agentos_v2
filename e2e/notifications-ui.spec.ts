@@ -102,7 +102,7 @@ test.describe("notifications UI", coverage, () => {
     app = await launch(directory);
     page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     miraId = await page.evaluate(async () => {
       const shell = (window as unknown as { shell: Shell }).shell;

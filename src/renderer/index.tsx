@@ -439,7 +439,7 @@ function App() {
   }
 
   function leaveNotification(
-    target: "agents" | "memory" | "system" | ChatAgent,
+    target: "control-center" | "agents" | "memory" | "system" | ChatAgent,
   ) {
     inboxOpen.current++;
     setSourceVisit(undefined);
@@ -657,7 +657,7 @@ function App() {
         agents={agents}
         accounts={accounts}
         usage={usage}
-        showControlCenter={() => setScreen("control-center")}
+        showControlCenter={() => leaveNotification("control-center")}
         controlCenterOpen={screen === "control-center"}
         selected={agent?.id}
         limited={limited}
