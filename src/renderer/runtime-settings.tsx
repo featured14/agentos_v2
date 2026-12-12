@@ -50,6 +50,7 @@ export function RuntimeSettings({
   const [scanAttempt, setScanAttempt] = useState(0);
   const [adding, setAdding] = useState<RuntimeId>();
   const [label, setLabel] = useState("");
+  const [renaming, setRenaming] = useState<{ id: string; label: string }>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [pendingRemove, setPendingRemove] = useState<{
@@ -86,8 +87,11 @@ export function RuntimeSettings({
       if (result.error) setError(result.error);
       else {
         if (input.type === "add") setAdding(undefined);
-        if (input.type === "remove" || input.type === "sign-out")
+        if (input.type === "rename") setRenaming(undefined);
+        if (input.type === "remove" || input.type === "sign-out") {
           setPendingRemove(undefined);
+          setRenaming((draft) => (draft?.id === input.id ? undefined : draft));
+        }
       }
       await load();
     } catch {
@@ -379,6 +383,18 @@ export function RuntimeSettings({
                             {entry.status === "connected" ? (
                               <>
                                 <DropdownMenuItem
+                                  onSelect={() => {
+                                    setError("");
+                                    setRenaming({
+                                      id: entry.id,
+                                      label: entry.label,
+                                    });
+                                    setPendingRemove(undefined);
+                                  }}
+                                >
+                                  Rename
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
                                   disabled={!detected?.version}
                                   onSelect={() =>
                                     void action({
@@ -444,6 +460,53 @@ export function RuntimeSettings({
                           </DropdownMenuContent>
                         </DropdownMenu>
                       </div>
+                      {entry.status === "connected" &&
+                        renaming?.id === entry.id &&
+                        pendingRemove?.id !== entry.id && (
+                          <form
+                            className="mt-2 flex min-w-0 flex-wrap items-end gap-3"
+                            onSubmit={(event) => {
+                              event.preventDefault();
+                              if (renaming.label.trim() && !locked)
+                                void action({ type: "rename", ...renaming });
+                            }}
+                          >
+                            <Field label="New account label">
+                              {(id) => (
+                                <Input
+                                  id={id}
+                                  maxLength={80}
+                                  value={renaming.label}
+                                  onChange={(event) =>
+                                    setRenaming({
+                                      id: entry.id,
+                                      label: event.currentTarget.value,
+                                    })
+                                  }
+                                  disabled={locked}
+                                  autoFocus
+                                  required
+                                />
+                              )}
+                            </Field>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => setRenaming(undefined)}
+                            >
+                              Cancel rename
+                            </Button>
+                            <Button
+                              type="submit"
+                              size="sm"
+                              disabled={!renaming.label.trim() || locked}
+                            >
+                              Save name
+                            </Button>
+                          </form>
+                        )}
                       <AnimatePresence initial={false}>
                         {pendingRemove?.id === entry.id && (
                           <Fold key="confirm">

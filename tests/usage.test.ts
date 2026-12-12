@@ -99,16 +99,36 @@ it("lists connected account labels in personal-first order and filters totals by
   ];
   const accounts = usageAccounts(configured, history);
   expect(accounts).toEqual([
-    { id: claude.id, name: "Writing", source: "claude", unlimited: false },
     {
-      id: otherClaude.id,
-      name: "Research",
+      id: claude.id,
+      name: "Claude · Writing",
       source: "claude",
       unlimited: false,
     },
-    { id: personal.id, name: "My Codex", source: "codex", unlimited: false },
-    { id: work.id, name: "Team Tools", source: "codex", unlimited: true },
-    { id: workClaude.id, name: "Studio", source: "claude", unlimited: false },
+    {
+      id: otherClaude.id,
+      name: "Claude · Research",
+      source: "claude",
+      unlimited: false,
+    },
+    {
+      id: personal.id,
+      name: "Codex · My Codex",
+      source: "codex",
+      unlimited: false,
+    },
+    {
+      id: work.id,
+      name: "Codex · Team Tools",
+      source: "codex",
+      unlimited: true,
+    },
+    {
+      id: workClaude.id,
+      name: "Claude · Studio",
+      source: "claude",
+      unlimited: false,
+    },
   ]);
   expect(tokenTotals(accounts, history)).toEqual({ today: 30, week: 30 });
   expect(
@@ -127,23 +147,27 @@ it("lists connected account labels in personal-first order and filters totals by
 });
 
 it("maps the personal Claude and Codex, Gemini, and both SponsorUnited accounts once", () => {
-  const personalCodex = { ...configuredAccount, label: "Codex", plan: "plus" };
+  const personalCodex = {
+    ...configuredAccount,
+    label: "Personal",
+    plan: "plus",
+  };
   const personalClaude = {
     ...configuredAccount,
     id: randomUUID(),
-    label: "Claude",
+    label: "Personal",
     runtime: "claude" as const,
   };
   const sponsorClaude = {
     ...personalClaude,
     id: randomUUID(),
-    label: "Claude-SU",
+    label: "SponsorUnited",
     isDefault: false,
   };
   const sponsorCodex = {
     ...personalCodex,
     id: randomUUID(),
-    label: "Codex-SU",
+    label: "SponsorUnited",
     plan: "business",
     isDefault: false,
   };
@@ -167,11 +191,11 @@ it("maps the personal Claude and Codex, Gemini, and both SponsorUnited accounts 
       unlimited,
     ]),
   ).toEqual([
-    [personalClaude.id, "Claude", "claude", false],
-    [personalCodex.id, "Codex", "codex", false],
+    [personalClaude.id, "Claude · Personal", "claude", false],
+    [personalCodex.id, "Codex · Personal", "codex", false],
     ["gemini", "Gemini", "gemini", false],
-    [sponsorClaude.id, "Claude-SU", "claude", false],
-    [sponsorCodex.id, "Codex-SU", "codex", true],
+    [sponsorClaude.id, "Claude · SponsorUnited", "claude", false],
+    [sponsorCodex.id, "Codex · SponsorUnited", "codex", true],
   ]);
 });
 

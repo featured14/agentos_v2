@@ -168,6 +168,9 @@ export function SidebarUsage({
         <SidebarMenuButton
           type="button"
           aria-label="Show usage"
+          aria-description={
+            accounts.map(({ name }) => name).join(", ") || undefined
+          }
           onPointerEnter={() => {
             stay();
             timeout.current = setTimeout(() => setOpen(true), 160);
@@ -191,6 +194,7 @@ export function SidebarUsage({
                 {rows.map(({ account, latest }) => (
                   <span
                     key={account.id}
+                    title={account.name}
                     className="flex shrink-0 items-center gap-0.5"
                   >
                     {windows
@@ -252,7 +256,7 @@ export function SidebarUsage({
             Reading usage…
           </p>
         )}
-        <div className="grid grid-cols-[minmax(0,1.1fr)_repeat(2,minmax(0,1fr))] items-center gap-x-2 gap-y-1 text-xs">
+        <div className="grid grid-cols-[minmax(0,1.9fr)_repeat(2,minmax(0,1fr))] items-center gap-x-2 gap-y-1 text-xs">
           <span className="text-muted-foreground">Account</span>
           <span className="text-center text-muted-foreground">5h</span>
           <span className="text-center text-muted-foreground">Week</span>

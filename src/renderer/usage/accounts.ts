@@ -7,6 +7,8 @@ import {
   type UsageSnapshot,
 } from "../../shared/usage";
 
+const runtimeNames = { claude: "Claude", codex: "Codex" } as const;
+
 export function usageAccounts(configured: Account[], usage?: UsageSnapshot) {
   const connected = configured
     .filter(({ status }) => status === "connected")
@@ -20,7 +22,7 @@ export function usageAccounts(configured: Account[], usage?: UsageSnapshot) {
   const personal = connected.filter(isPersonalForUsage);
   const account = ({ id, label, runtime }: Account): UsageAccount => ({
     id,
-    name: label,
+    name: `${runtimeNames[runtime]} · ${label}`,
     source: runtime,
     unlimited: usage?.unlimitedAccounts.includes(id) ?? false,
   });

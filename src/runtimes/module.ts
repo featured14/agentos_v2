@@ -326,7 +326,11 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
         }
         const account = current.accounts.find((a) => a.id === action.id);
         if (!account) throw new Error("Account no longer exists.");
-        if (action.type === "default") {
+        if (action.type === "rename") {
+          if (account.status !== "connected")
+            throw new Error("Connect the account before renaming it.");
+          await save({ ...account, label: action.label });
+        } else if (action.type === "default") {
           if (!connectedAccounts(current).some((a) => a.id === account.id))
             throw new Error("Verify the account before making it the default.");
           await save({ ...account, isDefault: true });

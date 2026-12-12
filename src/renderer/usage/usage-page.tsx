@@ -287,7 +287,9 @@ export function UsageSection({
                       className="size-3 transition-transform group-data-[state=open]:rotate-90"
                       aria-hidden
                     />
-                    <span className="truncate">{account.name}</span>
+                    <span className="truncate" title={account.name}>
+                      {account.name}
+                    </span>
                     {windows.map((window) => {
                       const meter = quotaView(
                         latest.get(window),
