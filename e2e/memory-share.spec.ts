@@ -187,6 +187,11 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
     await expect(mira.locator("[data-attention-dot]")).toBeVisible();
     await capture(app, "notifications-attention-in-rail");
     await mira.click();
+    // Opening the agent from the rail leaves the rail as it is.
+    await expect(
+      sidebar().getByRole("button", { name: "Expand sidebar" }),
+    ).toBeVisible();
+    await sidebar().getByRole("button", { name: "Expand sidebar" }).click();
     await expect(currentChat).toBeVisible();
     await pending.scrollIntoViewIfNeeded();
     await capture(app, "01-pending");
