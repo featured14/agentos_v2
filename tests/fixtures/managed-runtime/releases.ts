@@ -1,4 +1,6 @@
 import { createHash } from "node:crypto";
+import { access } from "node:fs/promises";
+import { join } from "node:path";
 import type { RuntimeId } from "../../../src/shared/runtimes";
 import type { Fetch } from "../../../src/runtimes/managed/catalog";
 import { runtimeManifests } from "../../../src/runtimes/managed/manifest";
@@ -40,7 +42,16 @@ export function fixtureReleases(
   return managedRuntimes(data, fetch, {
     manifests,
     verification: {
-      checkTeam: async () => {},
+      // A hold file keeps verification busy so a test can see the switching state.
+      checkTeam: async () => {
+        while (
+          await access(join(data, "fixture-hold")).then(
+            () => true,
+            () => false,
+          )
+        )
+          await new Promise((done) => setTimeout(done, 50));
+      },
       probe,
       quarantined: async () => false,
     },

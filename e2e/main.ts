@@ -65,6 +65,7 @@ const managedFixture =
           ),
       )
     : undefined;
+(globalThis as { qaManaged?: unknown }).qaManaged = managedFixture;
 startApp(
   join(__dirname, "../out"),
   (options) =>
