@@ -255,9 +255,28 @@ test.describe("notifications UI", coverage, () => {
     await expect(
       folder().getByRole("button", { name: /Release project/ }),
     ).toHaveAttribute("aria-expanded", "false");
-    await expect(
-      folder().locator("[data-unread][data-attention], [data-unread]").first(),
-    ).toBeVisible();
+    const summary = folder().locator(
+      '[data-unread="1"][data-attention="true"]',
+    );
+    await expect(summary).toBeVisible();
+    // The summary is amber (warning), not green (success).
+    const colours = await summary.evaluate((element) => {
+      const resolve = (token: string) => {
+        const probe = document.createElement("span");
+        probe.style.backgroundColor = `var(${token})`;
+        document.body.append(probe);
+        const colour = getComputedStyle(probe).backgroundColor;
+        probe.remove();
+        return colour;
+      };
+      return {
+        actual: getComputedStyle(element).backgroundColor,
+        warning: resolve("--warning"),
+        success: resolve("--success"),
+      };
+    });
+    expect(colours.warning).not.toBe(colours.success);
+    expect(colours.actual).toBe(colours.warning);
     await capture(app, "sidebar-collapsed-project-summary");
 
     await sidebar().getByRole("button", { name: "Collapse sidebar" }).click();
@@ -394,8 +413,24 @@ test.describe("notifications UI", coverage, () => {
     );
 
     const prompt = "Check the release notes again";
-    await send(release.notes, prompt);
-    await expect(page.getByText(prompt, { exact: true })).toBeVisible();
+    const conversation = page.getByRole("region", {
+      name: "Conversation with Mira",
+    });
+    const replies = conversation.getByRole("article", {
+      name: "Reply from Mira",
+    });
+    const before = await replies.count();
+    // Type in the open chat itself, as a user would, so the reply arrives live.
+    await conversation
+      .getByRole("textbox", { name: "Message Mira" })
+      .fill(prompt);
+    await page.keyboard.press("Enter");
+    await expect(
+      conversation
+        .getByRole("article", { name: "Message from you" })
+        .filter({ hasText: prompt }),
+    ).toBeVisible();
+    await expect(replies).toHaveCount(before + 1);
     await expect
       .poll(async () => {
         const chats = await page.evaluate(async (agentId) => {
