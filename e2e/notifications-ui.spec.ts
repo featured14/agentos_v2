@@ -146,17 +146,29 @@ test.describe("notifications UI", coverage, () => {
       });
       document.hasFocus = () => true;
       window.dispatchEvent(new Event("focus"));
-      // Spies: oscillators created by the Wood tap (two per playback) and any
+      // Spies: oscillators the Wood tap configures (two per playback, chime excluded) and any
       // web Notification; the main process spy covers Electron's Notification.
       const w = window as unknown as Record<string, number>;
       w.__oscillators = 0;
       w.__native = 0;
-      const proto = AudioContext.prototype;
-      const create = proto.createOscillator;
-      proto.createOscillator = function (this: AudioContext) {
-        w.__oscillators = (w.__oscillators ?? 0) + 1;
-        return create.call(this);
-      };
+      // The wood tap sets an explicit oscillator type; the message chime never
+      // does, so counting type assignments counts only the wood tap.
+      const descriptor = Object.getOwnPropertyDescriptor(
+        OscillatorNode.prototype,
+        "type",
+      );
+      if (descriptor?.set && descriptor.get) {
+        const { get, set } = descriptor;
+        Object.defineProperty(OscillatorNode.prototype, "type", {
+          configurable: true,
+          enumerable: true,
+          get,
+          set(this: OscillatorNode, value: OscillatorType) {
+            w.__oscillators = (w.__oscillators ?? 0) + 1;
+            set.call(this, value);
+          },
+        });
+      }
       const Original = window.Notification;
       window.Notification = new Proxy(Original, {
         construct(target, args) {
