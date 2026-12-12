@@ -1,6 +1,16 @@
-import type { ReactNode } from "react";
-import { Bell, Brain, Monitor, Settings, TriangleAlert } from "lucide-react";
+import { Fragment, type ReactNode } from "react";
+import {
+  Bell,
+  Brain,
+  Gauge,
+  Monitor,
+  Settings,
+  TriangleAlert,
+} from "lucide-react";
 import { attentionLabel } from "./chat-attention";
+import type { UsageAccount } from "../shared/usage";
+import type { UsageState } from "./usage/data";
+import { SidebarUsage } from "./usage/sidebar-usage";
 import type { ChatAgent } from "../shared/shell";
 import logo from "./assets/agentos-64.png";
 import logo2x from "./assets/agentos-128.png";
@@ -23,6 +33,7 @@ import { AmbientWave } from "./theme/ambient-wave";
 
 // System items only: an agent's Tasks open from its page header.
 const items = [
+  ["Control Center", Gauge],
   ["Memory", Brain],
   ["Settings", Settings],
   ["System", Monitor],
@@ -37,6 +48,10 @@ export function AppSidebar({
   selected,
   limited,
   showAgents,
+  showControlCenter,
+  controlCenterOpen,
+  accounts,
+  usage,
   showSettings,
   settingsOpen,
   memoryOpen,
@@ -65,6 +80,10 @@ export function AppSidebar({
   limited: boolean;
   working: boolean;
   showAgents(): void;
+  showControlCenter(): void;
+  controlCenterOpen: boolean;
+  accounts: UsageAccount[];
+  usage: UsageState;
   showSettings(): void;
   settingsOpen: boolean;
   memoryOpen: boolean;
@@ -78,6 +97,7 @@ export function AppSidebar({
     ? `Notifications, ${notificationCount} unread`
     : "Notifications";
   const navigation = {
+    "Control Center": { open: showControlCenter, active: controlCenterOpen },
     Memory: { open: showMemory, active: memoryOpen },
     Settings: { open: showSettings, active: settingsOpen },
     System: { open: showSystem, active: systemOpen },
@@ -114,43 +134,49 @@ export function AppSidebar({
         <SidebarGroup>
           <nav aria-label="Primary navigation">
             <SidebarMenu>
-              <SidebarMenuItem>
-                <SidebarMenuButton
-                  type="button"
-                  aria-label={notificationsLabel}
-                  disabled={working}
-                  isActive={notificationsOpen}
-                  tooltip={notificationsLabel}
-                  onClick={showNotifications}
-                >
-                  <Bell aria-hidden="true" />
-                  <span className={label}>Notifications</span>
-                  {notificationCount > 0 && (
-                    <span
-                      aria-hidden="true"
-                      className="ml-auto rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-0 group-data-[collapsible=icon]:right-0 group-data-[collapsible=icon]:px-0.5 group-data-[collapsible=icon]:text-[9px]"
-                    >
-                      {notificationCount > 99 ? "99+" : notificationCount}
-                    </span>
-                  )}
-                </SidebarMenuButton>
-              </SidebarMenuItem>
               {items.map(([item, Icon]) => {
                 const target = navigation[item];
                 return (
-                  <SidebarMenuItem key={item}>
-                    <SidebarMenuButton
-                      type="button"
-                      aria-label={item}
-                      disabled={working}
-                      isActive={target.active}
-                      tooltip={item}
-                      onClick={target.open}
-                    >
-                      <Icon aria-hidden="true" />
-                      <span className={label}>{item}</span>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
+                  <Fragment key={item}>
+                    <SidebarMenuItem>
+                      <SidebarMenuButton
+                        type="button"
+                        aria-label={item}
+                        disabled={working}
+                        isActive={target.active}
+                        tooltip={item}
+                        onClick={target.open}
+                      >
+                        <Icon aria-hidden="true" />
+                        <span className={label}>{item}</span>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                    {item === "Control Center" && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          type="button"
+                          aria-label={notificationsLabel}
+                          disabled={working}
+                          isActive={notificationsOpen}
+                          tooltip={notificationsLabel}
+                          onClick={showNotifications}
+                        >
+                          <Bell aria-hidden="true" />
+                          <span className={label}>Notifications</span>
+                          {notificationCount > 0 && (
+                            <span
+                              aria-hidden="true"
+                              className="ml-auto rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground group-data-[collapsible=icon]:absolute group-data-[collapsible=icon]:top-0 group-data-[collapsible=icon]:right-0 group-data-[collapsible=icon]:px-0.5 group-data-[collapsible=icon]:text-[9px]"
+                            >
+                              {notificationCount > 99
+                                ? "99+"
+                                : notificationCount}
+                            </span>
+                          )}
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
+                  </Fragment>
                 );
               })}
             </SidebarMenu>
@@ -233,6 +259,14 @@ export function AppSidebar({
           </span>
         </SidebarFooter>
       )}
+      <SidebarFooter>
+        <SidebarUsage
+          accounts={accounts}
+          usage={usage}
+          navigate={showSystem}
+          expanded={open}
+        />
+      </SidebarFooter>
       <SidebarRail />
       <AmbientWave />
     </Sidebar>

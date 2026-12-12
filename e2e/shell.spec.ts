@@ -174,6 +174,26 @@ async function sampleFrames(page: Page, action: () => Promise<void>) {
   );
 }
 
+// Opens the Agents page from the sidebar. The Agents label is hidden in the
+// collapsed rail, so a collapsed sidebar is expanded for the click and then
+// collapsed again, leaving the persisted state as it was.
+async function openAgents(page: Page) {
+  const expand = page.getByRole("button", { name: "Expand sidebar" });
+  const collapse = page.getByRole("button", { name: "Collapse sidebar" });
+  const agents = page.getByRole("button", { name: "Agents", exact: true });
+  await expect(expand.or(collapse)).toBeVisible();
+  const wasCollapsed = await expand.isVisible();
+  if (wasCollapsed) {
+    await expand.click();
+    await expect(collapse).toBeVisible();
+  }
+  await agents.click();
+  if (wasCollapsed) {
+    await collapse.click();
+    await expect(expand).toBeVisible();
+  }
+}
+
 const coverage = {
   tag: [
     "@main",
@@ -275,7 +295,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     ).toBeVisible();
     await capture("01-startup", app);
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await expect(
       page.getByRole("button", { name: "Collapse sidebar" }),
@@ -310,6 +330,21 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     const agents = sidebar.getByRole("region", { name: "Agents" });
     // No Add agent anywhere until a runtime account is verified.
     await expect(addAgent).toHaveCount(0);
+    await gap.evaluate((element) =>
+      element.removeAttribute("data-width-duration"),
+    );
+    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(gap).toHaveAttribute("data-width-duration", /^0\.2/);
+    await agents.getByRole("button", { name: "Agents", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "Connect a runtime first" }),
+    ).toBeVisible();
+    // Sample Settings from a settled Agents view, as when Agents opens at startup.
+    await expect(page.locator("[data-view]")).toHaveCount(1);
+    await expect(page.locator('[data-view="agents"]')).toHaveCSS(
+      "opacity",
+      "1",
+    );
     await test.step("fades and lifts the next view in", async () => {
       let samples: Awaited<ReturnType<typeof sampleFrames>> = [];
       await captureSequence("seq-view-settings", app!, async () => {
@@ -495,7 +530,6 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
     await expect(
       page.getByText("Gemini and Grok", { exact: false }),
     ).toHaveCount(0);
-    await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
     await agents.getByRole("button", { name: "Agents", exact: true }).click();
     await expect(addAgent).toBeVisible();
     await expect(addAgent).toHaveCount(1);
@@ -1381,6 +1415,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
           [real!, ...extra],
         );
         await reopened.reload();
+        await openAgents(reopened);
         await expect(
           reopened.getByRole("button", { name: "Add agent" }),
         ).toBeVisible();
@@ -1478,6 +1513,7 @@ test("runtime gate, wizard and persistence", coverage, async ({}, info) => {
       await app!.close();
       app = await launch(directory);
       const view = await app.firstWindow();
+      await openAgents(view);
       view.on("console", (message) => {
         if (
           message.type() === "error" &&

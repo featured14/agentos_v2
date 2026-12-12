@@ -93,7 +93,7 @@ test(
     try {
       const first = await app.firstWindow();
       await expect(
-        first.getByRole("heading", { name: "Connect a runtime first" }),
+        first.getByRole("heading", { name: "Control Center" }),
       ).toBeVisible();
       const agentId = await seed(first);
       await app.close();

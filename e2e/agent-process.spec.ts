@@ -92,7 +92,7 @@ test.describe("agent host process", coverage, () => {
     });
     page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await activateMira(page);
     await app.close();

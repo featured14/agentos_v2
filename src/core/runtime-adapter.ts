@@ -1,3 +1,5 @@
+import type { TurnUsage, Quota, TurnTelemetry } from "../shared/usage";
+import { claudeReadings } from "../usage/readings";
 import { dirname } from "node:path";
 import type { TurnEvent } from "../shared/chat";
 import { z } from "zod";
@@ -37,6 +39,7 @@ export interface RuntimeAdapter {
   run(
     turn: Turn,
     emit: (event: TurnEvent) => void,
+    observe?: (telemetry: TurnTelemetry) => void,
   ): Promise<
     | {
         sessionId: string;
@@ -84,7 +87,7 @@ export function runtimeAdapter(
   { idleTimeout = 10 * 60_000, overallTimeout = 2 * 60 * 60_000 } = {},
 ): RuntimeAdapter {
   return {
-    async run(turn, emit) {
+    async run(turn, emit, observe) {
       let nativeId: string | undefined;
       let text = "";
       let partial = "";
@@ -95,16 +98,26 @@ export function runtimeAdapter(
       // output). A turn's summed usage would overstate it.
       let lastCall: { input: number; output: number } | undefined;
       let context: { tokens: number; window: number } | undefined;
-      const reportUsage = (value: unknown) => {
+      let totals: TurnUsage | undefined;
+      const readings = new Map<Quota["window"], Quota>();
+      const reportUsage = (value: unknown, rawCost?: unknown) => {
         const parsed = usage.safeParse(value);
         if (!parsed.success) return;
         const u = parsed.data;
+        const inputTokens =
+          u.input_tokens +
+          (u.cache_read_input_tokens ?? 0) +
+          (u.cache_creation_input_tokens ?? 0);
+        const cost =
+          typeof rawCost === "number" &&
+          Number.isFinite(rawCost) &&
+          rawCost >= 0
+            ? rawCost
+            : null;
+        totals = { input: inputTokens, output: u.output_tokens, cost };
         emit({
           type: "usage",
-          inputTokens:
-            u.input_tokens +
-            (u.cache_read_input_tokens ?? 0) +
-            (u.cache_creation_input_tokens ?? 0),
+          inputTokens,
           outputTokens: u.output_tokens,
           cachedInputTokens:
             u.cached_input_tokens ?? u.cache_read_input_tokens ?? 0,
@@ -246,6 +259,12 @@ export function runtimeAdapter(
             const read = jsonLines((event) => {
               if (failed) return;
               if (claude) {
+                if (event.type === "rate_limit_event")
+                  for (const observation of claudeReadings(
+                    event.rate_limit_info,
+                    Date.now(),
+                  ))
+                    readings.set(observation.window, observation);
                 if (event.type === "system" && event.subtype === "init")
                   rememberId(event.session_id);
                 if (event.type === "stream_event") {
@@ -321,6 +340,7 @@ export function runtimeAdapter(
                   }
                 }
                 if (event.type === "result") {
+                  reportUsage(event.usage, event.total_cost_usd);
                   if (
                     event.subtype !== "success" ||
                     event.is_error !== false ||
@@ -330,7 +350,6 @@ export function runtimeAdapter(
                   } else {
                     final = event.result;
                     if (!partial) delta(final);
-                    reportUsage(event.usage);
                     if (lastCall) {
                       const windows = Object.values(
                         modelUsage.safeParse(event.modelUsage).data ?? {},
@@ -433,6 +452,9 @@ export function runtimeAdapter(
                     : "The runtime did not complete the turn.",
               },
         );
+      } finally {
+        if (totals || readings.size)
+          observe?.({ totals, readings: [...readings.values()] });
       }
     },
   };

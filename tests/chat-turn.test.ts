@@ -141,6 +141,7 @@ it("streams through the launcher, saves and resumes the session, records an inte
   expect(services.save).toHaveBeenCalledWith({
     binding: expect.any(String),
     sessionId,
+    telemetry: { totals: { input: 10, output: 4, cost: null }, readings: [] },
     turn: expect.objectContaining({
       turnId: first.turnId,
       prompt: "hello",

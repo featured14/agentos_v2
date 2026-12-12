@@ -21,12 +21,16 @@ import {
   unreadCount,
 } from "../runtimes/storage";
 
+import { quota, usageHistory } from "../shared/usage";
+import { usageRequest } from "../usage/storage";
+
 export const storageRequest = z.union([
   registryRequest,
   runtimeRequest,
   taskRequest,
   scheduleRequest,
   notificationStorageRequest,
+  usageRequest,
   z.strictObject({ type: z.literal("storage.snapshot") }),
   z.strictObject({ type: z.literal("storage.close") }),
 ]);
@@ -35,6 +39,8 @@ export const snapshotReply = z.strictObject({ path: z.string() });
 export const storageReply = z.union([
   ...Object.values(registryReplies),
   snapshotReply,
+  usageHistory,
+  z.array(quota).max(2),
   runtimeList,
   runtimeWrite,
   chatSession,

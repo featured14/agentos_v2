@@ -214,7 +214,7 @@ test(
       app = await launch(directory);
       let page = await app.firstWindow();
       await expect(
-        page.getByRole("heading", { name: "Connect a runtime first" }),
+        page.getByRole("heading", { name: "Control Center" }),
       ).toBeVisible();
       const ids = await seed(page, portrait([82, 216, 189], [30, 60, 90]));
       await app.close();

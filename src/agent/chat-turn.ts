@@ -1,3 +1,4 @@
+import { quotaView, type Quota, type TurnTelemetry } from "../shared/usage";
 import { mkdir, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { z } from "zod";
@@ -54,14 +55,27 @@ export interface TurnServices {
     turn: SavedChatTurn;
     retryId?: string;
     context?: ContextUsage;
+    telemetry?: TurnTelemetry;
   }): Promise<unknown>;
   /** The continuation note a compaction left for this chat's next turn
    *  with this memory setting (memory-off notes stay memory-off). */
   continuation?(memoryOff: boolean): Promise<string | null>;
-  record(write: { turn: SavedChatTurn; retryId?: string }): Promise<unknown>;
+  record(write: {
+    turn: SavedChatTurn;
+    retryId?: string;
+    telemetry?: TurnTelemetry;
+  }): Promise<unknown>;
   launch(
     choice: Selection & { runtime: RuntimeId; accountId: string },
-  ): Promise<{ bin: string; env: NodeJS.ProcessEnv } | null | undefined>;
+  ): Promise<
+    | {
+        bin: string;
+        env: NodeJS.ProcessEnv;
+        usageReadings?: Quota[];
+      }
+    | null
+    | undefined
+  >;
   memory?: Pick<MemoryService, "recall" | "call">;
 }
 
@@ -351,7 +365,19 @@ export async function runTurn({
       !sessionId && services.continuation
         ? await services.continuation(!!noMemory)
         : null;
+    const usageContext = target.usageReadings?.length
+      ? "<agentos_runtime_usage>\n" +
+        JSON.stringify({
+          runtime: config.runtime,
+          windows: target.usageReadings.map((reading) => ({
+            ...reading,
+            stale: quotaView(reading).severity === "stale",
+          })),
+        }) +
+        "\n</agentos_runtime_usage>\n"
+      : "";
     let usage: ContextUsage | undefined;
+    let telemetry: TurnTelemetry | undefined;
     stage = "runtime";
     const result = await runtimeAdapter(config.runtime, prepared.launch).run(
       {
@@ -370,6 +396,7 @@ export async function runTurn({
               "You may use emojis (Unicode or :shortcodes:) sparingly.\n\n" +
               (scope ? projectNote(scope.project.name) : "") +
               (continuation ? continuationNote(continuation) : "")) +
+          usageContext +
           toolPreamble +
           (recalled?.prompt ?? "") +
           reminderNote(notes ?? []) +
@@ -397,6 +424,9 @@ export async function runTurn({
           terminal = value;
         else if (value.type !== "final") emit(value);
       },
+      (value) => {
+        telemetry = value;
+      },
     );
     broker?.close();
     if (result) {
@@ -414,6 +444,7 @@ export async function runTurn({
         turn: transcript(result.text),
         ...(retryId && { retryId }),
         ...(usage && { context: usage }),
+        ...(telemetry && { telemetry }),
       });
       emit({ type: "final", text: result.text });
     } else if (terminal) {
@@ -423,6 +454,7 @@ export async function runTurn({
       }
       if (terminal.type === "interrupted" || !terminal.code) {
         await services.record({
+          ...(telemetry && { telemetry }),
           ...(retryId && { retryId }),
           turn: {
             ...transcript(text),

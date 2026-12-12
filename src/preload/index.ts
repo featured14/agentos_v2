@@ -10,6 +10,14 @@ import {
 } from "../shared/shell";
 
 const shell: Shell = {
+  usage: () => ipcRenderer.invoke(channels.usage),
+  onUsageChanged(listener) {
+    const receive = () => listener();
+    ipcRenderer.on(channels.usageChanged, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.usageChanged, receive);
+    };
+  },
   runtimes: () => ipcRenderer.invoke(channels.runtimes),
   runtimeAction: (action) => ipcRenderer.invoke(channels.runtimeAction, action),
   checks: () => ipcRenderer.invoke(channels.checks),

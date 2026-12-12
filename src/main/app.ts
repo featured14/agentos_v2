@@ -34,6 +34,7 @@ import { loadScheduler, schedulerManifest } from "../scheduler/module";
 import { installNotificationIpc } from "./notification-ipc";
 import { NotificationEvents } from "./notification-events";
 import { scheduleDelivery } from "./schedule-delivery";
+import { usageService } from "../usage/service";
 import { installScheduleIpc } from "./schedule-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
@@ -66,10 +67,12 @@ export function startApp(
     join(app.getPath("userData"), "agentos.db"),
   );
 
-  const runtimes = loadRuntimes(
-    storage.runtimes,
-    createProvider(app.getPath("userData"), join(output, "core")),
+  const runtimeProvider = createProvider(
+    app.getPath("userData"),
+    join(output, "core"),
   );
+  const runtimes = loadRuntimes(storage.runtimes, runtimeProvider);
+  const usage = usageService(runtimeProvider, storage, runtimes.state);
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
   // Board writes reach the agent's recall index through the memory writer.
@@ -152,6 +155,15 @@ export function startApp(
       turnChat: (agentId) => turnChat(agentId),
       schedule: scheduler,
       turnInfo: (agentId) => turnInfo(agentId),
+      beforeCodexTurn: async (agentId, account) => {
+        const turnId = chatControl?.activeTurnId(agentId);
+        if (turnId)
+          await usage.beforeCodexTurn(
+            agentId,
+            account,
+            () => chatControl?.activeTurnId(agentId) === turnId,
+          );
+      },
     }),
   });
   let storageStart: Promise<void> = Promise.resolve();
@@ -342,6 +354,10 @@ export function startApp(
         authorize(event, args, 0);
         beginChecks();
       });
+      ipcMain.handle(channels.usage, (event, ...args: unknown[]) => {
+        authorize(event, args, 0);
+        return usage.read();
+      });
       ipcMain.handle(channels.runtimes, (event, ...args: unknown[]) => {
         authorize(event, args, 0);
         return runtimes.state();
@@ -383,6 +399,15 @@ export function startApp(
             tasksChanged(agentId);
             // A wake-up that waited for this turn may start now.
             scheduler.poke(agentId);
+            void storage.registry
+              .get(agentId)
+              .then(async (entry) => {
+                const account = entry?.revision?.definition.config?.accountId;
+                if (account) await usage.settled(account);
+                if (!window.isDestroyed())
+                  window.webContents.send(channels.usageChanged);
+              })
+              .catch(() => undefined);
           },
           isWake: (agentId, turnId) =>
             storage.schedule({ type: "schedule.isWake", agentId, turnId }),

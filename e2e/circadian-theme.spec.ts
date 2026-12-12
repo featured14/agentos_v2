@@ -148,7 +148,7 @@ test.describe("circadian theme", coverage, () => {
     app = await launch(directory);
     page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await activate(page);
     await app.close();

@@ -136,7 +136,7 @@ test.describe("compacting a chat in place", coverage, () => {
     app = await launch(directory);
     page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     agentId = await activate(page);
     await app.close();
@@ -234,7 +234,7 @@ for (const runtime of ["claude", "codex"] as const) {
       app = await launch(directory);
       page = await app.firstWindow();
       await expect(
-        page.getByRole("heading", { name: "Connect a runtime first" }),
+        page.getByRole("heading", { name: "Control Center" }),
       ).toBeVisible();
       await activate(page, runtime);
       await app.close();
@@ -292,7 +292,7 @@ test.describe("compacting a Claude chat in place", coverage, () => {
     app = await launch(directory);
     let page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await activate(page, "claude");
     await app.close();
@@ -346,7 +346,7 @@ test.describe("compacting right after a reply", coverage, () => {
     app = await launch(directory);
     let page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await activate(page);
     await app.close();

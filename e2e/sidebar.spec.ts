@@ -44,7 +44,7 @@ async function withSidebar(
   try {
     const page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     await page.mouse.move(400, 30);
     await run(page);
@@ -118,8 +118,8 @@ test(
     await expectWideHeader(sidebar, collapse);
     const wideWidth = (await sidebar.boundingBox())!.width;
     const expandedIconPositions = await navIconPositions(sidebar);
-    // Notifications, Memory, Settings and System (Tasks lives in the agent header).
-    expect(expandedIconPositions).toHaveLength(4);
+    // Control Center, Notifications, Memory, Settings and System (Tasks lives in the agent header).
+    expect(expandedIconPositions).toHaveLength(5);
     await expect(
       sidebar
         .getByRole("navigation", { name: "Primary navigation" })
@@ -308,7 +308,13 @@ test(
     const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
-    for (const item of ["Notifications", "Memory", "Settings", "System"]) {
+    for (const item of [
+      "Control Center",
+      "Notifications",
+      "Memory",
+      "Settings",
+      "System",
+    ]) {
       await nav
         .getByRole("button", {
           name: item,

@@ -17,8 +17,12 @@ import type {
 
 import type { RuntimeAction, RuntimeState } from "./runtimes";
 
+import type { UsageHistory } from "./usage";
+
 export const channels = {
   runtimes: "shell:runtimes",
+  usage: "shell:usage",
+  usageChanged: "shell:usage-changed",
   runtimeAction: "shell:runtime-action",
   checks: "shell:checks",
   retry: "shell:retry",
@@ -104,6 +108,8 @@ export interface Shell {
   ): Promise<z.infer<(typeof inboxReplies)[R["kind"]]>>;
   onInboxEvent(listener: (event: InboxEvent) => void): () => void;
   runtimes(): Promise<RuntimeState>;
+  usage(): Promise<UsageHistory>;
+  onUsageChanged(listener: () => void): () => void;
   runtimeAction(action: RuntimeAction): Promise<{ error?: string }>;
   checks(): Promise<StartupStatus>;
   retry(): Promise<void>;

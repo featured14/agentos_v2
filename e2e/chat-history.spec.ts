@@ -78,7 +78,7 @@ test(
       const first = await app.firstWindow();
       // Storage is ready once the first screen shows.
       await expect(
-        first.getByRole("heading", { name: "Connect a runtime first" }),
+        first.getByRole("heading", { name: "Control Center" }),
       ).toBeVisible();
       const agentId = await seed(first);
       await app.close();
@@ -228,7 +228,7 @@ test(
     try {
       const first = await app.firstWindow();
       await expect(
-        first.getByRole("heading", { name: "Connect a runtime first" }),
+        first.getByRole("heading", { name: "Control Center" }),
       ).toBeVisible();
       const agentId = await seed(first);
       await app.close();
@@ -295,7 +295,7 @@ test(
     try {
       const first = await app.firstWindow();
       await expect(
-        first.getByRole("heading", { name: "Connect a runtime first" }),
+        first.getByRole("heading", { name: "Control Center" }),
       ).toBeVisible();
       await seed(first);
       await app.close();

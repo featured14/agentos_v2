@@ -20,6 +20,7 @@ export function agentServices({
   turnChat,
   schedule,
   turnInfo,
+  beforeCodexTurn,
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
@@ -32,6 +33,7 @@ export function agentServices({
     | "chatSearch"
     | "chats"
     | "tasks"
+    | "latestUsage"
   >;
   runtimes: Pick<Runtimes, "chatLaunch">;
   memory?: Pick<MemoryService, "recall" | "call">;
@@ -42,12 +44,14 @@ export function agentServices({
   turnChat?: (agentId: string) => string | undefined;
   /** The scheduler, for the agent's schedule tools. */
   schedule?: Pick<Scheduler, "tool">;
+  beforeCodexTurn?: (agentId: string, accountId: string) => Promise<void>;
   /** The agent's running turn, as the kernel knows it: whether it is a
    *  scheduled wake-up decides what its tools may schedule. */
   turnInfo?: (
     agentId: string,
   ) => { chatId: string; turnId: string; runId?: string } | undefined;
 }) {
+  const launched = new Map<string, { turnId: string; account: string }>();
   return async (agentId: string, request: HostRequest): Promise<unknown> => {
     /** The agent's board, limited to one project; the agent is the actor. */
     async function boardOp(chatId: string, projectId: string, op: TaskOp) {
@@ -243,18 +247,37 @@ export function agentServices({
       }
       // A turn is saved in its own chat, even if the project was archived
       // while it ran.
-      case "chat.save":
+      case "chat.record":
+      case "chat.save": {
         await scope(request.chatId);
-        return storage.runtimes.write({
-          type: "runtime.chat.save",
+        const running = turnInfo?.(agentId);
+        const source = launched.get(agentId);
+        const account =
+          request.telemetry &&
+          source?.turnId === request.turn.turnId &&
+          running?.turnId === request.turn.turnId &&
+          running.chatId === request.chatId
+            ? source.account
+            : undefined;
+        const turn = {
           agentId,
           chatId: request.chatId,
-          binding: request.binding,
-          sessionId: request.sessionId,
           turn: request.turn,
           ...(request.retryId && { retryId: request.retryId }),
-          ...(request.context && { context: request.context }),
-        });
+          ...(request.telemetry &&
+            account && { telemetry: { ...request.telemetry, account } }),
+        };
+        if (source?.turnId === request.turn.turnId) launched.delete(agentId);
+        return request.type === "chat.record"
+          ? storage.runtimes.write({ type: "runtime.chat.record", ...turn })
+          : storage.runtimes.write({
+              type: "runtime.chat.save",
+              ...turn,
+              binding: request.binding,
+              sessionId: request.sessionId,
+              ...(request.context && { context: request.context }),
+            });
+      }
       case "chat.continuation":
         await scope(request.chatId);
         return (
@@ -264,15 +287,6 @@ export function agentServices({
             request.memoryOff,
           )
         ).continuation;
-      case "chat.record":
-        await scope(request.chatId);
-        return storage.runtimes.write({
-          type: "runtime.chat.record",
-          agentId,
-          chatId: request.chatId,
-          turn: request.turn,
-          ...(request.retryId && { retryId: request.retryId }),
-        });
       case "runtime.launch": {
         // Only the account bound to the agent's active definition.
         const config = await definition();
@@ -282,6 +296,7 @@ export function agentServices({
         )
           throw new Error("Account not bound to this agent");
         const { runtime, accountId, model, effort } = request;
+        if (runtime === "codex") await beforeCodexTurn?.(agentId, accountId);
         const target = await runtimes.chatLaunch({
           runtime,
           accountId,
@@ -292,7 +307,15 @@ export function agentServices({
         const env: Record<string, string> = {};
         for (const [key, value] of Object.entries(target.env))
           if (typeof value === "string") env[key] = value;
-        return { bin: target.bin, env };
+        const readings = await storage.latestUsage(accountId).catch(() => []);
+        const active = turnInfo?.(agentId);
+        if (active)
+          launched.set(agentId, { turnId: active.turnId, account: accountId });
+        return {
+          bin: target.bin,
+          env,
+          ...(readings.length && { usageReadings: readings }),
+        };
       }
       // Memory in a chat sees global memories and its own project's only;
       // the project comes from the chat, never from the host.

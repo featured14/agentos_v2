@@ -17,6 +17,9 @@ import { credentialCue } from "./credential-cue";
 import { chatInfo, chatSummary } from "../shared/tasks";
 import { orRule } from "../tasks/storage";
 
+import { turnTelemetry } from "../shared/usage";
+import { usageRepository } from "../usage/storage";
+
 export const chatContinuation = z.strictObject({
   continuation: continuationNote.nullable(),
 });
@@ -84,6 +87,7 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     turn: savedChatTurn,
     retryId: z.uuid().optional(),
     context: contextUsage.optional(),
+    telemetry: turnTelemetry.extend({ account: z.uuid() }).optional(),
   }),
   /** Compacts the chat in place: drops its native session `sessionId`
    *  (only while it is still the chat's) and keeps the continuation note
@@ -107,6 +111,7 @@ export const runtimeRequest = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     type: z.literal("runtime.chat.record"),
+    telemetry: turnTelemetry.extend({ account: z.uuid() }).optional(),
     agentId: z.uuid(),
     chatId: z.uuid(),
     turn: savedChatTurn,
@@ -329,6 +334,7 @@ export function runtimeRepository(db: DatabaseSync) {
     chatId,
     turn,
     retryId,
+    telemetry,
   }: Extract<
     RuntimeRequest,
     { type: "runtime.chat.record" | "runtime.chat.save" }
@@ -344,6 +350,18 @@ export function runtimeRepository(db: DatabaseSync) {
       chatId,
       agentId,
     );
+    if (telemetry) {
+      const { account, totals, readings } = telemetry;
+      const usage = usageRepository(db);
+      if (totals)
+        usage.saveTurn(
+          account,
+          turn.turnId,
+          turn.repliedAt ?? turn.sentAt,
+          totals,
+        );
+      if (readings.length) usage.observe({ account, readings });
+    }
     if (retryId) {
       const previous = db
         .prepare(
@@ -605,7 +623,7 @@ export function runtimeRepository(db: DatabaseSync) {
           ).map(({ turn_id, sent_at }) => [turn_id, sent_at]),
         );
       case "runtime.chat.record":
-        recordTurn(req);
+        transaction(db, () => recordTurn(req));
         return true;
       case "runtime.chat.save":
         transaction(db, () => {
