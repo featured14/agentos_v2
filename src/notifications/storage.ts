@@ -13,6 +13,14 @@ import { runtimes } from "../shared/runtimes";
 import { scheduleTitle } from "../shared/schedule";
 import { transaction, type Schema } from "../storage/migrations";
 
+const readRetentionMs = 7 * 24 * 60 * 60 * 1000;
+const expiredReadRows =
+  "DELETE FROM notifications_inbox WHERE read = 1 AND at <";
+const readCutoff = `CAST(unixepoch('subsec') * 1000 AS INTEGER) - ${readRetentionMs}`;
+const capReadRows = `DELETE FROM notifications_inbox WHERE id IN (
+  SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 100
+)`;
+
 export const notificationsSchema: Schema = {
   id: "notifications",
   dependencies: ["agent_registry", "schedule"],
@@ -87,10 +95,8 @@ export const notificationsSchema: Schema = {
     END;
     `,
     `
-    DELETE FROM notifications_inbox WHERE read = 1 AND at < (unixepoch() * 1000 - 2592000000);
-    DELETE FROM notifications_inbox WHERE id IN (
-      SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
-    );
+    ${expiredReadRows} ${readCutoff};
+    ${capReadRows};
     DROP TRIGGER notifications_delete_agent;
     CREATE TRIGGER notifications_delete_agent
     AFTER DELETE ON agents
@@ -100,9 +106,8 @@ export const notificationsSchema: Schema = {
     CREATE TRIGGER notifications_cap_read AFTER INSERT ON notifications_inbox
     WHEN NEW.read = 1
     BEGIN
-      DELETE FROM notifications_inbox WHERE id IN (
-        SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
-      );
+      ${expiredReadRows} ${readCutoff};
+      ${capReadRows};
     END;
     `,
   ],
@@ -309,9 +314,8 @@ export function notificationRepository(db: DatabaseSync) {
                 `UPDATE notifications_inbox SET read = 1 WHERE ${request.kind === "read" ? "id = ?" : "id <= ?"} AND read = 0`,
               ).run(request.kind === "read" ? request.id : request.through);
               // Prune once per transaction, including bulk reads.
-              db.exec(`DELETE FROM notifications_inbox WHERE id IN (
-                SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
-              )`);
+              pruneNotifications(db);
+              db.exec(capReadRows);
               return null;
             });
         }
@@ -320,9 +324,7 @@ export function notificationRepository(db: DatabaseSync) {
   };
 }
 
-/** Runs on the storage worker's timer, never in the kernel or on list reads. */
+/** Expires read rows in the storage worker during maintenance and read updates. */
 export function pruneNotifications(db: DatabaseSync, now = Date.now()) {
-  return db
-    .prepare("DELETE FROM notifications_inbox WHERE read = 1 AND at < ?")
-    .run(now - 30 * 24 * 60 * 60 * 1000).changes;
+  return db.prepare(`${expiredReadRows} ?`).run(now - readRetentionMs).changes;
 }

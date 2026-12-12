@@ -332,11 +332,14 @@ audit and reconciliation with live agent processes are not wired up yet.
 
 ## Inbox bounds and retention
 
-Notification SQL touches only notification-owned data. Retention keeps the
-newest 2,000 read rows. A one-minute storage-worker timer expires read rows
-whose delivery timestamp is more than 30 days old. Unread rows are preserved,
-including when their source agent is deleted. The worker logs a warning when
-the unread count rises above 5,000. Notification migration 5 applies read
+Notification SQL touches only notification-owned data. Retention permanently
+deletes read rows more than seven days after their creation (the stored delivery
+timestamp) and keeps at most the newest 100 by delivery time and insertion ID.
+The inbox stores a read flag, so an older unread row can expire as soon as it is
+marked read. The storage worker also expires read rows at startup and once a minute.
+Unread rows have no cap and are kept until read, including when their source
+agent is deleted. The worker logs a warning when the unread count rises above
+5,000. Notification migration 5 applies read
 retention to existing rows and replaces the agent-deletion trigger from
 migration 2. Databases predating migration 2 still run its original orphan
 cleanup before migration 5. Rows that an earlier version discarded are only

@@ -369,6 +369,12 @@ test.describe("notifications UI", coverage, () => {
     await capture(app, "mark-all-confirmation");
     await dialog.getByRole("button", { name: "Mark all as read" }).click();
     await expect(bell()).toHaveAccessibleName("Notifications");
+    await expect(
+      inbox().getByRole("button", { name: /Send the weekly update/ }),
+    ).toBeVisible();
+    await expect(
+      inbox().getByRole("button", { name: /9\.1\.0/ }),
+    ).toBeVisible();
     await expect(inbox().getByText("Unread", { exact: true })).toHaveCount(1); // the tab only
     await inbox().getByRole("tab", { name: "Unread" }).click();
     await expect(inbox().getByText("You’re all caught up")).toBeVisible();

@@ -25,6 +25,7 @@ const schemas = [
   runtimeSchema,
   scheduleSchema,
 ];
+const dayMs = 24 * 60 * 60 * 1000;
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "agentos-inbox-"));
   db = new DatabaseSync(join(root, "test.db"));
@@ -106,9 +107,9 @@ it("pages stable timestamp/id cursors, counts unread independently and loads ful
 it("migrates a bloated old inbox, preserves other module data, preserves unread and prunes old read items", () => {
   install(3);
   const at = Date.now();
-  seed(6_000, at, false, "x");
+  seed(6_000, at - 8 * dayMs, false, "old unread");
   seed(2_500, at + 1, true, "x");
-  seed(20, at - 31 * 86400_000, true, "old");
+  seed(20, at - 8 * dayMs, true, "old");
   const otherTables = db
     .prepare(
       "SELECT name, sql FROM sqlite_schema WHERE name NOT LIKE 'notifications_%' AND name NOT LIKE 'schema_migrations_notifications' ORDER BY name",
@@ -118,14 +119,15 @@ it("migrates a bloated old inbox, preserves other module data, preserves unread 
   expect(
     db.prepare("SELECT count(*) AS total FROM notifications_inbox").get()!
       .total,
-  ).toBe(8_000);
+  ).toBe(6_100);
   expect(
     db
       .prepare(
         "SELECT count(*) AS total FROM notifications_inbox WHERE read = 1",
       )
       .get()!.total,
-  ).toBe(2_000);
+  ).toBe(100);
+  expect(page().items[0]!.id).toBe(8_500);
   expect(
     db
       .prepare(
@@ -137,7 +139,7 @@ it("migrates a bloated old inbox, preserves other module data, preserves unread 
   expect(
     db.prepare("SELECT count(*) AS total FROM notifications_inbox").get()!
       .total,
-  ).toBe(8_100);
+  ).toBe(6_200);
   notificationRepository(db)({
     type: "notifications.inbox",
     request: { kind: "readThrough", through: page().through },
@@ -145,9 +147,8 @@ it("migrates a bloated old inbox, preserves other module data, preserves unread 
   expect(
     db.prepare("SELECT count(*) AS total FROM notifications_inbox").get()!
       .total,
-  ).toBe(2_000);
-  expect(Number(pruneNotifications(db, at + 32 * 86400_000))).toBe(2_000);
-  expect(page().items).toHaveLength(0);
+  ).toBe(100);
+  expect(page().items.every((item) => item.preview === "new")).toBe(true);
   expect(
     db
       .prepare(
@@ -160,7 +161,41 @@ it("migrates a bloated old inbox, preserves other module data, preserves unread 
   );
   expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   install();
-  expect(page().items).toHaveLength(0);
+  expect(
+    db.prepare("SELECT count(*) AS total FROM notifications_inbox").get()!
+      .total,
+  ).toBe(100);
+});
+
+it("expires read items after seven days from delivery and leaves old unread items alone", () => {
+  install();
+  const at = Date.now();
+  seed(1, at - 8 * dayMs, true, "expired on insert");
+  expect(page().items).toEqual([]);
+  seed(1, at - 8 * dayMs, false, "expired when read");
+  seed(1, at, true, "recent read");
+  expect(Number(pruneNotifications(db, at + 7 * dayMs))).toBe(0);
+  expect(Number(pruneNotifications(db, at + 7 * dayMs + 1))).toBe(1);
+  const unread = page();
+  expect(unread.items.map((item) => item.preview)).toEqual([
+    "expired when read",
+  ]);
+  notificationRepository(db)({
+    type: "notifications.inbox",
+    request: { kind: "read", id: unread.items[0]!.id },
+  });
+  expect(page().items).toEqual([]);
+});
+
+it("keeps the newest 100 read inserts even when they share a delivery timestamp", () => {
+  install();
+  const at = Date.now();
+  seed(101, at, true, "recent");
+  seed(1, at - 1, true, "older");
+  const rows = db
+    .prepare("SELECT id FROM notifications_inbox ORDER BY id")
+    .all();
+  expect(rows).toEqual(Array.from({ length: 100 }, (_, i) => ({ id: i + 2 })));
 });
 
 it("keeps the published checksum and preserves unread items when their agent is deleted", () => {
@@ -181,7 +216,11 @@ it("keeps the published checksum and preserves unread items when their agent is 
            ('read', '{"agentId":"present"}', '', '', ?, 1)
   `,
   ).run(at, at);
+  seed(1, at - 8 * dayMs, true, "expired before migration");
   install();
+  expect(
+    db.prepare("SELECT event_key FROM notifications_inbox ORDER BY id").all(),
+  ).toEqual([{ event_key: "unread" }, { event_key: "read" }]);
   registryRepository(db)({ type: "registry.delete", agentId: "present" });
   expect(db.prepare("SELECT event_key FROM notifications_inbox").all()).toEqual(
     [{ event_key: "unread" }],

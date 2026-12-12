@@ -57,7 +57,7 @@ async function fixture() {
 }
 
 test(
-  "pages the inbox, counts unloaded unread items and confirms a bulk-read insertion snapshot",
+  "pages the inbox and keeps the newest 100 read items after a bulk-read snapshot",
   coverage,
   async () => {
     const { app, directory, page } = await fixture();
@@ -107,6 +107,26 @@ test(
         .getByRole("button", { name: "Mark all as read" })
         .click();
       await expect(bell).toHaveAccessibleName("Notifications, 1 unread");
+      const readHistory = await page.evaluate(async () => {
+        const shell = (window as unknown as { shell: Shell }).shell;
+        const first = await shell.inbox({ kind: "list" });
+        const second = await shell.inbox({
+          kind: "list",
+          before: first.before!,
+        });
+        const last = await shell.inbox({
+          kind: "list",
+          before: second.before!,
+        });
+        const items = [...first.items, ...second.items, ...last.items];
+        const read = items.filter((item) => item.read);
+        return {
+          count: read.length,
+          oldest: read.at(-1)?.preview.split(":")[0],
+          before: last.before,
+        };
+      });
+      expect(readHistory).toEqual({ count: 100, oldest: "30", before: null });
       await inbox.getByRole("tab", { name: "Unread" }).click();
       await expect(inbox.getByRole("listitem")).toHaveCount(1);
       await expect(inbox.getByRole("listitem")).toContainText(
