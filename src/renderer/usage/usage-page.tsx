@@ -17,6 +17,7 @@ import {
 } from "../components/ui/collapsible";
 import { Button } from "../ui/controls";
 import { MeterValue, Track } from "./meters";
+import { UsageSource } from "./source";
 import {
   accountReadings,
   cost,
@@ -321,8 +322,15 @@ export function UsageSection({
               <CollapsibleContent
                 role="region"
                 aria-label={`${account.name} history`}
-                className="border-t p-4"
+                className="space-y-4 border-t p-4"
               >
+                <UsageSource
+                  account={account}
+                  history={usage.history}
+                  lastReading={last}
+                  readings={latest.values()}
+                  now={now}
+                />
                 <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,16rem),1fr))] gap-5">
                   {!account.unlimited &&
                     windows

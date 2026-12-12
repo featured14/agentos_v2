@@ -104,8 +104,17 @@ test(
       try {
         const insert = db.prepare(`
           INSERT INTO usage_quota (account, window, bucket, at, used, resets, rejected)
-          VALUES (?, 'sevenDay', ?, ?, ?, ?, 0)
+          VALUES (?, ?, ?, ?, ?, ?, 0)
         `);
+        const staleAt = now - 3 * 60 * 60_000;
+        insert.run(
+          claudeId,
+          "fiveHour",
+          Math.floor(staleAt / 300_000),
+          staleAt,
+          0.5,
+          now + 60 * 60_000,
+        );
         for (const [offset, used] of [
           [15, 0.3],
           [10, 0.6],
@@ -114,6 +123,7 @@ test(
           const at = now - offset * 60_000;
           insert.run(
             claudeId,
+            "sevenDay",
             Math.floor(at / 300_000),
             at,
             used,
@@ -167,7 +177,7 @@ test(
         ),
       );
       await expect(pill).toContainText("∞");
-      await expect(pill.locator("span[style*='height:']")).toHaveCount(3);
+      await expect(pill.locator("span[style*='height:']")).toHaveCount(4);
       await pill.hover();
       await expect(card).toBeVisible();
       await card.getByRole("heading", { name: /Usage/ }).hover();
@@ -183,9 +193,20 @@ test(
         name: /Engineering Seat Week, no reported usage limit/,
       });
       await meter.focus();
-      await expect(
-        page.getByRole("dialog", { name: "Engineering Seat Week details" }),
-      ).toContainText("No reported usage limit.");
+      const codexDetail = page.getByRole("dialog", {
+        name: "Engineering Seat Week details",
+      });
+      await expect(codexDetail).toContainText("No limits reported by Codex");
+      await expect(codexDetail).toContainText("Polled from Codex every 5 min");
+      await expect(codexDetail).toContainText("Last read attempt");
+      await card
+        .getByRole("button", { name: /My Writing Account 5h, 50% left/ })
+        .focus();
+      const staleDetail = page.getByRole("dialog", {
+        name: "My Writing Account 5h details",
+      });
+      await expect(staleDetail).toContainText("Last known reading.");
+      await expect(staleDetail).toContainText("Stale: no reading for 3 h");
       const claudeMeter = card.getByRole("button", {
         name: /My Writing Account Week, 14% left/,
       });
@@ -195,6 +216,8 @@ test(
       });
       await expect(detail).toContainText("Resets in");
       await expect(detail).toContainText(/0[.,]03/);
+      await expect(detail).toContainText("From Claude turns run in AgentOS");
+      await expect(detail).toContainText(claudeId);
       await capture("details");
       await page.keyboard.press("Escape");
       await expect(detail).toBeHidden();
@@ -225,12 +248,19 @@ test(
       await expect(
         page.getByRole("img", { name: "Week · % left over the last 7 days" }),
       ).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: "Engineering Seat history" }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: "My Writing Account history" }),
-      ).toContainText("Tokens and estimated cost");
+      const codexHistory = page.getByRole("region", {
+        name: "Engineering Seat history",
+      });
+      await expect(codexHistory).toContainText("Polled from Codex every 5 min");
+      await expect(codexHistory).toContainText("No limits reported by Codex");
+      const claudeHistory = page.getByRole("region", {
+        name: "My Writing Account history",
+      });
+      await expect(claudeHistory).toContainText("Tokens and estimated cost");
+      await expect(claudeHistory).toContainText(
+        "From Claude turns run in AgentOS",
+      );
+      await expect(claudeHistory).toContainText("Stale: no reading for 3 h");
       await capture("system");
 
       await updatesLink.click();

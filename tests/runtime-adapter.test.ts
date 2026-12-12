@@ -36,6 +36,25 @@ describe.each(["claude", "codex"] as const)(
     }));
     const adapter = runtimeAdapter(runtime, launcher);
 
+    if (runtime === "claude") {
+      it("reports the last quota event attempt and retains the last valid reading", async () => {
+        const observe = vi.fn();
+        await adapter.run(
+          { ...turn, prompt: "check quota" },
+          () => {},
+          observe,
+        );
+        expect(observe).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({
+            claudeAttempt: { at: expect.any(Number), hasReading: false },
+            readings: [
+              expect.objectContaining({ window: "fiveHour", used: 0.25 }),
+            ],
+          }),
+        );
+      });
+    }
+
     it("streams text and activity before the final message, reports usage, and resumes by ID", async () => {
       const events: TurnEvent[] = [];
       const result = await adapter.run(turn, (event) => events.push(event));

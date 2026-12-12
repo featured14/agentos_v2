@@ -24,6 +24,7 @@ import {
 } from "./data";
 import { tokenTotals } from "./accounts";
 import { MeterValue, Severity, Track } from "./meters";
+import { UsageSource } from "./source";
 
 type Props = {
   accounts: UsageAccount[];
@@ -35,15 +36,18 @@ function BarDetails({
   account,
   window,
   reading,
+  lastReading,
   usage,
 }: {
   account: UsageAccount;
   window: UsageWindow;
   reading?: Quota;
+  lastReading?: Quota;
   usage: UsageState;
 }) {
   const [open, setOpen] = useState(false);
-  const meter = quotaView(reading, account.unlimited);
+  const now = Date.now();
+  const meter = quotaView(reading, account.unlimited, now);
   const totals = usage.history?.totals.find(
     (value) => value.account === account.id && value.window === window,
   );
@@ -78,9 +82,6 @@ function BarDetails({
         onCloseAutoFocus={(event) => event.preventDefault()}
       >
         <h3 className="font-semibold">{name}</h3>
-        {account.unlimited && (
-          <p className="text-muted-foreground">No reported usage limit.</p>
-        )}
         {meter.severity === "stale" && (
           <p className="text-muted-foreground">Last known reading.</p>
         )}
@@ -99,10 +100,10 @@ function BarDetails({
               ? new Date(reading.at).toLocaleString()
               : "—"}
           </dd>
-          <dt>{expires > Date.now() ? "Resets in" : "Resets"}</dt>
+          <dt>{expires > now ? "Resets in" : "Resets"}</dt>
           <dd>
-            {expires > Date.now() && !account.unlimited
-              ? remainingTime(expires)
+            {expires > now && !account.unlimited
+              ? remainingTime(expires, now)
               : "—"}
           </dd>
           <dt>Tokens in</dt>
@@ -112,6 +113,15 @@ function BarDetails({
           <dt>Est. cost</dt>
           <dd>{cost(totals?.cost)}</dd>
         </dl>
+        <div className="border-t pt-2">
+          <UsageSource
+            account={account}
+            history={usage.history}
+            lastReading={lastReading}
+            readings={reading ? [reading] : []}
+            now={now}
+          />
+        </div>
       </PopoverContent>
     </Popover>
   );
@@ -246,7 +256,7 @@ export function SidebarUsage({
           <span className="text-muted-foreground">Account</span>
           <span className="text-center text-muted-foreground">5h</span>
           <span className="text-center text-muted-foreground">Week</span>
-          {rows.map(({ account, latest }) => (
+          {rows.map(({ account, latest, readings }) => (
             <div className="contents" key={account.id}>
               <span className="truncate font-medium" title={account.name}>
                 {account.name}
@@ -257,6 +267,7 @@ export function SidebarUsage({
                   account={account}
                   window={window}
                   reading={latest.get(window)}
+                  lastReading={readings.at(-1)}
                   usage={usage}
                 />
               ))}

@@ -18,16 +18,24 @@ export function usageAccounts(configured: Account[], usage?: UsageSnapshot) {
       profile.plan === null &&
       profile.isDefault);
   const personal = connected.filter(isPersonalForUsage);
-  const account = ({ id, label }: Account): UsageAccount => ({
+  const account = ({ id, label, runtime }: Account): UsageAccount => ({
     id,
     name: label,
+    source: runtime,
     unlimited: usage?.unlimitedAccounts.includes(id) ?? false,
   });
   return [
     ...personal.filter(({ runtime }) => runtime === "claude").map(account),
     ...personal.filter(({ runtime }) => runtime === "codex").map(account),
     ...(usage?.geminiAvailable
-      ? [{ id: geminiUsageId, name: "Gemini", unlimited: false }]
+      ? [
+          {
+            id: geminiUsageId,
+            name: "Gemini",
+            source: geminiUsageId,
+            unlimited: false,
+          } satisfies UsageAccount,
+        ]
       : []),
     ...connected.filter((profile) => !isPersonalForUsage(profile)).map(account),
   ];

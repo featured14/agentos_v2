@@ -323,13 +323,17 @@ Usage lists connected accounts by their configured names. Personal Claude
 accounts come first, followed by personal Codex, Gemini, and the remaining
 accounts. Usage groups a default Claude profile with no reported plan with
 personal Claude accounts. Default profiles come first within each group. Gemini
-has no account settings entry and appears when the local Antigravity CLI
-successfully reports its Gemini quota pool.
+has no account settings entry and appears when the local Antigravity CLI is
+found or stored Gemini readings exist. A failed poll leaves the account visible.
 Codex and Gemini are polled at five-minute intervals while the window is visible.
 Codex quota reads skip accounts with active turns. A completed Codex turn
 triggers a refresh, subject to a one-minute minimum interval.
 A Codex account with a successful quota response explicitly reporting neither
 window displays as unlimited until a later response provides quota readings.
+Bar details and expanded account rows show the source, mapped account ID,
+last reading, and last read attempt. A Claude attempt comes from a rate-limit
+event in an AgentOS turn. Attempts and short, fixed failure reasons are kept
+in memory. A reading becomes stale after one hour or when its reset time passes.
 
 The storage worker retains one quota reading per account and window per five
 minutes for 14 days. It stores reported token counts and provider-reported

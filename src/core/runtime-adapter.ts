@@ -1,4 +1,9 @@
-import type { TurnUsage, Quota, TurnTelemetry } from "../shared/usage";
+import type {
+  ClaudeUsageAttempt,
+  TurnUsage,
+  Quota,
+  TurnTelemetry,
+} from "../shared/usage";
 import { claudeReadings } from "../usage/readings";
 import { dirname } from "node:path";
 import type { TurnEvent } from "../shared/chat";
@@ -99,6 +104,7 @@ export function runtimeAdapter(
       let lastCall: { input: number; output: number } | undefined;
       let context: { tokens: number; window: number } | undefined;
       let totals: TurnUsage | undefined;
+      let claudeAttempt: ClaudeUsageAttempt | undefined;
       const readings = new Map<Quota["window"], Quota>();
       const reportUsage = (value: unknown, rawCost?: unknown) => {
         const parsed = usage.safeParse(value);
@@ -259,12 +265,16 @@ export function runtimeAdapter(
             const read = jsonLines((event) => {
               if (failed) return;
               if (claude) {
-                if (event.type === "rate_limit_event")
-                  for (const observation of claudeReadings(
+                if (event.type === "rate_limit_event") {
+                  const at = Date.now();
+                  const observations = claudeReadings(
                     event.rate_limit_info,
-                    Date.now(),
-                  ))
+                    at,
+                  );
+                  claudeAttempt = { at, hasReading: observations.length > 0 };
+                  for (const observation of observations)
                     readings.set(observation.window, observation);
+                }
                 if (event.type === "system" && event.subtype === "init")
                   rememberId(event.session_id);
                 if (event.type === "stream_event") {
@@ -453,8 +463,12 @@ export function runtimeAdapter(
               },
         );
       } finally {
-        if (totals || readings.size)
-          observe?.({ totals, readings: [...readings.values()] });
+        if (totals || claudeAttempt)
+          observe?.({
+            totals,
+            readings: [...readings.values()],
+            ...(claudeAttempt && { claudeAttempt }),
+          });
       }
     },
   };

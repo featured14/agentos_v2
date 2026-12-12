@@ -19,9 +19,8 @@ export async function readGeminiUsage() {
         env: { HOME: homedir(), PATH: searchPaths().join(":") },
       },
     );
-    return code === 0
-      ? geminiReadings(JSON.parse(output), Date.now())
-      : undefined;
+    if (code !== 0) throw new Error("Gemini CLI quota request failed.");
+    return geminiReadings(JSON.parse(output), Date.now()) ?? [];
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

@@ -155,6 +155,7 @@ export function startApp(
       turnChat: (agentId) => turnChat(agentId),
       schedule: scheduler,
       turnInfo: (agentId) => turnInfo(agentId),
+      recordClaudeAttempt: usage.recordClaudeAttempt,
       beforeCodexTurn: async (agentId, account) => {
         const turnId = chatControl?.activeTurnId(agentId);
         if (turnId)
