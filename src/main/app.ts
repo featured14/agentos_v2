@@ -107,7 +107,11 @@ export function startApp(
     leases.get(agentId)?.release();
     leases.delete(agentId);
   }
-  const runtimes = loadRuntimeAccounts(storage.runtimes, runtimeProvider);
+  const runtimes = loadRuntimeAccounts(
+    storage.runtimes,
+    runtimeProvider,
+    (accountId) => usage.revokeAccount(accountId),
+  );
   let usageChanged = () => {};
   const poller = loadUsage({
     entry: join(output, "usage/host.js"),
@@ -118,6 +122,7 @@ export function startApp(
       tempDir: tmpdir(),
       executableDirs: [join(data, "runtimes")],
     },
+    changed: () => usageChanged(),
     tick: ({ poll, prune }) => {
       if (poll) void usage.tick().catch(() => undefined);
       if (prune) void storage.pruneUsage(Date.now()).catch(() => undefined);
@@ -134,7 +139,11 @@ export function startApp(
       }),
     }),
     changed: () => usageChanged(),
-    ...(!createProvider && { quiesce: poller.quiesce }),
+    ...(!createProvider && {
+      quiesce: poller.quiesce,
+      revoke: poller.revoke,
+      pollerDegraded: () => poller.module.health() === "degraded",
+    }),
   });
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));

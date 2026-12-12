@@ -229,6 +229,11 @@ export const UsageSection = memo(function UsageSection({
           </Button>
         </div>
       </div>
+      {usage.history?.pollerDegraded && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Codex polling is unavailable. Showing saved usage.
+        </p>
+      )}
       {usage.error && (
         <p role="status" className="text-sm text-destructive">
           Couldn’t read usage.

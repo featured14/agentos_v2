@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { Bus } from "../core/bus";
 import { ProcessModule } from "../core/process-module";
+import { clearPollCredentials } from "./credentials";
 import type { Manifest } from "../core/modules";
 import {
   pollEvent,
@@ -24,8 +25,15 @@ export function loadUsage(options: {
   entry: string;
   settings: Extract<PollRequest, { type: "start" }>["settings"];
   tick(event: PollEvent): void;
+  changed?(): void;
 }) {
   let visible = true;
+  let enabled = false;
+  let healthy = false;
+  let stopping: Promise<void> | undefined;
+  let recovery: NodeJS.Timeout | undefined;
+  const active = new Map<string, AbortSignal>();
+  const cancellations = new Map<string, Promise<void>>();
   const child = new ProcessModule<
     PollRequest,
     PollReply,
@@ -40,51 +48,68 @@ export function loadUsage(options: {
     ready: (reply) => reply.type === "ready",
     onEvent: (event) => options.tick(event),
     onStatus: (status) => {
-      if (status.state === "running")
+      const running = status.state === "running";
+      if (running)
         void child.request({ type: "visible", visible }).catch(() => undefined);
+      if (healthy !== running) {
+        healthy = running;
+        options.changed?.();
+      }
+      if (status.state === "offline") {
+        if (status.pid === null) active.clear();
+        else scheduleRecovery();
+      }
     },
     termGraceMs: 0,
   });
-  let stopping: Promise<void> | undefined;
-  let enabled = false;
-  const cancellations = new Map<string, Promise<void>>();
-  const touched = new Set<string>();
+
+  function scheduleRecovery() {
+    if (!enabled || recovery) return;
+    recovery = setTimeout(() => {
+      recovery = undefined;
+      if (
+        enabled &&
+        child.status.state === "offline" &&
+        child.status.pid !== null
+      )
+        void restartAfterCleanup().catch(scheduleRecovery);
+    }, 1000);
+    recovery.unref();
+  }
+
   function restartAfterCleanup() {
-    if (child.status.state === "offline" && child.status.pid !== null)
-      return Promise.reject(new Error("Quota process cleanup failed"));
     stopping ??= child
       .stop()
-      .then(() => {
-        touched.clear();
-        if (enabled) child.start();
+      .then(async () => {
+        await clearPollCredentials(options.settings.data);
       })
       .finally(() => {
         stopping = undefined;
+        if (enabled && child.status.pid === null) child.start();
+        else scheduleRecovery();
       });
     return stopping;
   }
-  function cancel(accountId: string) {
+
+  function cancel(accountId: string): Promise<void> {
+    const current = active.get(accountId);
+    if (!current) return Promise.resolve();
     const existing = cancellations.get(accountId);
     if (existing) return existing;
-    const work = cancelPoll(accountId).finally(() =>
-      cancellations.delete(accountId),
-    );
+    const work = (async () => {
+      if (child.status.state === "offline" && child.status.pid !== null)
+        throw new Error("Quota process cleanup failed for this account");
+      try {
+        const reply = await child.request({ type: "cancel", accountId }, 400);
+        if (reply.type !== "ok") throw new Error("Invalid cancellation reply");
+        if (active.get(accountId) === current) active.delete(accountId);
+      } catch {
+        // Only a missed cancellation needs a whole-group stop.
+        if (active.get(accountId) === current) await restartAfterCleanup();
+      }
+    })().finally(() => cancellations.delete(accountId));
     cancellations.set(accountId, work);
     return work;
-  }
-  async function cancelPoll(accountId: string) {
-    if (child.status.state === "offline") {
-      if (child.status.pid !== null)
-        throw new Error("Quota process cleanup failed");
-      return;
-    }
-    try {
-      await child.request({ type: "cancel", accountId }, 400);
-    } catch {
-      // A stalled poller cannot hold a credential reservation indefinitely.
-      // Reap its entire group before permitting any token refresh by a turn.
-      await restartAfterCleanup();
-    }
   }
   return {
     module: {
@@ -94,29 +119,51 @@ export function loadUsage(options: {
       },
       async stop() {
         enabled = false;
-        await child.stop();
+        clearTimeout(recovery);
+        recovery = undefined;
+        await restartAfterCleanup();
       },
       health: () => child.health(),
     },
     pid: () => child.status.pid,
-    quiesce(accountId: string) {
-      // session's inherited-group subtree cleanup is asynchronous. Reap the
-      // group before a turn even if the quota reply already arrived, covering
-      // any helper that closed its pipes before the app-server exited.
-      return touched.has(accountId) ? restartAfterCleanup() : cancel(accountId);
+    quiesce: cancel,
+    async revoke(accountId: string) {
+      try {
+        await cancel(accountId);
+      } finally {
+        await clearPollCredentials(options.settings.data, accountId);
+      }
     },
     async read(target: PollTarget, signal: AbortSignal) {
       signal.throwIfAborted();
-      touched.add(target.accountId);
+      const { accountId } = target;
+      if (
+        child.status.state !== "running" ||
+        active.has(accountId) ||
+        cancellations.has(accountId)
+      )
+        throw new Error("Quota polling unavailable");
+      active.set(accountId, signal);
       let cancellation: Promise<void> | undefined;
       const abort = () => {
-        cancellation = cancel(target.accountId);
+        if (active.get(accountId) !== signal) return;
+        cancellation = cancel(accountId);
         void cancellation.catch(() => undefined);
       };
       signal.addEventListener("abort", abort, { once: true });
       try {
-        const reply = await child.request({ type: "poll", target }, 12_000);
-        if (reply.type !== "quota") throw new Error("Invalid quota reply");
+        let reply;
+        try {
+          reply = await child.request({ type: "poll", target }, 12_000);
+          if (reply.type !== "quota" && reply.type !== "poll-failed")
+            throw new Error("Invalid quota reply");
+        } catch (error) {
+          abort();
+          throw error;
+        }
+        if (active.get(accountId) === signal) active.delete(accountId);
+        if (reply.type === "poll-failed") throw new Error("Quota poll failed");
+        signal.throwIfAborted();
         return reply.result;
       } finally {
         signal.removeEventListener("abort", abort);

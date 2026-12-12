@@ -27,7 +27,11 @@ export const runtimeManifest: Manifest = {
 type Repository = ReturnType<typeof loadStorage>["runtimes"];
 type Binding = Selection & { runtime: RuntimeId; accountId: string };
 
-export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
+export function loadRuntimes(
+  repo: Repository,
+  provider: RuntimeProvider,
+  revokeUsage?: (accountId: string) => Promise<void>,
+) {
   const detection: RuntimeState["detection"] = { claude: null, codex: null };
   let login: RuntimeState["login"] = null;
   let controller: AbortController | undefined;
@@ -350,7 +354,11 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
           await save({ ...account, isDefault: true });
         } else if (action.type === "remove" || action.type === "sign-out") {
           await save(updated(account, { ...account, status: "needs-sign-in" }));
-          await provider.clear(account);
+          try {
+            await provider.clear(account);
+          } finally {
+            if (account.runtime === "codex") await revokeUsage?.(account.id);
+          }
           if (action.type === "remove")
             await repo.write({ type: "runtime.delete", id: account.id });
         } else {

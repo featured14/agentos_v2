@@ -1,8 +1,11 @@
+import { randomUUID } from "node:crypto";
 import { getPriority, setPriority } from "node:os";
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { Bus } from "../core/bus";
 import { childBus } from "../core/process-module";
+import { sweepGroup } from "../core/process-group";
+import { clearPollCredentials, pollerId } from "./credentials";
 import { seatbeltLauncher } from "../core/seatbelt";
 import { readCodexUsage } from "./codex";
 import {
@@ -31,7 +34,7 @@ const pending = new Map<
   { abort: AbortController; work: Promise<PollReply> }
 >();
 let settings: Extract<PollRequest, { type: "start" }>["settings"];
-const pollerId = "usage-poller";
+let sweeping = Promise.resolve();
 let visible = true;
 let lastPrune = 0;
 function tick() {
@@ -43,6 +46,7 @@ let timer: NodeJS.Timeout;
 bus.onRequest = async (request) => {
   switch (request.type) {
     case "start":
+      await clearPollCredentials(request.settings.data);
       settings = request.settings;
       clearInterval(timer);
       // A minute cadence also services retention; the broker rate limits
@@ -66,35 +70,52 @@ bus.onRequest = async (request) => {
         throw new Error("Poll unavailable");
       const abort = new AbortController();
       const work = (async (): Promise<PollReply> => {
-        const home = join(settings.data, "agent-workspaces", pollerId);
-        await mkdir(home, { recursive: true, mode: 0o700 });
-        const cwd = await realpath(home);
-        const prepare = seatbeltLauncher(
-          settings.data,
-          settings.home,
-          settings.app,
-          settings,
-        );
-        const prepared = await prepare({
-          agentId: pollerId,
-          accountId: target.accountId,
-          cwd,
-          bin: target.bin,
-          env: target.env,
-          folders: [],
-          fullAccess: false,
-        });
-        abort.signal.throwIfAborted();
-        const result = await readCodexUsage(
-          target.bin,
-          { cwd, env: prepared.env, signal: abort.signal, group: "inherit" },
-          (args) =>
-            prepared.launch(
-              { bin: target.bin, args },
-              { agentId: pollerId, revisionId: "", cwd },
-            ),
-        );
-        return { type: "quota", result };
+        try {
+          const home = join(settings.data, "agent-workspaces", pollerId);
+          await mkdir(home, { recursive: true, mode: 0o700 });
+          const cwd = await realpath(home);
+          const prepare = seatbeltLauncher(
+            settings.data,
+            settings.home,
+            settings.app,
+            settings,
+          );
+          const prepared = await prepare({
+            agentId: pollerId,
+            accountId: target.accountId,
+            cwd,
+            bin: target.bin,
+            env: target.env,
+            folders: [],
+            fullAccess: false,
+            readOnlyHome: true,
+            stateNonce: randomUUID(),
+          });
+          abort.signal.throwIfAborted();
+          const result = await readCodexUsage(
+            target.bin,
+            { cwd, env: prepared.env, signal: abort.signal, group: "inherit" },
+            (args) =>
+              prepared.launch(
+                { bin: target.bin, args },
+                { agentId: pollerId, revisionId: "", cwd },
+              ),
+          );
+          return { type: "quota", result };
+        } catch {
+          return { type: "poll-failed" };
+        } finally {
+          // Wait for this CLI to close before sweeping its orphaned helpers.
+          // Live children (including other accounts' CLIs) keep their trees.
+          try {
+            await (sweeping = sweeping.then(() => sweepGroup(0))).finally(() =>
+              clearPollCredentials(settings.data, target.accountId),
+            );
+          } catch {
+            // The supervisor reaps the group and sweeps credentials on restart.
+            process.exit(1);
+          }
+        }
       })().finally(() => pending.delete(target.accountId));
       pending.set(target.accountId, { abort, work });
       return work;

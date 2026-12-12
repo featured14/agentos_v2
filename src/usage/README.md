@@ -11,19 +11,21 @@ fixture hook; the production provider has no quota reader.
 The host receives only the requested account ID, verified executable, five
 allowlisted environment fields and confinement paths. It uses the existing
 Seatbelt launcher with no workspace grants and `fullAccess: false`, a private
-`usage-poller` home, and a separate writable credential copy for that account.
-Agent turn Full access choices and their existing protection rules are untouched.
-CLI children inherit the poller's process group, so supervision reaps them too.
-Credential copies follow the same reconnect/reseed policy as agent turns.
+`usage-poller` workspace with read-only access, and a disposable writable
+credential copy for each poll. The host deletes it before replying, sweeps
+leftovers at startup, and clears the affected account's poll state on sign-out
+or removal. CLI children inherit the poller's group, so supervision reaps
+them too.
 
-A Codex turn reserves its account before aborting a poll. If the poller has
-served that account since its last cleanup, the kernel reaps the entire process
-group before launch, including helpers that closed their pipes before their
-parent exited. It then restarts the poller. Cleanup failure refuses the launch.
-Cancellation requests outside that gate get a 400 ms acknowledgement limit,
-then the same group cleanup. A target whose credential preparation finishes
-after cancellation cannot start a CLI. Saving a completed observation does not
-hold a turn's credential reservation.
+A Codex turn reserves its account before cancelling a poll. The host closes
+that account's CLI, sweeps orphaned group members while preserving other live
+CLI trees, and acknowledges the cancellation. If it misses the 400 ms
+deadline, the kernel reaps and restarts the group. If group cleanup fails,
+only accounts with unconfirmed cleanup wait for recovery. The kernel retries
+cleanup in the background and Usage displays its saved readings and polling
+status. A target whose credential preparation finishes after cancellation
+cannot start a CLI. Saving a completed observation does not hold a turn's
+credential reservation.
 
 The child owns periodic polling, including when no renderer timer is running.
 Window show/hide/minimize/restore events are visibility hints. Per-account

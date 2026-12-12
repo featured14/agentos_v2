@@ -25,6 +25,8 @@ export function usageService(
     ): Promise<Quota[] | "unlimited">;
     changed?(): void;
     quiesce?(account: string): Promise<void>;
+    revoke?(account: string): Promise<void>;
+    pollerDegraded?(): boolean;
   } = {},
 ) {
   const unlimited = new Map<string, number>();
@@ -90,6 +92,7 @@ export function usageService(
       account.runtime !== "codex" ||
       account.status !== "connected" ||
       !bin ||
+      options.pollerDegraded?.() ||
       !(options.read ?? provider.readCodexUsage)
     )
       return;
@@ -131,6 +134,12 @@ export function usageService(
       await options.quiesce?.(account);
       if (!options.quiesce) await poll?.work;
     },
+    async revokeAccount(accountId: string) {
+      pending.get(accountId)?.abort.abort();
+      attempts.delete(accountId);
+      unlimited.delete(accountId);
+      await options.revoke?.(accountId);
+    },
     async read(): Promise<UsageSnapshot> {
       const current = await state();
       // Network work never delays a cached read. The child owns the cadence;
@@ -165,6 +174,7 @@ export function usageService(
         unlimitedReadAt: Object.fromEntries(
           unlimitedAccounts.map((id) => [id, unlimited.get(id)!]),
         ),
+        ...(options.pollerDegraded?.() && { pollerDegraded: true }),
         attempts: Object.fromEntries(
           [...attempts].filter(([id]) => ids.has(id)),
         ),

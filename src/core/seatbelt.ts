@@ -393,6 +393,8 @@ export function seatbeltLauncher(
     /** The agent's home (its default workspace) is read-only for this run;
      *  only its runtime state stays writable. */
     readOnlyHome?: boolean;
+    /** A disposable subdirectory of the account state. */
+    stateNonce?: string;
   }) => {
     const data = await realpath(dataPath);
     const hostTemp = dirname(await realpath(host.tempDir));
@@ -413,11 +415,14 @@ export function seatbeltLauncher(
       data,
       turn.agentId,
     );
-    const state = join(agentState, turn.accountId);
+    const accountState = join(agentState, turn.accountId);
+    const state = turn.stateNonce
+      ? join(accountState, turn.stateNonce)
+      : accountState;
     // A separate temp folder: Codex refuses to place helper links in a
     // CODEX_HOME that is (inside) TMPDIR.
     const temp = join(state, "tmp");
-    for (const root of [agentHome, state, temp]) {
+    for (const root of new Set([agentHome, accountState, state, temp])) {
       await mkdir(root, { recursive: true, mode: 0o700 });
       if ((await realpath(root)) !== root)
         throw new Error("A runtime directory changed.");

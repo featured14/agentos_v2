@@ -10,6 +10,7 @@ import type {
 export function loadRuntimeAccounts(
   repo: Parameters<typeof loadRuntimes>[0],
   provider: RuntimeProvider,
+  revokeUsage?: Parameters<typeof loadRuntimes>[2],
 ) {
   const listeners = new Set<(event: RuntimeAccountsChanged) => void>();
   const reasons = new Set<RuntimeChangeReason>();
@@ -80,6 +81,7 @@ export function loadRuntimeAccounts(
         }
       },
     },
+    revokeUsage,
   );
   const detections = new Map<string, string>();
   return {

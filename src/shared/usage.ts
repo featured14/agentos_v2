@@ -43,6 +43,7 @@ export const usageHistory = z.strictObject({
 export type UsageHistory = z.infer<typeof usageHistory>;
 export type UsageReadAttempt = { at: number; error?: string };
 export type UsageSnapshot = UsageHistory & {
+  pollerDegraded?: boolean;
   unlimitedAccounts: string[];
   unlimitedReadAt: Record<string, number>;
   attempts: Record<string, UsageReadAttempt>;

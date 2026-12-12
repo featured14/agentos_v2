@@ -2,8 +2,9 @@ import { z } from "zod";
 import { chatSettings } from "../shared/agent-protocol";
 import { quota } from "../shared/usage";
 
+export const pollAccountId = z.uuid();
 export const pollTarget = z.strictObject({
-  accountId: z.uuid(),
+  accountId: pollAccountId,
   bin: z
     .string()
     .regex(/^\/[^\0]*$/)
@@ -30,13 +31,14 @@ export const pollRequest = z.discriminatedUnion("type", [
     }),
   }),
   z.strictObject({ type: z.literal("poll"), target: pollTarget }),
-  z.strictObject({ type: z.literal("cancel"), accountId: z.uuid() }),
+  z.strictObject({ type: z.literal("cancel"), accountId: pollAccountId }),
   z.strictObject({ type: z.literal("visible"), visible: z.boolean() }),
 ]);
 export type PollRequest = z.infer<typeof pollRequest>;
 export const pollReply = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("ready") }),
   z.strictObject({ type: z.literal("ok") }),
+  z.strictObject({ type: z.literal("poll-failed") }),
   z.strictObject({ type: z.literal("quota"), result: pollResult }),
 ]);
 export type PollReply = z.infer<typeof pollReply>;

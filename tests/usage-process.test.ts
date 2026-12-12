@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -11,7 +12,10 @@ import { getPriority, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { expect, it, vi } from "vitest";
+import { groupMembers } from "../src/core/group-members";
 import { seatbeltAvailable } from "../src/core/seatbelt";
+import { loadRuntimes } from "../src/runtimes/module";
+import type { Account } from "../src/shared/runtimes";
 import { readCodexUsage } from "../src/usage/codex";
 import { loadUsage } from "../src/usage/module";
 import { pollTarget, pollReply } from "../src/usage/protocol";
@@ -38,6 +42,9 @@ os.setPriority = () => { throw new Error("setpriority: Operation not permitted")
 require(${JSON.stringify(builtHost)});`,
       );
     }
+    const leftovers = join(root, "runtime-turns", "usage-poller", randomUUID());
+    await mkdir(leftovers, { recursive: true });
+    await writeFile(join(leftovers, "auth.json"), "{}");
     const tick = vi.fn();
     const poller = loadUsage({
       entry,
@@ -62,6 +69,11 @@ require(${JSON.stringify(builtHost)});`,
       );
       if (inheritedNice === undefined)
         expect(getPriority(poller.pid()!)).toBe(Math.max(10, getPriority(0)));
+      await expect(
+        readFile(join(leftovers, "auth.json")),
+      ).rejects.toMatchObject({
+        code: "ENOENT",
+      });
       await poller.quiesce(randomUUID());
     } finally {
       await poller.module.stop();
@@ -71,52 +83,81 @@ require(${JSON.stringify(builtHost)});`,
   },
 );
 
-it("reaps a stalled poller before releasing the account reservation", async () => {
-  const root = await mkdtemp(join(tmpdir(), "usage-cancel-"));
-  const entry = join(root, "stalled.cjs");
-  // The fake process stops responding after accepting its poll. No credentials
-  // or real runtime is involved; the supervisor's group cleanup is real.
-  await writeFile(
-    entry,
-    `process.on('message', f => {
+it.each([false, true])(
+  "contains a stalled poller and recovers (first reap fails: %s)",
+  async (denyKill) => {
+    const root = await mkdtemp(join(tmpdir(), "usage-cancel-"));
+    const entry = join(root, "stalled.cjs");
+    // The fake process stops responding after accepting its poll. No credentials
+    // or real runtime is involved; the supervisor's group cleanup is real.
+    await writeFile(
+      entry,
+      `process.on('message', f => {
     if (f.data.type === 'start') process.send({...f, kind:'reply', data:{type:'ready'}});
     if (f.data.type === 'poll') { process.send({version:1,kind:'event',data:{type:'tick',poll:true,prune:false}}); while(true) {} }
   });`,
-  );
-  const tick = vi.fn();
-  const poller = loadUsage({
-    entry,
-    tick,
-    settings: {
-      data: root,
-      home: root,
-      app: root,
-      tempDir: root,
-      executableDirs: [],
-    },
-  });
-  try {
-    poller.module.start();
-    await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"));
-    const pid = poller.pid()!;
-    const abort = new AbortController();
-    const work = poller
-      .read(
-        { accountId: randomUUID(), bin: "/fixture/codex", env: {} },
-        abort.signal,
-      )
-      .catch(() => undefined);
-    await vi.waitFor(() => expect(tick).toHaveBeenCalled());
-    const start = performance.now();
-    abort.abort();
-    await work;
-    expect(performance.now() - start).toBeLessThan(2500);
-    expect(() => process.kill(pid, 0)).toThrow();
-  } finally {
-    await poller.module.stop();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+    );
+    const tick = vi.fn();
+    const changed = vi.fn();
+    const poller = loadUsage({
+      entry,
+      tick,
+      changed,
+      settings: {
+        data: root,
+        home: root,
+        app: root,
+        tempDir: root,
+        executableDirs: [],
+      },
+    });
+    try {
+      poller.module.start();
+      await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"));
+      const pid = poller.pid()!;
+      const accountId = randomUUID();
+      const abort = new AbortController();
+      const work = poller
+        .read({ accountId, bin: "/fixture/codex", env: {} }, abort.signal)
+        .catch(() => undefined);
+      await vi.waitFor(() => expect(tick).toHaveBeenCalled());
+      const kill = process.kill.bind(process);
+      let refuseSignals = denyKill;
+      const spy = vi
+        .spyOn(process, "kill")
+        .mockImplementation((target, signal) => {
+          if (refuseSignals && target === -pid && signal !== 0)
+            throw Object.assign(new Error("Fixture signal failure"), {
+              code: "EPERM",
+            });
+          return kill(target, signal);
+        });
+      try {
+        abort.abort();
+        if (denyKill) {
+          await expect(poller.quiesce(accountId)).rejects.toThrow();
+          expect(poller.module.health()).toBe("degraded");
+          expect(changed).toHaveBeenCalledTimes(2);
+          await expect(poller.quiesce(accountId)).rejects.toThrow();
+          await expect(poller.quiesce(randomUUID())).resolves.toBeUndefined();
+          refuseSignals = false;
+        }
+        await work;
+        await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"), {
+          timeout: 2500,
+        });
+        expect(poller.pid()).not.toBe(pid);
+        expect(() => process.kill(pid, 0)).toThrow();
+        await expect(poller.quiesce(accountId)).resolves.toBeUndefined();
+      } finally {
+        spy.mockRestore();
+      }
+    } finally {
+      await poller.module.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
 
 it("parses the app-server quota call in the poller and cancellation closes its CLI", async () => {
   const root = await mkdtemp(join(tmpdir(), "usage-cli-"));
@@ -205,14 +246,19 @@ it.skipIf(!confined)(
       await mkdtemp(join(tmpdir(), "usage-seatbelt-")),
     );
     const accountId = randomUUID();
+    const otherId = randomUUID();
+    const otherAccount = join(root, "data/runtime-accounts/codex", otherId);
     const account = join(root, "data/runtime-accounts/codex", accountId);
     const app = join(root, "app");
     const home = join(root, "home");
     const temp = join(root, "temp");
     const cli = join(root, "cli");
-    for (const dir of [account, app, home, temp])
+    const otherState = join(root, "data/runtime-turns/usage-poller", otherId);
+    const pollState = join(root, "data/runtime-turns/usage-poller", accountId);
+    for (const dir of [account, otherAccount, app, home, temp])
       await mkdir(dir, { recursive: true });
     await writeFile(join(account, "auth.json"), '{"fake":"fixture"}');
+    await writeFile(join(otherAccount, "auth.json"), '{"fake":"fixture"}');
     await writeFile(join(root, "host-private"), "fake-private-fixture");
     // A shell fixture needs only system tools, just like the confined CLI's
     // system dependencies. It emits usable quota only if both denials hold.
@@ -220,13 +266,15 @@ it.skipIf(!confined)(
       cli,
       `#!/bin/sh
 used=25
+/bin/sleep 600 </dev/null >/dev/null 2>&1 &
+echo "$!" > "$CODEX_HOME/helper.pid"
 /bin/cat '${join(root, "host-private")}' >/dev/null 2>&1 && used=99
 (echo corrupt >'${join(account, "auth.json")}') 2>/dev/null && used=99
 /bin/cat "$CODEX_HOME/auth.json" | /usr/bin/grep -q fixture || used=99
 while IFS= read -r line; do
   case "$line" in
     *'"id":1'*) echo '{"id":1,"result":{}}' ;;
-    *'"id":2'*) echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":'"$used"',"windowDurationMins":300,"resetsAt":${Math.floor(Date.now() / 1000) + 60}},"secondary":null}}}' ;;
+    *'"id":2'*) while [ ! -f "$CODEX_HOME/finish-poll" ]; do /bin/sleep 0.02; done; echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":'"$used"',"windowDurationMins":300,"resetsAt":${Math.floor(Date.now() / 1000) + 60}},"secondary":null}}}' ;;
   esac
 done
 `,
@@ -246,15 +294,62 @@ done
     try {
       poller.module.start();
       await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"));
-      const result = await poller.read(
+      const worker = poller.pid()!;
+      const firstAbort = new AbortController();
+      const first = poller
+        .read(
+          {
+            accountId,
+            bin: cli,
+            env: { HOME: account, CODEX_HOME: account, PATH: "/usr/bin:/bin" },
+          },
+          firstAbort.signal,
+        )
+        .catch((error: unknown) => error);
+      const second = poller.read(
         {
-          accountId,
+          accountId: otherId,
           bin: cli,
-          env: { HOME: account, CODEX_HOME: account, PATH: "/usr/bin:/bin" },
+          env: {
+            HOME: otherAccount,
+            CODEX_HOME: otherAccount,
+            PATH: "/usr/bin:/bin",
+          },
         },
         new AbortController().signal,
       );
-      expect(result).toEqual([expect.objectContaining({ used: 0.25 })]);
+      void second.catch(() => undefined);
+      async function stateFor(path: string) {
+        const [attempt] = await readdir(path);
+        if (!attempt) throw new Error("Missing poll attempt");
+        const state = join(path, attempt);
+        const pid = Number(await readFile(join(state, "helper.pid"), "utf8"));
+        expect(pid).toBeGreaterThan(1);
+        return { state, pid };
+      }
+      const firstState = await vi.waitFor(() => stateFor(pollState));
+      const secondState = await vi.waitFor(() => stateFor(otherState));
+      firstAbort.abort();
+      await poller.quiesce(accountId);
+      expect(await first).toBeInstanceOf(Error);
+      await expect(readdir(pollState)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await groupMembers(worker)).map(({ pid }) => pid)).not.toContain(
+        firstState.pid,
+      );
+      expect(poller.pid()).toBe(worker);
+      expect(() => process.kill(secondState.pid, 0)).not.toThrow();
+      await writeFile(join(secondState.state, "finish-poll"), "");
+      expect(await second).toEqual([expect.objectContaining({ used: 0.25 })]);
+      await expect(readdir(otherState)).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+      expect((await groupMembers(worker)).map(({ pid }) => pid)).not.toContain(
+        secondState.pid,
+      );
+      await poller.quiesce(otherId);
+      expect(poller.pid()).toBe(worker);
     } finally {
       await poller.module.stop();
       await rm(root, { recursive: true, force: true });
@@ -262,49 +357,45 @@ done
   },
 );
 
-it("reaps helpers that survived a completed quota reply before the next turn", async () => {
-  const root = await mkdtemp(join(tmpdir(), "usage-helper-"));
-  const entry = join(root, "helper.cjs");
-  const pidFile = join(root, "helper.pid");
-  await writeFile(
-    entry,
-    `process.on('message', f => {
-    if(f.kind !== 'request') return;
-    const reply = data => process.send({...f, kind:'reply', data});
-    if(f.data.type === 'start') reply({type:'ready'});
-    if(f.data.type === 'visible' || f.data.type === 'cancel') reply({type:'ok'});
-    if(f.data.type === 'poll') {
-      const child = require('node:child_process').spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
-      require('node:fs').writeFileSync(${JSON.stringify(pidFile)},String(child.pid));
-      reply({type:'quota', result:[]});
-    }
-  });`,
-  );
-  const poller = loadUsage({
-    entry,
-    tick: () => {},
-    settings: {
-      data: root,
-      home: root,
-      app: root,
-      tempDir: root,
-      executableDirs: [],
-    },
-  });
-  try {
-    poller.module.start();
-    await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"));
-    const accountId = randomUUID();
-    await poller.read(
-      { accountId, bin: "/fixture/codex", env: {} },
-      new AbortController().signal,
+it.each(["sign-out", "remove"] as const)(
+  "clears only that account's copied credentials on %s",
+  async (type) => {
+    const root = await mkdtemp(join(tmpdir(), "usage-revoke-"));
+    const id = randomUUID();
+    const copied = join(root, "runtime-turns", "usage-poller", id);
+    const sibling = join(root, "runtime-turns", "usage-poller", randomUUID());
+    const poller = loadUsage({
+      entry: "/unused",
+      tick: () => {},
+      settings: {
+        data: root,
+        home: root,
+        app: root,
+        tempDir: root,
+        executableDirs: [],
+      },
+    });
+    const accounts = [
+      { id, runtime: "codex", status: "connected" },
+    ] as Account[];
+    const write = vi.fn(async () => true as const);
+    const clear = vi.fn(async () => {});
+    const runtimes = loadRuntimes(
+      { list: async () => ({ accounts, defaults: {} }), write },
+      { clear, check: vi.fn(), signIn: vi.fn(), detect: vi.fn() },
+      poller.revoke,
     );
-    const helper = Number(await readFile(pidFile, "utf8"));
-    expect(() => process.kill(helper, 0)).not.toThrow();
-    await poller.quiesce(accountId);
-    await vi.waitFor(() => expect(() => process.kill(helper, 0)).toThrow());
-  } finally {
-    await poller.module.stop();
-    await rm(root, { recursive: true, force: true });
-  }
-});
+    try {
+      for (const path of [copied, sibling]) {
+        await mkdir(path, { recursive: true });
+        await writeFile(join(path, "auth.json"), "{}");
+      }
+      await runtimes.action({ type, id });
+      expect(clear).toHaveBeenCalledWith(accounts[0]);
+      await expect(readdir(copied)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(join(sibling, "auth.json"), "utf8")).toBe("{}");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  },
+);
