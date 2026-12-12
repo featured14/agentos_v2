@@ -432,9 +432,12 @@ the provider rotates refresh tokens, sign the canary in again. For Claude,
 `AGENTOS_CANARY_CLAUDE_TOKEN` takes a `claude setup-token` token, passed only
 in the environment. Run folders older than an hour (left by a killed run) are
 deleted when the suite starts; the canary folder must be a plain directory
-owned by the user, never a symlink. `AGENTOS_CANARY_CODEX_BIN`, `AGENTOS_CANARY_CLAUDE_BIN`,
+owned by the user, never a symlink. Set `AGENTOS_CANARY_CODEX_BIN` and
+`AGENTOS_CANARY_CLAUDE_BIN` to the verified executables shown under
+System > Updates > Runtimes > Details. The suite copies those version
+directories into its own data root and uses the production Seatbelt launcher.
 `AGENTOS_CANARY_CODEX_MODEL` and `AGENTOS_CANARY_CLAUDE_MODEL` override the
-defaults (`~/.local/bin/<cli>`, `gpt-5.6-luna`, `claude-haiku-5-5`). The
+default models (`gpt-5.6-luna` and `claude-haiku-5-5`). The
 setup and the credential guard live in `canary/fixtures.ts`, shared with the
 tools canary (`docs/tools.md`); `tests/canary.test.ts` checks the guard in the
 unit suite, including the `/System/Volumes/Data` spelling on macOS.

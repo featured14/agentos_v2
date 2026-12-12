@@ -1,6 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
-import { detectRuntime, searchPaths } from "../main/runtime-checks";
+import { disableClaudeUpdates } from "./managed/manifest";
+import { toolPath } from "../core/tool-path";
 import type {
   Account,
   Detection,
@@ -37,11 +38,12 @@ export function provider(
   helpers: string,
   credentials: Credentials,
   dialogExecutable?: string,
+  detect: RuntimeProvider["detect"] = async () => null,
 ): RuntimeProvider {
   const home = ({ runtime, id }: Profile) =>
     join(data, "runtime-accounts", runtime, id);
   const baseEnv = () => ({
-    PATH: searchPaths().join(":"),
+    PATH: toolPath,
     LANG: "en_US.UTF-8",
   });
   async function options(profile: Profile, signal?: AbortSignal) {
@@ -58,8 +60,7 @@ export function provider(
           ? { CODEX_HOME: dir }
           : {
               CLAUDE_CONFIG_DIR: dir,
-              DISABLE_AUTOUPDATER: "1",
-              DISABLE_TELEMETRY: "1",
+              ...disableClaudeUpdates,
             }),
       },
     };
@@ -73,7 +74,7 @@ export function provider(
   }
 
   return {
-    detect: detectRuntime,
+    detect,
     async signIn(profile, bin, login) {
       const opts = {
         ...(await options(profile, login.signal)),

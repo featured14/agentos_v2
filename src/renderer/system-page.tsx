@@ -9,12 +9,14 @@ export function SystemPage({
   onSelect,
   actions,
   updates,
+  runtimes,
   usage,
 }: {
   section: SystemSection;
   onSelect(section: SystemSection): void;
   actions?: ReactNode;
   updates: string;
+  runtimes?: ReactNode;
   usage: ReactNode;
 }) {
   return (
@@ -33,13 +35,16 @@ export function SystemPage({
         onSelect={onSelect}
       >
         {section === "Updates" ? (
-          <section
-            aria-label="Updates"
-            className="flex flex-col gap-2 rounded-lg border bg-card p-5"
-          >
-            <h2 className="text-lg font-semibold">Updates</h2>
-            <p className="text-sm text-muted-foreground">{updates}</p>
-          </section>
+          <div className="flex flex-col gap-4">
+            <section
+              aria-label="Updates"
+              className="flex flex-col gap-2 rounded-lg border bg-card p-5"
+            >
+              <h2 className="text-lg font-semibold">Updates</h2>
+              <p className="text-sm text-muted-foreground">{updates}</p>
+            </section>
+            {runtimes}
+          </div>
         ) : (
           usage
         )}

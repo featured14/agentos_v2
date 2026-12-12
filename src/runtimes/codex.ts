@@ -1,3 +1,4 @@
+import { disableCodexUpdates } from "./managed/manifest";
 import { codexReadings } from "../usage/readings";
 import type { Quota } from "../shared/usage";
 import { z } from "zod";
@@ -30,6 +31,7 @@ const codexConfig = [
   'cli_auth_credentials_store="file"',
   "-c",
   "analytics.enabled=false",
+  ...disableCodexUpdates,
   "-c",
   "feedback.enabled=false",
 ];

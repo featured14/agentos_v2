@@ -1,3 +1,4 @@
+import { fixtureReleases } from "../tests/fixtures/managed-runtime/releases";
 import { codexReadings } from "../src/usage/readings";
 import type { NoticeInput } from "../src/shared/notifications";
 import { app, BrowserWindow, dialog, shell } from "electron";
@@ -40,6 +41,17 @@ app.on("web-contents-created", (_event, contents) => {
   contents.setAudioMuted(true);
 });
 const usagePlans = new Map<string, string>();
+const managedFixture =
+  process.env.AGENTOS_E2E_MANAGED_RUNTIMES === "1"
+    ? fixtureReleases(directory, async (id) => {
+        if (id === "codex")
+          return readFile(join(directory, "fixture-codex-release"), "utf8");
+        return readFile(
+          join(directory, "fixture-claude-release"),
+          "utf8",
+        ).catch(() => "1.0.0");
+      })
+    : undefined;
 startApp(
   join(__dirname, "../out"),
   (options) =>
@@ -164,4 +176,5 @@ startApp(
       }
     ).postFixtureNotice = post;
   },
+  managedFixture,
 );

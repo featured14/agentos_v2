@@ -1,3 +1,4 @@
+import { disableCodexUpdates } from "../runtimes/managed/manifest";
 import type {
   ClaudeUsageAttempt,
   TurnUsage,
@@ -200,6 +201,7 @@ export function runtimeAdapter(
             `projects={ ${projects.join(", ")} }`,
             "-c",
             'cli_auth_credentials_store="file"',
+            ...disableCodexUpdates,
             "-c",
             'sandbox_mode="danger-full-access"',
             "-c",

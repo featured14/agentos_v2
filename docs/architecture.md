@@ -286,7 +286,23 @@ TODO: Route the demo run command through a module-owned handler when another mod
 
 ## Runtime accounts
 
-The runtimes module detects installed CLIs independently of account health. Its
+AgentOS installs Claude Code and Codex from their stable vendor channels under
+`<userData>/runtimes`. It verifies download size, vendor SHA-256, the pinned
+Apple Team ID of every Mach-O, and a version probe in a temporary empty HOME.
+Version directories are immutable while the app runs. Each has a receipt,
+and atomic `state.json` updates select the active and previous installations.
+Startup verifies installed files against their receipts and tries to repair
+the same version if validation fails. A verified previous version remains
+available for recovery.
+
+The first run installs in the background and can continue when either runtime
+is ready. Later checks run at startup, about every six hours and on demand in
+System > Updates > Runtimes. A verified update waits for the user's click and
+the runtime's active turns to finish. Rollback uses the same idle gate. Turn
+launches hold the verified path until completion. Older installations are
+swept on startup. Terminal CLI binaries, configs and sign-ins stay separate.
+
+The runtimes module reports installed versions independently of account health. Its
 SQLite tables contain account metadata, last check results, cached per-account
 model/effort capabilities and defaults for new agents. The account ID is the
 opaque credential reference. Claude OAuth setup tokens live in a per-account

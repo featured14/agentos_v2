@@ -9,6 +9,7 @@ import {
   notificationSource,
   type InboxItem,
 } from "../shared/notifications";
+import { runtimes } from "../shared/runtimes";
 import { scheduleTitle } from "../shared/schedule";
 import { transaction, type Schema } from "../storage/migrations";
 
@@ -132,7 +133,10 @@ export function notificationRepository(db: DatabaseSync) {
           const { notice, at } = input;
           const update = notice.kind === "update";
           let key: string;
-          if (update) key = `update:${notice.version}`;
+          if (update)
+            key = notice.runtime
+              ? `update:${notice.runtime}:${notice.version}`
+              : `update:${notice.version}`;
           else {
             const attempt = db
               .prepare(
@@ -152,7 +156,10 @@ export function notificationRepository(db: DatabaseSync) {
             key = `delivery:${notice.agentId}:${notice.scheduleId}:${attempt.incident_run_id}`;
           }
           const source = update
-            ? { kind: "update" }
+            ? {
+                kind: "update",
+                ...(notice.runtime && { runtime: notice.runtime }),
+              }
             : {
                 kind: "delivery",
                 agentId: notice.agentId,
@@ -170,7 +177,9 @@ export function notificationRepository(db: DatabaseSync) {
               JSON.stringify(source),
               update ? "New version available" : "Reminder delivery blocked",
               update
-                ? `AgentOS ${notice.version} is available.`
+                ? notice.runtime
+                  ? `${runtimes[notice.runtime].label} ${notice.version} is ready to install.`
+                  : `AgentOS ${notice.version} is available.`
                 : "Check the reminder’s destination in Schedule.",
               at,
             );

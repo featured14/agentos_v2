@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { runtimeId } from "./runtimes";
 
 export const notificationId = z.number().int().positive();
 const runId = z.string().min(1).max(200);
@@ -9,7 +10,7 @@ export const notificationSource = z.discriminatedUnion("kind", [
     chatId: z.uuid(),
     runId,
   }),
-  z.strictObject({ kind: z.literal("update") }),
+  z.strictObject({ kind: z.literal("update"), runtime: runtimeId.optional() }),
   z.strictObject({
     kind: z.literal("delivery"),
     agentId: z.uuid(),
@@ -80,6 +81,7 @@ export const inboxReplies = {
 export const noticeInput = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("update"),
+    runtime: runtimeId.optional(),
     version: z.string().min(1).max(80),
   }),
   z.strictObject({

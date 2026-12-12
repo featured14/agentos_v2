@@ -148,8 +148,8 @@ export async function canaryAccount(
 }
 
 /** The app's Seatbelt launcher for a canary data folder. */
-export const canarySeatbelt = (data: string) =>
+export const canarySeatbelt = (data: string, executableDirs = searchPath) =>
   seatbeltLauncher(data, home, process.cwd(), {
-    executableDirs: searchPath,
+    executableDirs,
     tempDir: tmpdir(),
   });

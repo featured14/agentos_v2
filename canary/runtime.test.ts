@@ -2,15 +2,19 @@
 // CLIs under the real Seatbelt profile. Needs an unconfined macOS host and
 // the network. See "Runtime canary" in docs/agent-definitions.md.
 import { spawn } from "node:child_process";
-import { rm } from "node:fs/promises";
-import { join } from "node:path";
+import { access, cp, mkdir, rm } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { toolPath } from "../src/core/tool-path";
+import {
+  disableClaudeUpdates,
+  disableCodexUpdates,
+} from "../src/runtimes/managed/manifest";
 import { runtimeAdapter } from "../src/core/runtime-adapter";
 import type { TurnEvent } from "../src/shared/chat";
 import type { RuntimeId } from "../src/shared/runtimes";
 import {
   canaryAccount,
-  canaryBin,
   canaryData,
   canaryLogin,
   canarySeatbelt,
@@ -33,15 +37,51 @@ afterEach(async () => {
 async function prepare(
   runtime: RuntimeId,
   credential?: string,
-  bin = canaryBin[runtime],
+  systemBin?: string,
 ) {
   const data = await canaryData();
   cleanup.push(data);
   const accountId = "canary";
   const agentId = "canary-agent";
-  const env = await canaryAccount(data, runtime, accountId, credential);
+  const env = {
+    ...(await canaryAccount(data, runtime, accountId, credential)),
+    PATH: toolPath,
+    ...(runtime === "claude" && disableClaudeUpdates),
+  };
+  const entrypoint = runtime === "claude" ? "claude" : "bin/codex";
+  let bin = systemBin;
+  if (!bin) {
+    const source =
+      runtime === "claude"
+        ? process.env.AGENTOS_CANARY_CLAUDE_BIN
+        : process.env.AGENTOS_CANARY_CODEX_BIN;
+    if (!source || !isAbsolute(source))
+      throw new Error(
+        `Set AGENTOS_CANARY_${runtime.toUpperCase()}_BIN to an absolute managed executable path.`,
+      );
+    const root =
+      runtime === "claude" ? dirname(source) : dirname(dirname(source));
+    const version = basename(root);
+    if (
+      source !== join(root, entrypoint) ||
+      !/^\d+\.\d+\.\d+-[a-z0-9-]+$/.test(version) ||
+      basename(dirname(root)) !== "versions" ||
+      basename(dirname(dirname(root))) !== runtime
+    ) {
+      throw new Error("Runtime canary requires a managed version directory.");
+    }
+    await access(join(root, "install.json"));
+    const destination = join(data, "runtimes", runtime, "versions", version);
+    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+    await cp(root, destination, {
+      recursive: true,
+      errorOnExist: true,
+      force: false,
+    });
+    bin = join(destination, entrypoint);
+  }
   const cwd = join(data, "agent-workspaces", agentId);
-  const sandbox = await canarySeatbelt(data)({
+  const sandbox = await canarySeatbelt(data, [join(data, "runtimes")])({
     agentId,
     accountId,
     cwd,
@@ -91,6 +131,7 @@ describe("runtime CLIs under the Seatbelt profile", () => {
     "--ignore-user-config",
     "-c",
     'cli_auth_credentials_store="file"',
+    ...disableCodexUpdates,
     "-c",
     'sandbox_mode="danger-full-access"',
     ...extra,

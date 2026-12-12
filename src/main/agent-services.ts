@@ -22,6 +22,8 @@ export function agentServices({
   turnChat,
   schedule,
   turnInfo,
+  activeTurnId,
+  pinRuntime,
   beforeCodexTurn,
   recordClaudeAttempt,
 }: {
@@ -47,6 +49,8 @@ export function agentServices({
   turnChat?: (agentId: string) => string | undefined;
   /** The scheduler, for the agent's schedule tools. */
   schedule?: Pick<Scheduler, "tool">;
+  activeTurnId?: (agentId: string) => string | undefined;
+  pinRuntime?: (agentId: string, id: RuntimeId, turnId: string) => string;
   beforeCodexTurn?: (agentId: string, accountId: string) => Promise<void>;
   recordClaudeAttempt?: (
     accountId: string,
@@ -312,6 +316,8 @@ export function agentServices({
         )
           throw new Error("Account not bound to this agent");
         const { runtime, accountId, model, effort } = request;
+        const turnId = activeTurnId?.(agentId);
+        if (pinRuntime && !turnId) throw new Error("No active runtime turn.");
         if (runtime === "codex") await beforeCodexTurn?.(agentId, accountId);
         const target = await runtimes.chatLaunch({
           runtime,
@@ -332,7 +338,10 @@ export function agentServices({
             runtime,
           });
         return {
-          bin: target.bin,
+          bin:
+            turnId && pinRuntime
+              ? pinRuntime(agentId, runtime, turnId)
+              : target.bin,
           env,
           ...(readings.length && { usageReadings: readings }),
         };

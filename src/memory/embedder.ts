@@ -1,7 +1,8 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { existsSync } from "node:fs";
-import { homedir, setPriority } from "node:os";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir, setPriority, tmpdir } from "node:os";
 import { join } from "node:path";
+import { toolPath } from "../core/tool-path";
 import type { Embed } from "./store";
 
 // Process RSS, checked after each response. On an M1 Max with Metal, the
@@ -25,6 +26,7 @@ export function embedder(
     );
   if (!existsSync(model)) return;
   let child: ChildProcess | undefined;
+  let home: string | undefined;
   let idle: ReturnType<typeof setTimeout>;
   let retryAt = 0;
   let pending = false;
@@ -32,6 +34,8 @@ export function embedder(
     clearTimeout(idle);
     child?.kill();
     child = undefined;
+    if (home) rmSync(home, { recursive: true, force: true });
+    home = undefined;
   };
   return {
     id: "embeddinggemma-300m-q8_0:v2",
@@ -41,8 +45,8 @@ export function embedder(
       clearTimeout(idle);
       const worker = (child ??= fork(entry, [model], {
         env: {
-          HOME: homedir(),
-          PATH: process.env.PATH,
+          HOME: (home ??= mkdtempSync(join(tmpdir(), "agentos-embed-home-"))),
+          PATH: toolPath,
           AGENTOS_LLAMA_MODULE: process.env.AGENTOS_LLAMA_MODULE,
           AGENTOS_EMBED_CPU: cpu ? "1" : "0",
           ELECTRON_RUN_AS_NODE: "1",
