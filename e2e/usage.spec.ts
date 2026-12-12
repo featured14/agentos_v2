@@ -324,6 +324,90 @@ test(
 );
 
 test(
+  "ages page and sidebar meters at a quota reset without refreshing or moving charts",
+  { tag: ["@renderer"] },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "agentos-usage-reset-"));
+    const app = await electron.launch({
+      args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
+      env: {
+        ...process.env,
+        AGENTOS_E2E_USER_DATA: directory,
+        AGENTOS_E2E_USAGE: "1",
+      },
+    });
+    try {
+      const page = await app.firstWindow();
+      const id = await connectAccount(page, "claude", "Reset account");
+      const now = Date.now();
+      const db = new DatabaseSync(join(directory, "agentos.db"), {
+        timeout: 1500,
+      });
+      try {
+        db.prepare(
+          `INSERT INTO usage_quota (account, window, bucket, at, used, resets, rejected)
+           VALUES (?, 'fiveHour', ?, ?, 0.9, ?, 0)`,
+        ).run(id, Math.floor(now / 300_000), now, now + 60_000);
+      } finally {
+        db.close();
+      }
+      // Reload after installing the clock so all renderer timers use it.
+      await page.clock.install({ time: new Date(now) });
+      await page.reload();
+      const sidebar = page.getByRole("complementary", {
+        name: "AgentOS sidebar",
+      });
+      await sidebar
+        .getByRole("button", { name: "System", exact: true })
+        .click();
+      await page
+        .getByRole("navigation", { name: "System sections" })
+        .getByRole("button", { name: "Usage", exact: true })
+        .click();
+      const usage = page.getByRole("region", { name: "Usage", exact: true });
+      const account = usage.getByRole("button", {
+        name: "Claude · Reset account",
+        exact: true,
+      });
+      const pill = sidebar.getByRole("button", { name: "Show usage" });
+      await expect(account.locator(".bg-warning")).toHaveCount(1);
+      await expect(pill.locator(".bg-warning")).toHaveCount(1);
+      await account.click();
+      const figures = usage.locator("figure");
+      await expect(figures).toHaveCount(3);
+      const charts = await figures.evaluateAll((nodes) =>
+        nodes.map((node) => node.outerHTML),
+      );
+      // Less than the existing five-minute Usage refresh interval.
+      await page.clock.fastForward(61_000);
+      await expect(account.locator(".bg-warning")).toHaveCount(0);
+      await expect(account.locator(".bg-muted-foreground")).toHaveCount(1);
+      await expect(pill.locator(".bg-warning")).toHaveCount(0);
+      await expect(pill.locator(".bg-muted-foreground")).toHaveCount(1);
+      await expect(usage).toContainText("Stale: the reset time has passed");
+      expect(
+        await figures.evaluateAll((nodes) =>
+          nodes.map((node) => node.outerHTML),
+        ),
+      ).toEqual(charts);
+      await pill.click();
+      const allowances = page.getByRole("dialog", { name: "Usage allowances" });
+      await allowances
+        .getByRole("button", { name: /Reset account 5h, 10% left/ })
+        .focus();
+      const details = page.getByRole("dialog", {
+        name: "Claude · Reset account 5h details",
+      });
+      await expect(details).toContainText("Last known reading.");
+      await expect(details).toContainText("Stale: the reset time has passed");
+    } finally {
+      await app.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
   "shows no fake accounts without connected accounts and keeps Settings working",
   { tag: ["@renderer"] },
   async () => {

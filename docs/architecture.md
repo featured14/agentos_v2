@@ -384,6 +384,10 @@ Usage groups the baseline history reply once per snapshot and shares the latest
 readings between its memoized sidebar pill and page. Allowance charts retain
 all readings, gaps and rejected values in two SVG paths per chart, rather than
 one DOM element per reading. History storage and service APIs are unchanged.
+Quota meters and source freshness on the page and sidebar follow a local wall
+clock, waking at resets, one-hour age expiry or once a minute, without fetching
+Usage. The clock stops on unmount or snapshot replacement. Charts remain anchored
+to the snapshot fetch time, and both chart components skip clock-only updates.
 
 Runtime accounts stay in the kernel. A composition adapter
 (`main/runtime-account-events.ts`) publishes content-free, typed

@@ -20,6 +20,7 @@ import { UsageSource } from "./source";
 import { cost, tokens, windows, windowLabel, type UsageState } from "./data";
 
 import { allowancePaths, emptyReadings } from "./readings";
+import { useQuotaClock } from "./clock";
 
 const AllowanceChart = memo(function AllowanceChart({
   readings,
@@ -88,7 +89,7 @@ const AllowanceChart = memo(function AllowanceChart({
   );
 });
 
-function TokenHistory({
+const TokenHistory = memo(function TokenHistory({
   history,
   account,
 }: {
@@ -176,7 +177,7 @@ function TokenHistory({
       </div>
     </>
   );
-}
+});
 
 export const UsageSection = memo(function UsageSection({
   accounts,
@@ -186,7 +187,9 @@ export const UsageSection = memo(function UsageSection({
   usage: UsageState;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const now = usage.updated ?? Date.now();
+  const [openedAt] = useState(Date.now);
+  const now = useQuotaClock(usage.readings);
+  const chartNow = usage.updated ?? openedAt;
 
   return (
     <section aria-label="Usage" className="@container max-w-6xl space-y-3">
@@ -317,7 +320,7 @@ export const UsageSection = memo(function UsageSection({
                           key={window}
                           readings={readings}
                           window={window}
-                          now={now}
+                          now={chartNow}
                         />
                       ))}
                   <TokenHistory history={usage.history} account={account} />

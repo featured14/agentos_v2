@@ -26,6 +26,7 @@ import { MeterValue, Severity, Track } from "./meters";
 import { UsageSource } from "./source";
 
 import { emptyReadings } from "./readings";
+import { useQuotaClock } from "./clock";
 
 type Props = {
   accounts: UsageAccount[];
@@ -39,15 +40,16 @@ function BarDetails({
   reading,
   lastReading,
   usage,
+  now,
 }: {
   account: UsageAccount;
   window: UsageWindow;
   reading?: Quota;
   lastReading?: Quota;
   usage: UsageState;
+  now: number;
 }) {
   const [open, setOpen] = useState(false);
-  const now = Date.now();
   const meter = quotaView(reading, account.unlimited, now);
   const totals = usage.history?.totals.find(
     (value) => value.account === account.id && value.window === window,
@@ -135,6 +137,7 @@ export const SidebarUsage = memo(function SidebarUsage({
   expanded,
 }: Props & { expanded: boolean }) {
   const [open, setOpen] = useState(false);
+  const now = useQuotaClock(usage.readings);
   const pinned = useRef(false);
   const timeout = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(timeout.current), []);
@@ -143,7 +146,9 @@ export const SidebarUsage = memo(function SidebarUsage({
     ...(usage.readings.get(account.id) ?? emptyReadings),
   }));
   const meters = rows.flatMap(({ account, latest }) =>
-    windows.map((window) => quotaView(latest.get(window), account.unlimited)),
+    windows.map((window) =>
+      quotaView(latest.get(window), account.unlimited, now),
+    ),
   );
   const severity =
     meters.find((meter) => meter.severity === "danger") ??
@@ -214,6 +219,7 @@ export const SidebarUsage = memo(function SidebarUsage({
                           meter={quotaView(
                             latest.get(window),
                             account.unlimited,
+                            now,
                           )}
                           vertical
                         />
@@ -277,6 +283,7 @@ export const SidebarUsage = memo(function SidebarUsage({
                   reading={latest.get(window)}
                   lastReading={readings.at(-1)}
                   usage={usage}
+                  now={now}
                 />
               ))}
             </div>
