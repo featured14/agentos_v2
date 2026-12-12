@@ -4,9 +4,14 @@ import {
   readFile,
   readdir,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
+import { zstdCompressSync } from "node:zlib";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import {
@@ -16,9 +21,13 @@ import {
 } from "../src/runtimes/managed/catalog";
 import { installRuntime } from "../src/runtimes/managed/install";
 import { runtimeManifests } from "../src/runtimes/managed/manifest";
-import { probeRuntime } from "../src/runtimes/managed/probe";
+import {
+  probeRuntime,
+  RuntimeProbeTimeout,
+} from "../src/runtimes/managed/probe";
+import { runtimeRequest } from "../src/main/runtime-request";
 import { runtimeStore } from "../src/runtimes/managed/store";
-import { verifyTeam } from "../src/runtimes/managed/verify";
+import { fileDigest, tool, verifyTeam } from "../src/runtimes/managed/verify";
 import {
   fixtureBinary,
   fixtureDigest,
@@ -31,7 +40,7 @@ afterEach(async () => {
   data = undefined;
 });
 
-it("keeps verified versions while queued activation waits for a lease and supports one rollback", async () => {
+it("activates a verified update for new leases and supports one rollback", async () => {
   data = await mkdtemp(join(tmpdir(), "managed-test-"));
   let latest = "1.0.0";
   const service = fixtureReleases(data, async () => latest);
@@ -50,20 +59,27 @@ it("keeps verified versions while queued activation waits for a lease and suppor
     expect(service.status().claude.update?.phase).toBe("ready"),
   );
   expect(service.status().claude.current?.version).toBe("1.0.0");
+  let duringSwitch: string | undefined;
+  const unsubscribe = service.onChanged(() => {
+    const { waiting, current } = service.status().claude;
+    if (!waiting || current?.version !== "1.0.0") return;
+    unsubscribe();
+    const held = service.resolve("claude");
+    duringSwitch = held?.version;
+    held?.release();
+  });
   service.action({ type: "apply-update", runtime: "claude" });
-  await vi.waitFor(() =>
-    expect(service.status().claude.waiting).toBe("apply-update"),
-  );
-  expect(await readFile(lease.path)).toEqual(Buffer.from(fixtureBinary));
-  expect(service.resolve("claude")).toBeUndefined();
-  lease.release();
-  lease.release();
   await vi.waitFor(() =>
     expect(service.status().claude).toMatchObject({
       current: { version: "1.1.0" },
       error: undefined,
     }),
   );
+  expect(duringSwitch).toBe("1.0.0");
+  expect(await readFile(lease.path)).toEqual(Buffer.from(fixtureBinary));
+  const updated = service.resolve("claude")!;
+  expect(updated.version).toBe("1.1.0");
+  expect(service.status().claude.activeTurns).toBe(2);
   service.action({ type: "rollback", runtime: "claude" });
   await vi.waitFor(() =>
     expect(service.status().claude.current?.version).toBe("1.0.0"),
@@ -72,6 +88,11 @@ it("keeps verified versions while queued activation waits for a lease and suppor
     version: "1.1.0",
     phase: "ready",
   });
+  expect(await readFile(updated.path)).toEqual(Buffer.from(fixtureBinary));
+  lease.release();
+  lease.release();
+  updated.release();
+  expect(service.status().claude.activeTurns).toBe(0);
   const persisted = await runtimeStore(data, "claude", "fixture").read();
   expect(persisted).toMatchObject({ current: "1.0.0", previous: "1.1.0" });
 });
@@ -210,6 +231,28 @@ it("rejects redirect hosts before issuing a request to them", async () => {
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
+it("keeps request cancellation active after Electron closes its writable side", async () => {
+  const events = new EventEmitter();
+  const request = Object.assign(events, {
+    end: () => events.emit("close"),
+    abort: vi.fn(),
+  });
+  const createRequest = () => request;
+  const fetch = runtimeRequest(
+    createRequest as unknown as Parameters<typeof runtimeRequest>[0],
+  );
+  const controller = new AbortController();
+  const response = fetchRelease(
+    fetch,
+    ["github.com"],
+    "https://github.com/download",
+    { signal: controller.signal },
+  );
+  controller.abort(new Error("Fixture request timed out"));
+  await expect(response).rejects.toThrow("Fixture request timed out");
+  expect(request.abort).toHaveBeenCalledOnce();
+});
+
 it.skipIf(process.platform !== "darwin")(
   "rejects Apple-signed system code when signed by the wrong Team ID",
   async () => {
@@ -292,9 +335,9 @@ it("uses the last release list on 304 and preserves a failed check as an error",
   const url = "https://downloads.claude.ai/fixture";
   expect(await read("stable", url)).toBe("2.1.332");
   expect(await read("stable", url)).toBe("2.1.332");
-  expect(request.mock.calls[1]?.[1]?.headers).toMatchObject({
-    "If-None-Match": '"stable-1"',
-  });
+  expect(
+    new Headers(request.mock.calls[1]?.[1]?.headers).get("If-None-Match"),
+  ).toBe('"stable-1"');
   await expect(read("stable", url)).rejects.toThrow("HTTP 503");
 });
 
@@ -317,4 +360,272 @@ it("runs version probes with an initially empty, writable private HOME", async (
   await expect(
     probeRuntime(data, manifest, "2.1.332"),
   ).resolves.toBeUndefined();
+});
+
+it("leaves an installed version in place when its startup probe times out and retries it", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-test-"));
+  const latest = async () => "1.0.0";
+  const service = fixtureReleases(data, latest);
+  service.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(service.status().claude.current?.version).toBe("1.0.0"),
+  );
+  service.stop();
+
+  const probe = vi
+    .fn()
+    .mockRejectedValueOnce(
+      new RuntimeProbeTimeout("Runtime version check timed out."),
+    )
+    .mockResolvedValue(undefined);
+  const restarted = fixtureReleases(data, latest, undefined, probe);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      checking: false,
+      error: "Runtime version check timed out.",
+    }),
+  );
+  const store = runtimeStore(data, "claude", "fixture");
+  expect((await store.read()).current).toBe("1.0.0");
+  expect(await readFile(join(store.versionPath("1.0.0"), "claude"))).toEqual(
+    Buffer.from(fixtureBinary),
+  );
+  expect(await readdir(join(data, "runtimes", "claude", "broken"))).toEqual([]);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      checking: false,
+      current: { version: "1.0.0" },
+      error: undefined,
+    }),
+  );
+  expect(probe).toHaveBeenCalledTimes(2);
+  restarted.stop();
+});
+
+it("checks Electron redirect targets synchronously before following them", async () => {
+  class Request extends EventEmitter {
+    private following = false;
+    followRedirect = vi.fn(() => {
+      this.following = true;
+    });
+    abort = vi.fn();
+    end() {
+      this.emit("redirect", 302, "GET", redirect);
+      if (!this.following) return;
+      this.emit(
+        "response",
+        Object.assign(Readable.from([Buffer.from("release")]), {
+          headers: { "content-length": "7" },
+          statusCode: 200,
+        }),
+      );
+    }
+  }
+  let redirect = "https://release-assets.githubusercontent.com/asset";
+  const createRequest = vi.fn(() => new Request());
+  const request = runtimeRequest(
+    createRequest as unknown as Parameters<typeof runtimeRequest>[0],
+  );
+  const hosts = ["github.com", "release-assets.githubusercontent.com"];
+  const url = "https://github.com/download";
+  const response = await fetchRelease(request, hosts, url);
+  expect(await response.text()).toBe("release");
+  expect(createRequest).toHaveBeenCalledWith(
+    expect.objectContaining({ redirect: "manual", credentials: "omit" }),
+  );
+  expect(
+    createRequest.mock.results[0]!.value.followRedirect,
+  ).toHaveBeenCalledOnce();
+  redirect = "https://unapproved.example/asset";
+  await expect(fetchRelease(request, hosts, url)).rejects.toThrow(
+    "Unapproved runtime release host",
+  );
+  expect(
+    createRequest.mock.results[1]!.value.followRedirect,
+  ).not.toHaveBeenCalled();
+  expect(createRequest.mock.results[1]!.value.abort).toHaveBeenCalledOnce();
+});
+
+it.skipIf(process.platform !== "darwin")(
+  "parses Codex release metadata and installs a listed tar archive",
+  async () => {
+    data = await mkdtemp(join(tmpdir(), "managed-test-"));
+    const version = "0.177.3";
+    const target = "aarch64-apple-darwin";
+    const name = `codex-package-${target}.tar.gz`;
+    const root = join(data, "package");
+    const archive = join(data, name);
+    const manifest = runtimeManifests(async () => new Response()).codex;
+    await mkdir(join(root, "bin"), { recursive: true });
+    await mkdir(join(root, "codex-path"));
+    for (const file of manifest.verify.executables)
+      await writeFile(join(root, file), fixtureBinary);
+    await writeFile(
+      join(root, "codex-package.json"),
+      JSON.stringify({
+        version,
+        target,
+        entrypoint: manifest.entrypoint,
+        layoutVersion: 1,
+      }),
+    );
+    await tool(
+      "/usr/bin/tar",
+      ["-czf", archive, "-C", root, "bin", "codex-path", "codex-package.json"],
+      { env: {} },
+    );
+    const bytes = await readFile(archive);
+    const sha256 = await fileDigest(archive);
+    const metadata = {
+      tag_name: `rust-v${version}`,
+      assets: [{ name, digest: `sha256:${sha256}` }],
+    };
+    const fetch = vi.fn<Fetch>(async (url, init) => {
+      if (url.endsWith("/channels/latest") || url.endsWith("/release.json"))
+        return Response.json(metadata);
+      if (url.endsWith("/codex-package_SHA256SUMS"))
+        return new Response(`${sha256} *${name}\n`);
+      if (url.endsWith(name))
+        return init.method === "HEAD"
+          ? new Response(null, {
+              headers: { "content-length": String(bytes.length) },
+            })
+          : new Response(bytes);
+      throw new Error(`Unexpected fixture URL ${url}`);
+    });
+    const codex = runtimeManifests(fetch).codex;
+    expect(await codex.source.latest("stable")).toBe(version);
+    const release = await codex.source.release(version, target);
+    expect(release).toMatchObject({
+      sha256,
+      size: bytes.length,
+      packaging: "tar.gz",
+      crossCheck: { sha256 },
+    });
+    expect(fetch).toHaveBeenCalledWith(
+      release.url,
+      expect.objectContaining({ method: "HEAD" }),
+      codex.source.allowedHosts,
+    );
+    const destination = join(data, "installed");
+    const deps = {
+      checkTeam: vi.fn(async () => {}),
+      probe: async () => {},
+      quarantined: async () => false,
+    };
+    await installRuntime(
+      fetch,
+      codex,
+      release,
+      version,
+      target,
+      join(data, "stage"),
+      destination,
+      () => {},
+      deps,
+    );
+    expect(await readFile(join(destination, codex.entrypoint))).toEqual(
+      Buffer.from(fixtureBinary),
+    );
+    expect(deps.checkTeam).toHaveBeenCalledTimes(
+      codex.verify.executables.length,
+    );
+
+    await symlink("codex", join(root, "bin", "unsafe"));
+    await tool("/usr/bin/tar", ["-czf", archive, "-C", root, "bin"], {
+      env: {},
+    });
+    const unsafe = await readFile(archive);
+    const unsafeRelease = {
+      ...release,
+      size: unsafe.length,
+      sha256: await fileDigest(archive),
+      crossCheck: undefined,
+    };
+    await expect(
+      installRuntime(
+        async () => new Response(unsafe),
+        codex,
+        unsafeRelease,
+        version,
+        target,
+        join(data, "stage"),
+        join(data, "unsafe"),
+        () => {},
+        deps,
+      ),
+    ).rejects.toThrow("unsafe entry");
+  },
+);
+
+it("parses Claude manifests and verifies the downloaded and decompressed zstd content", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-test-"));
+  const version = "2.1.332";
+  const target = "darwin-arm64";
+  const bytes = zstdCompressSync(fixtureBinary);
+  const compressedHash = createHash("sha256").update(bytes).digest("hex");
+  let unpackedHash = fixtureDigest;
+  const fetch: Fetch = async (url) => {
+    if (url.endsWith("/stable")) return new Response(version);
+    if (url.endsWith("/claude.zst")) return new Response(bytes);
+    const plain = url.endsWith("/manifest.json");
+    return Response.json({
+      version,
+      platforms: {
+        [target]: {
+          size: plain ? fixtureBinary.length : bytes.length,
+          checksum: plain ? unpackedHash : compressedHash,
+        },
+      },
+    });
+  };
+  const claude = runtimeManifests(fetch).claude;
+  expect(await claude.source.latest("stable")).toBe(version);
+  const release = await claude.source.release(version, target);
+  expect(release).toMatchObject({
+    packaging: "binary.zst",
+    sha256: compressedHash,
+    unpacked: { size: fixtureBinary.length, sha256: fixtureDigest },
+  });
+  const deps = {
+    checkTeam: async () => {},
+    probe: async () => {},
+    quarantined: async () => false,
+  };
+  const dest = join(data, "installed");
+  const stage = join(data, "stage");
+  await installRuntime(
+    fetch,
+    claude,
+    release,
+    version,
+    target,
+    stage,
+    dest,
+    () => {},
+    deps,
+  );
+  expect(await readFile(join(dest, "claude"))).toEqual(
+    Buffer.from(fixtureBinary),
+  );
+  unpackedHash = "0".repeat(64);
+  const tampered = await claude.source.release(version, target);
+  await expect(
+    installRuntime(
+      fetch,
+      claude,
+      tampered,
+      version,
+      target,
+      stage,
+      join(data, "tampered"),
+      () => {},
+      deps,
+    ),
+  ).rejects.toThrow("SHA-256");
+  await expect(claude.source.release("2.1.333", target)).rejects.toThrow(
+    "does not match",
+  );
 });

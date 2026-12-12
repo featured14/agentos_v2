@@ -40,11 +40,8 @@ test(
         expect(body).toMatch(/verif|checksum|digest|match|tamper|corrupt/);
         await shot(page, "02-tampered-rejected");
         await rm(join(directory, "fixture-tamper"));
-        await page
-          .getByRole("button", { name: "Retry" })
-          .first()
-          .click();
-        await expect(page.getByText(/1\.0\.0/).first()).toBeVisible();
+        await page.getByRole("button", { name: "Retry" }).first().click();
+        await expect(page.getByText("Installed 1.0.0").first()).toBeVisible();
         await shot(page, "03-retry-succeeds");
       } finally {
         await app.close();

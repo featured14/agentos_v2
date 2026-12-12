@@ -6,8 +6,10 @@ import {
   seatbeltAvailable,
   seatbeltProfile,
 } from "../../core/seatbelt";
-import { command } from "../process";
+import { command, RuntimeCommandTimeout } from "../process";
 import type { RuntimeBinaryManifest } from "./manifest";
+
+export class RuntimeProbeTimeout extends Error {}
 
 export async function probeRuntime(
   root: string,
@@ -54,12 +56,18 @@ export async function probeRuntime(
           ...manifest.accountEnv(cwd),
           ...manifest.disableSelfUpdate.env,
         },
-        timeout: 3000,
+        timeout: 45_000,
       },
     );
     if (result.code !== 0 || manifest.probe.parse(result.output) !== expected) {
       throw new Error("Runtime version probe did not match the release.");
     }
+  } catch (error) {
+    if (error instanceof RuntimeCommandTimeout)
+      throw new RuntimeProbeTimeout(
+        "Runtime version check timed out. Retry the check.",
+      );
+    throw error;
   } finally {
     await rm(home, { recursive: true, force: true });
   }

@@ -12,7 +12,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { mkdir } from "node:fs/promises";
-import { toolPath } from "../core/tool-path";
+import { systemPath } from "../core/tool-path";
+import { runtimeRequest } from "./runtime-request";
 import { managedRuntimes } from "../runtimes/managed/updates";
 import { installRuntimeUpdatesIpc } from "./runtime-updates-ipc";
 import { pathToFileURL } from "node:url";
@@ -77,7 +78,10 @@ export function startApp(
     managedFixture ??
     (createProvider
       ? undefined
-      : managedRuntimes(data, (url, init) => net.fetch(url, init)));
+      : managedRuntimes(
+          data,
+          runtimeRequest((options) => net.request(options)),
+        ));
   const runtimeProvider =
     createProvider?.(data, helpers) ??
     provider(
@@ -165,7 +169,7 @@ export function startApp(
   // CLI and the `agentos` tool bridge run there; storage, credentials and the
   // memory engine stay here and are reached through agentServices.
   const supervisor = new Supervisor(process.execPath, hostScript, {
-    env: { PATH: toolPath, HOME: hostHome },
+    env: { PATH: systemPath, HOME: hostHome },
     chat: (agentId) => ({
       agentId,
       data: app.getPath("userData"),
@@ -194,10 +198,7 @@ export function startApp(
           const existing = leases.get(agentId);
           if (existing) return existing.path;
           const lease = managed.resolve(id);
-          if (!lease)
-            throw new Error(
-              "The runtime is changing version. Try again shortly.",
-            );
+          if (!lease) throw new Error("The managed runtime is unavailable.");
           leases.set(agentId, lease);
           return lease.path;
         }),

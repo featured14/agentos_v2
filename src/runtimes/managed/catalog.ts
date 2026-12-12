@@ -27,12 +27,29 @@ export interface Release {
   crossCheck?: { sha256: string };
   packaging: "binary" | "binary.zst" | "tar.gz";
   unpacked?: { size: number; sha256: string };
-  signedList?: { url: string; sig: string; keyFingerprint: string };
 }
 
 const catalogLimit = 4 * 1024 * 1024;
 
-export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+export type Fetch = (
+  url: string,
+  init: RequestInit,
+  allowedHosts: readonly string[],
+) => Promise<Response>;
+
+export function releaseUrl(url: string, allowedHosts: readonly string[]) {
+  const target = new URL(url);
+  if (
+    target.protocol !== "https:" ||
+    !allowedHosts.includes(target.hostname) ||
+    target.username ||
+    target.password ||
+    target.port
+  ) {
+    throw new Error("Unapproved runtime release host.");
+  }
+  return target;
+}
 
 export async function fetchRelease(
   fetch: Fetch,
@@ -42,23 +59,20 @@ export async function fetchRelease(
 ): Promise<Response> {
   const signal = init.signal ?? AbortSignal.timeout(10 * 60_000);
   for (let redirects = 0; redirects < 5; redirects++) {
-    const target = new URL(url);
-    if (
-      target.protocol !== "https:" ||
-      !allowedHosts.includes(target.hostname) ||
-      target.username ||
-      target.password ||
-      target.port
-    ) {
-      throw new Error("Unapproved runtime release host.");
-    }
-    const response = await fetch(target.href, {
-      ...init,
-      credentials: "omit",
-      redirect: "manual",
-      signal,
-      headers: { "User-Agent": "AgentOS-updater", ...init.headers },
-    });
+    const target = releaseUrl(url, allowedHosts);
+    const headers = new Headers(init.headers);
+    headers.set("User-Agent", "AgentOS-updater");
+    const response = await fetch(
+      target.href,
+      {
+        ...init,
+        credentials: "omit",
+        redirect: "manual",
+        signal,
+        headers,
+      },
+      allowedHosts,
+    );
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get("location");
       await response.body?.cancel();

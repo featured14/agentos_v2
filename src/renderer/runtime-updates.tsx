@@ -14,6 +14,7 @@ import {
   CollapsibleTrigger,
 } from "./components/ui/collapsible";
 import { Button } from "./ui/controls";
+import { Progress } from "./ui/feedback";
 import { Modal } from "./ui/modal";
 
 export function useRuntimeInstalls(onChange: () => void) {
@@ -55,7 +56,7 @@ export function useRuntimeInstalls(onChange: () => void) {
 
 function statusText(row: RuntimeInstall) {
   if (row.waiting)
-    return row.activeTurns ? "Waiting for active turns" : "Switching version";
+    return `Switching to ${row.waiting.version} · ${row.activeTurns} active ${row.activeTurns === 1 ? "turn" : "turns"}`;
   if (row.update?.phase === "verifying") return "Verifying download";
   if (row.update?.phase === "downloading") {
     const progress = row.update.progress;
@@ -65,10 +66,12 @@ function statusText(row: RuntimeInstall) {
   }
   if (row.update?.phase === "ready")
     return `${row.update.version} ready to install`;
+  if (row.update?.phase === "retry") return "Version check timed out";
   if (row.update?.phase === "failed") return "Installation failed";
   if (row.phase === "repairing") return "Repairing runtime";
   if (row.phase === "installing") return "Checking the stable channel";
   if (row.phase === "error") return "Setup failed";
+  if (row.checking) return "Checking the stable channel";
   return row.current ? "Up to date" : "Missing";
 }
 
@@ -76,15 +79,25 @@ function RuntimeRow({
   row,
   action,
   confirm,
+  setup,
 }: {
   row: RuntimeInstall;
   action(type: RuntimeUpdateAction["type"], runtime?: RuntimeId): void;
-  confirm?: (row: RuntimeInstall) => void;
+  confirm: (row: RuntimeInstall) => void;
+  setup?: boolean;
 }) {
   const progress =
     row.update?.phase === "downloading" ? row.update.progress : undefined;
   const error = row.update?.error ?? row.error ?? row.checkError;
-  const canRetry = row.phase === "error" || row.update?.phase === "failed";
+  const busy = row.checking || !!row.waiting;
+  const showProgress =
+    row.update?.phase === "downloading" ||
+    row.update?.phase === "verifying" ||
+    row.checking;
+  const canRetry =
+    row.phase === "error" ||
+    row.update?.phase === "failed" ||
+    row.update?.phase === "retry";
   const canUpdate =
     row.update?.phase === "ready" && !row.waiting && !row.checking;
   return (
@@ -95,8 +108,17 @@ function RuntimeRow({
             {runtimes[row.runtime].label}
           </h3>
           <p className="text-sm text-muted-foreground">
-            {row.current ? `Installed ${row.current.version}` : "Not installed"}
+            Installed {row.current?.version ?? "—"}
             {row.rolledBack && " · Rolled back"}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Latest available {row.latestVersion ?? "—"}
+          </p>
+          <p className="text-sm text-muted-foreground">
+            Last checked{" "}
+            {row.lastCheckedAt
+              ? new Date(row.lastCheckedAt).toLocaleString()
+              : "—"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -105,16 +127,27 @@ function RuntimeRow({
               {statusText(row)}
             </Badge>
           </span>
+          {!setup && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => action("check-updates", row.runtime)}
+            >
+              Check now
+            </Button>
+          )}
           {canRetry && (
             <Button
               variant="outline"
               size="sm"
+              disabled={busy}
               onClick={() => action("install", row.runtime)}
             >
               Retry
             </Button>
           )}
-          {confirm && canUpdate && (
+          {!setup && canUpdate && (
             <Button
               size="sm"
               onClick={() => action("apply-update", row.runtime)}
@@ -124,74 +157,87 @@ function RuntimeRow({
           )}
         </div>
       </div>
-      {progress !== undefined && (
-        <progress
-          className="h-1 w-full accent-primary"
-          value={progress}
-          max={1}
-          aria-label={`${runtimes[row.runtime].label} download progress`}
+      {showProgress && (
+        <Progress
+          className="h-1"
+          value={progress === undefined ? null : progress * 100}
+          aria-label={`${runtimes[row.runtime].label} update progress`}
         />
       )}
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      {row.current && confirm && (
-        <Collapsible>
-          <CollapsibleTrigger asChild>
-            <Button size="sm" variant="ghost">
-              Details <ChevronDown />
-            </Button>
-          </CollapsibleTrigger>
-          <CollapsibleContent className="mt-2 grid gap-2 rounded-md border bg-background p-3 text-sm">
-            <dl className="grid gap-2 text-muted-foreground">
+      {error && (
+        <div className="text-sm text-destructive">
+          <p>{error}</p>
+          {row.current && (
+            <p>Version {row.current.version} is still available.</p>
+          )}
+        </div>
+      )}
+      <Collapsible>
+        <CollapsibleTrigger asChild>
+          <Button size="sm" variant="ghost">
+            Details <ChevronDown />
+          </Button>
+        </CollapsibleTrigger>
+        <CollapsibleContent className="mt-2 grid gap-2 rounded-md border bg-background p-3 text-sm">
+          <dl className="grid gap-2 text-muted-foreground">
+            <div>
+              <dt className="font-medium text-foreground">Source</dt>
+              <dd className="break-all">
+                {row.current?.source ?? "Official vendor release catalog"}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Location</dt>
+              <dd className="break-all font-mono">
+                {row.current?.path ?? "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Verification</dt>
+              <dd>
+                {row.current
+                  ? `SHA-256 and vendor signature verified · ${new Date(row.current.verifiedAt).toLocaleString()}`
+                  : "Pending installation"}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Release channel</dt>
+              <dd>Stable{row.current && ` · ${row.current.target}`}</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-foreground">Storage</dt>
+              <dd>{Math.ceil(row.diskBytes / (1024 * 1024))} MiB</dd>
+            </div>
+            {row.current?.quarantined && (
               <div>
-                <dt className="font-medium text-foreground">Location</dt>
-                <dd className="break-all font-mono">{row.current.path}</dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">Verification</dt>
+                <dt className="font-medium text-foreground">
+                  macOS quarantine
+                </dt>
                 <dd>
-                  SHA-256 and vendor signature verified ·{" "}
-                  {new Date(row.current.verifiedAt).toLocaleString()}
+                  macOS may require an online verification on first launch.
                 </dd>
               </div>
-              <div>
-                <dt className="font-medium text-foreground">Release channel</dt>
-                <dd>Stable · {row.current.target}</dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">Storage</dt>
-                <dd>{Math.ceil(row.diskBytes / (1024 * 1024))} MiB</dd>
-              </div>
-              {row.current.quarantined && (
-                <div>
-                  <dt className="font-medium text-foreground">
-                    macOS quarantine
-                  </dt>
-                  <dd>
-                    macOS may require an online verification on first launch.
-                  </dd>
-                </div>
-              )}
-              {row.newerThanTested && (
-                <div>
-                  <dt className="font-medium text-foreground">Compatibility</dt>
-                  <dd>Newer than the version tested with this app.</dd>
-                </div>
-              )}
-            </dl>
-            {row.previous && (
-              <Button
-                className="justify-self-start"
-                variant="outline"
-                size="sm"
-                disabled={!!row.waiting || row.checking}
-                onClick={() => confirm(row)}
-              >
-                Roll back to {row.previous.version}
-              </Button>
             )}
-          </CollapsibleContent>
-        </Collapsible>
-      )}
+            {row.newerThanTested && (
+              <div>
+                <dt className="font-medium text-foreground">Compatibility</dt>
+                <dd>Newer than the version tested with this app.</dd>
+              </div>
+            )}
+          </dl>
+          {!setup && row.previous && (
+            <Button
+              className="justify-self-start"
+              variant="outline"
+              size="sm"
+              disabled={!!row.waiting || row.checking}
+              onClick={() => confirm(row)}
+            >
+              Roll back to {row.previous.version}
+            </Button>
+          )}
+        </CollapsibleContent>
+      </Collapsible>
     </li>
   );
 }
@@ -209,10 +255,17 @@ export function RuntimeUpdates({
   const [requestError, setRequestError] = useState(false);
   const rows = Object.values(installs);
   const ready = rows.filter((row) => row.current);
-  const checkedAt = rows
-    .flatMap(({ lastCheckedAt }) => (lastCheckedAt ? [lastCheckedAt] : []))
-    .sort()
-    .at(-1);
+  const installing = rows.some(
+    (row) => row.checking || row.phase === "installing",
+  );
+  const setupSummary =
+    ready.length === rows.length
+      ? "Both runtimes are ready."
+      : installing
+        ? "AgentOS is installing the runtimes for this Mac."
+        : ready.length
+          ? "You can retry the failed install later in System → Updates."
+          : "Retry an install to continue.";
   function action(type: RuntimeUpdateAction["type"], runtime?: RuntimeId) {
     setRequestError(false);
     void window.shell
@@ -228,8 +281,9 @@ export function RuntimeUpdates({
               {setup ? "Set up runtimes" : "Runtimes"}
             </h2>
             <p className="text-sm text-muted-foreground">
-              AgentOS installs and verifies its own runtime copies. Terminal
-              sign-ins are separate.
+              {setup
+                ? "AgentOS installs its own copies of Claude Code and Codex. Your terminal installs and sign-ins stay separate."
+                : "AgentOS installs and verifies its own runtime copies. Terminal sign-ins are separate."}
             </p>
           </div>
           {!setup && (
@@ -259,11 +313,6 @@ export function RuntimeUpdates({
             </div>
           )}
         </div>
-        {!setup && checkedAt && (
-          <p className="text-xs text-muted-foreground">
-            Last checked {new Date(checkedAt).toLocaleString()}
-          </p>
-        )}
       </header>
       <div>
         {requestError && (
@@ -277,22 +326,29 @@ export function RuntimeUpdates({
               key={row.runtime}
               row={row}
               action={action}
-              confirm={setup ? undefined : setRollback}
+              confirm={setRollback}
+              setup={setup}
             />
           ))}
         </ul>
         {setup && (
-          <Button disabled={!ready.length} onClick={continueSetup}>
-            {ready.length === 1
-              ? `Continue with ${runtimes[ready[0]!.runtime].label}`
-              : "Continue"}
-          </Button>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-sm text-muted-foreground">{setupSummary}</p>
+            <Button
+              disabled={installing || !ready.length}
+              onClick={continueSetup}
+            >
+              {!installing && ready.length === 1
+                ? `Continue with ${runtimes[ready[0]!.runtime].label}`
+                : "Continue"}
+            </Button>
+          </div>
         )}
       </div>
       {rollback && (
         <Modal
           title={`Roll back ${runtimes[rollback.runtime].label}?`}
-          description={`Switch from ${rollback.current?.version} to ${rollback.previous?.version}. Active turns finish before the switch.`}
+          description={`Switch from ${rollback.current?.version} to ${rollback.previous?.version}. Active turns finish using their current version.`}
           close={() => setRollback(undefined)}
         >
           <div className="flex justify-end gap-2">

@@ -16,7 +16,7 @@ export async function groupMembers(group: number): Promise<Member[]> {
     const { stdout } = await promisify(execFile)(
       join(__dirname, "../../out/core/group-members"),
       [String(group)],
-      { timeout: 1000 },
+      { env: {}, timeout: 1000 },
     );
     return stdout
       .trim()

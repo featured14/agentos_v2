@@ -46,20 +46,23 @@ app.on("web-contents-created", (_event, contents) => {
 const usagePlans = new Map<string, string>();
 const managedFixture =
   process.env.AGENTOS_E2E_MANAGED_RUNTIMES === "1"
-    ? fixtureReleases(directory, async (id) => {
-        if (id === "codex")
-          return readFile(join(directory, "fixture-codex-release"), "utf8");
-        return readFile(
-          join(directory, "fixture-claude-release"),
-          "utf8",
-        ).catch(() => "1.0.0");
-      }, async () =>
-        new Response(
-          await readFile(join(directory, "fixture-tamper")).then(
-            () => Uint8Array.of(1, 2, 3, 4, 5),
-            () => fixtureBinary,
+    ? fixtureReleases(
+        directory,
+        async (id) => {
+          if (id === "codex")
+            return readFile(join(directory, "fixture-codex-release"), "utf8");
+          return readFile(
+            join(directory, "fixture-claude-release"),
+            "utf8",
+          ).catch(() => "1.0.0");
+        },
+        async () =>
+          new Response(
+            await readFile(join(directory, "fixture-tamper")).then(
+              () => Uint8Array.of(1, 2, 3, 4, 5),
+              () => fixtureBinary,
+            ),
           ),
-        ),
       )
     : undefined;
 startApp(

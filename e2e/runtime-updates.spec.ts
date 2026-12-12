@@ -42,8 +42,10 @@ test(
         await writeFile(join(directory, "fixture-codex-release"), "1.0.0");
         await codex.getByRole("button", { name: "Retry" }).click();
         await expect(codex.getByText("Installed 1.0.0")).toBeVisible();
+        await expect(codex.getByText("Latest available 1.0.0")).toBeVisible();
+        await expect(codex.getByText(/^Last checked (?!—)/)).toBeVisible();
         await writeFile(join(directory, "fixture-claude-release"), "1.1.0");
-        await page.getByRole("button", { name: "Check now" }).click();
+        await claude.getByRole("button", { name: "Check now" }).click();
         await expect(claude.getByText("1.1.0 ready to install")).toBeVisible();
         await expect(claude.getByText("Installed 1.0.0")).toBeVisible();
         await claude
@@ -51,6 +53,7 @@ test(
           .click();
         await expect(claude.getByText("Installed 1.1.0")).toBeVisible();
         await claude.getByRole("button", { name: "Details" }).click();
+        await expect(claude.getByText("Source", { exact: true })).toBeVisible();
         await claude
           .getByRole("button", { name: "Roll back to 1.0.0" })
           .click();

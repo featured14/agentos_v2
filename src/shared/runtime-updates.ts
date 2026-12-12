@@ -3,13 +3,7 @@ import { runtimeId, type RuntimeId } from "./runtimes";
 
 export const runtimeUpdateAction = z
   .strictObject({
-    type: z.enum([
-      "check-updates",
-      "install",
-      "apply-update",
-      "rollback",
-      "repair",
-    ]),
+    type: z.enum(["check-updates", "install", "apply-update", "rollback"]),
     runtime: runtimeId.optional(),
   })
   .refine(
@@ -29,6 +23,7 @@ export type RuntimeInstall = {
     target: string;
     verifiedAt: string;
     quarantined: boolean;
+    source: string;
   };
   previous?: { version: string };
   channel: "stable";
@@ -36,11 +31,12 @@ export type RuntimeInstall = {
   setupRequired?: boolean;
   update?: {
     version: string;
-    phase: "downloading" | "verifying" | "ready" | "failed";
+    phase: "downloading" | "verifying" | "ready" | "retry" | "failed";
     progress?: number;
     error?: string;
   };
-  waiting?: "apply-update" | "rollback";
+  waiting?: { version: string };
+  latestVersion?: string;
   lastCheckedAt?: string;
   checkError?: string;
   error?: string;

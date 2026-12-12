@@ -1,7 +1,7 @@
 import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { disableClaudeUpdates } from "./managed/manifest";
-import { toolPath } from "../core/tool-path";
+import { systemPath, toolPath } from "../core/tool-path";
 import type {
   Account,
   Detection,
@@ -43,7 +43,7 @@ export function provider(
   const home = ({ runtime, id }: Profile) =>
     join(data, "runtime-accounts", runtime, id);
   const baseEnv = () => ({
-    PATH: toolPath,
+    PATH: systemPath,
     LANG: "en_US.UTF-8",
   });
   async function options(profile: Profile, signal?: AbortSignal) {
@@ -99,10 +99,11 @@ export function provider(
     },
     async chatEnvironment(profile) {
       const opts = await options(profile);
-      if (profile.runtime === "codex") return opts.env;
+      const env = { ...opts.env, PATH: toolPath };
+      if (profile.runtime === "codex") return env;
       const token = await credentials.read(opts.cwd);
       if (!token) return undefined;
-      return { ...opts.env, CLAUDE_CODE_OAUTH_TOKEN: token };
+      return { ...env, CLAUDE_CODE_OAUTH_TOKEN: token };
     },
     async clear(profile) {
       await rm(home(profile), { recursive: true, force: true });

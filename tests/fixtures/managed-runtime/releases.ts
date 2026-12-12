@@ -13,6 +13,7 @@ export function fixtureReleases(
   data: string,
   latest: (id: RuntimeId) => Promise<string>,
   fetch: Fetch = async () => new Response(fixtureBinary),
+  probe = async () => {},
 ) {
   const manifests = runtimeManifests(fetch);
   for (const id of ["claude", "codex"] as const) {
@@ -40,7 +41,7 @@ export function fixtureReleases(
     manifests,
     verification: {
       checkTeam: async () => {},
-      probe: async () => {},
+      probe,
       quarantined: async () => false,
     },
   });

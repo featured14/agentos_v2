@@ -12,6 +12,7 @@ if (kind === "cpu") {
       process.execPath,
       [__filename, "stubborn", duration ?? ""],
       {
+        env: {},
         stdio: "ignore",
       },
     );

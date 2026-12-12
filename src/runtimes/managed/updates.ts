@@ -10,6 +10,7 @@ import type {
 import type { Fetch } from "./catalog";
 import { installRuntime, runtimeVerification } from "./install";
 import { runtimeManifests } from "./manifest";
+import { RuntimeProbeTimeout } from "./probe";
 import { runtimeStore, type StoreState } from "./store";
 import { receiptSchema, tool, verifyTree, type Receipt } from "./verify";
 
@@ -136,6 +137,7 @@ export function managedRuntimes(
             target: current.target,
             verifiedAt: current.verifiedAt,
             quarantined: current.quarantined,
+            source: current.source,
           }
         : undefined;
       status.previous =
@@ -199,24 +201,20 @@ export function managedRuntimes(
       await work;
     }
 
-    async function prepare(cold: boolean) {
+    async function prepare() {
       const store = await storePromise;
       if (!store)
         throw new Error("AgentOS has no managed runtime for this platform.");
-      if (cold) {
-        await store.prepare();
-        state = await store.read();
-        status.setupRequired = !state.current && !state.previous;
-        status.lastCheckedAt = state.lastCheckedAt;
-      } else {
-        status.phase = "repairing";
-        status.error = undefined;
-        changed();
-      }
+      await store.prepare();
+      state = await store.read();
+      status.setupRequired = !state.current && !state.previous;
+      status.lastCheckedAt = state.lastCheckedAt;
+      status.latestVersion = state.availableVersion;
       if (state.previous) {
         try {
           await verify(state.previous, true);
-        } catch {
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) throw error;
           receipts.delete(state.previous);
           await store.moveBroken(state.previous);
           state.previous = undefined;
@@ -225,7 +223,8 @@ export function managedRuntimes(
       if (state.current) {
         try {
           await verify(state.current, true);
-        } catch {
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) throw error;
           status.phase = "repairing";
           status.current = undefined;
           changed();
@@ -233,7 +232,8 @@ export function managedRuntimes(
           await store.moveBroken(state.current);
           try {
             await stage(state.current);
-          } catch {
+          } catch (error) {
+            if (error instanceof RuntimeProbeTimeout) throw error;
             status.error = "The current version could not be repaired.";
             state.current = state.previous;
             state.previous = undefined;
@@ -243,11 +243,12 @@ export function managedRuntimes(
       if (state.availableVersion && !receipts.has(state.availableVersion)) {
         try {
           await verify(state.availableVersion, true);
-        } catch {
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) throw error;
           await store.moveBroken(state.availableVersion);
         }
       }
-      if (cold) await store.sweep(new Set(receipts.keys()));
+      await store.sweep(new Set(receipts.keys()));
       status.update =
         state.availableVersion &&
         state.availableVersion !== state.current &&
@@ -258,9 +259,8 @@ export function managedRuntimes(
       prepared = true;
     }
 
-    async function check(repair: boolean) {
-      if (!prepared) await prepare(true);
-      else if (repair && !status.activeTurns) await prepare(false);
+    async function check() {
+      if (!prepared) await prepare();
       if (closed) return;
       if (!state.current) {
         status.phase = "installing";
@@ -277,6 +277,7 @@ export function managedRuntimes(
         });
         state = { ...state, lastCheckedAt, availableVersion: version };
         status.lastCheckedAt = lastCheckedAt;
+        status.latestVersion = version;
         status.checkError = undefined;
       } catch {
         status.checkError = "Could not reach the stable release catalog.";
@@ -306,7 +307,7 @@ export function managedRuntimes(
       } catch (error) {
         status.update = {
           version,
-          phase: "failed",
+          phase: error instanceof RuntimeProbeTimeout ? "retry" : "failed",
           error:
             error instanceof Error
               ? error.message
@@ -325,13 +326,8 @@ export function managedRuntimes(
             ? status.update.version
             : undefined;
       if (!version || !receipts.has(version)) return;
-      if (status.activeTurns) {
-        status.waiting = type;
-        changed();
-        return;
-      }
-      // Block new leases during the asynchronous state transition.
-      status.waiting = type;
+      status.waiting = { version };
+      changed();
       try {
         await verify(version, false);
         const current = state.current;
@@ -348,17 +344,14 @@ export function managedRuntimes(
     }
 
     function run(action: RuntimeUpdateAction["type"]) {
-      if (closed || operation || (status.waiting && action !== status.waiting))
-        return operation;
-      status.checking =
-        action === "check-updates" ||
-        action === "install" ||
-        action === "repair";
+      if (closed || operation) return operation;
+      status.checking = action === "check-updates" || action === "install";
+      if (status.checking) status.error = undefined;
       changed();
       const work = Promise.resolve().then(() =>
         action === "apply-update" || action === "rollback"
           ? switchVersion(action)
-          : check(action === "repair"),
+          : check(),
       );
       operation = work
         .catch((error: unknown) => {
@@ -389,8 +382,7 @@ export function managedRuntimes(
       run,
       resolve() {
         const detection = detect();
-        if (!detection || status.waiting || status.phase === "repairing")
-          return;
+        if (!detection) return;
         status.activeTurns++;
         changed();
         let released = false;
@@ -400,9 +392,6 @@ export function managedRuntimes(
             if (released) return;
             released = true;
             status.activeTurns--;
-            const waiting = status.waiting;
-            if (!status.activeTurns && waiting)
-              void Promise.resolve(operation).then(() => run(waiting));
             changed();
           },
         };
