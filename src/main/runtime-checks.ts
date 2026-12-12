@@ -1,6 +1,34 @@
 import { seatbeltAvailable } from "../core/seatbelt";
 import type { Detection, RuntimeId } from "../shared/runtimes";
-import type { CheckProvider } from "../core/startup";
+import type { CheckProvider, StartupChecks } from "../core/startup";
+
+/** Coalesce publications, including ones arriving during the first checklist. */
+export function runtimeCheckRefresh(
+  checks: Pick<StartupChecks, "run">,
+  startup: () => Promise<void> | undefined,
+  refreshed: () => void,
+  stopping: () => boolean,
+) {
+  let pending = false;
+  let running = false;
+  return () => {
+    pending = true;
+    if (running) return;
+    running = true;
+    void (async () => {
+      try {
+        await startup();
+        while (pending && !stopping()) {
+          pending = false;
+          await checks.run();
+          refreshed();
+        }
+      } finally {
+        running = false;
+      }
+    })();
+  };
+}
 
 export function runtimeCheck(
   id: RuntimeId,

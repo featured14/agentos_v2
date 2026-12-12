@@ -301,8 +301,13 @@ and atomic `state.json` updates select the active and previous installations.
 The supervised managed-runtimes process owns downloads, SHA-256, zstd/tar,
 Apple signature verification, version probes and the six-hour check. It runs at
 nice 10 in its own POSIX group. Version probes inherit that group, so stopping
-the updater also reaps its probes. The kernel only mirrors typed status and
-detection and holds leases. Child failure leaves published runtimes and active
+the updater also reaps its probes. The kernel mirrors typed status and
+detection, holds leases and brokers Electron's network transport so production
+downloads keep macOS system proxy and Keychain-trusted certificate behavior.
+The child pulls at most 64 KiB per typed reply, with at most four open requests;
+main does no catalog parsing, hashing, extraction or file writes. Both sides
+propagate cancellation, and child failure/stop aborts its native requests.
+The broker expires abandoned requests after 30 seconds. Child failure leaves published runtimes and active
 leases usable and reports updates unavailable; the supervisor restarts within
 its budget. Check now can restart an updater whose budget was exhausted.
 
@@ -319,8 +324,9 @@ already published runtime and retries after 30 seconds, two minutes and ten
 minutes, with no further automatic retries until the next regular/manual check.
 
 The managed process starts before the startup checklist. Detection waits up to
-1.5 seconds for its first publication, and later detection changes refresh the
-checklist. Lease acquisition/release updates internal retention without pushing
+1.5 seconds for its first publication. Later detection changes coalesce into a
+checklist refresh after any in-flight startup run; publications during that
+refresh schedule another pass. Lease acquisition/release updates internal retention without pushing
 install status to the renderer. Artifact downloads allow slow transfers while
 aborting after 30 seconds without response headers or another body chunk;
 one ranged resume is allowed. Catalog requests keep their separate time caps.

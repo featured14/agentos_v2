@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { Bus } from "../../core/bus";
 import { ProcessModule } from "../../core/process-module";
+import type { Fetch } from "./catalog";
+import { runtimeNetwork } from "./network";
 import {
   runtimeId,
   type Detection,
@@ -42,6 +44,7 @@ export function loadManagedRuntimes(options: {
   data: string;
   executable?: string;
   env?: NodeJS.ProcessEnv;
+  fetch?: Fetch;
 }) {
   let snapshot: RuntimeInstalls = {
     claude: {
@@ -80,6 +83,7 @@ export function loadManagedRuntimes(options: {
   let stopped = false;
   let started = false;
   let pendingAction: RuntimeUpdateAction | undefined;
+  const network = options.fetch && runtimeNetwork(options.fetch);
   const child = new ProcessModule<
     ManagedRequest,
     ManagedReply,
@@ -95,6 +99,10 @@ export function loadManagedRuntimes(options: {
     hello,
     ready: (reply) => reply.type === "ready",
     serve(request) {
+      if (request.type !== "retire") {
+        if (!network) throw new Error("Runtime transport unavailable.");
+        return network.request(request);
+      }
       const row = snapshot[request.runtime];
       // Withdraw before acknowledging: no new lease may race a rename.
       if (row.current?.version === request.version) {
@@ -135,6 +143,8 @@ export function loadManagedRuntimes(options: {
       notify();
     },
     onStatus(status) {
+      if (status.state !== "running" && status.state !== "starting")
+        network?.stop();
       if (stopped) return;
       refreshRetained();
       if (status.state === "running") {
@@ -252,6 +262,7 @@ export function loadManagedRuntimes(options: {
     },
     async stop() {
       stopped = true;
+      network?.stop();
       notify();
       await child.stop();
     },

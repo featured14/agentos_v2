@@ -21,6 +21,7 @@ import {
 } from "../src/runtimes/managed/catalog";
 import { installRuntime } from "../src/runtimes/managed/install";
 import { runtimeManifests } from "../src/runtimes/managed/manifest";
+import { runtimeNetwork, updaterFetch } from "../src/runtimes/managed/network";
 import {
   probeRuntime,
   RuntimeProbeTimeout,
@@ -774,61 +775,73 @@ it("does not push install changes on lease acquisition or idempotent release", a
   await installed.stop();
 });
 
-it("resumes after a download idle timeout without a fixed overall transfer cap", async () => {
-  data = await mkdtemp(join(tmpdir(), "managed-idle-"));
-  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
-    if (new Headers(init.headers).has("range")) {
-      return new Response(fixtureBinary.slice(2), {
-        status: 206,
-        headers: { "content-range": `bytes 2-4/5` },
-      });
-    }
-    return new Response(
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(fixtureBinary.slice(0, 2));
+it.each([false, true])(
+  "resumes after a download idle timeout without a fixed overall transfer cap (transport bridge: %s)",
+  async (bridge) => {
+    data = await mkdtemp(join(tmpdir(), "managed-idle-"));
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      if (new Headers(init.headers).has("range")) {
+        return new Response(fixtureBinary.slice(2), {
+          status: 206,
+          headers: { "content-range": `bytes 2-4/5` },
+        });
+      }
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(fixtureBinary.slice(0, 2));
+          },
+        }),
+      );
+    });
+    const network = runtimeNetwork(fetch);
+    const download = bridge
+      ? updaterFetch((request) => network.request(request))
+      : fetch;
+    const manifest = runtimeManifests(download).claude;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const work = installRuntime(
+        download,
+        manifest,
+        {
+          url: "https://downloads.claude.ai/fixture",
+          size: fixtureBinary.length,
+          sha256: fixtureDigest,
+          packaging: "binary",
         },
-      }),
-    );
-  });
-  const manifest = runtimeManifests(fetch).claude;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  try {
-    const work = installRuntime(
-      fetch,
-      manifest,
-      {
-        url: "https://downloads.claude.ai/fixture",
-        size: fixtureBinary.length,
-        sha256: fixtureDigest,
-        packaging: "binary",
-      },
-      "2.1.332",
-      "darwin-arm64",
-      join(data, "stage"),
-      join(data, "installed"),
-      () => {},
-      {
-        checkTeam: async () => {},
-        probe: async () => {},
-        quarantined: async () => false,
-      },
-    );
-    // Wait for the first chunk to be written before advancing the idle clock.
-    await vi.waitFor(async () =>
-      expect((await readFile(join(data!, "stage", "download"))).length).toBe(2),
-    );
-    await vi.advanceTimersByTimeAsync(30_001);
-    await work;
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(await readFile(join(data, "installed", "claude"))).toEqual(
-      Buffer.from(fixtureBinary),
-    );
-    expect((fetch.mock.calls[0]![1].signal as AbortSignal).aborted).toBe(true);
-  } finally {
-    vi.useRealTimers();
-  }
-});
+        "2.1.332",
+        "darwin-arm64",
+        join(data, "stage"),
+        join(data, "installed"),
+        () => {},
+        {
+          checkTeam: async () => {},
+          probe: async () => {},
+          quarantined: async () => false,
+        },
+      );
+      // Wait for the first chunk to be written before advancing the idle clock.
+      await vi.waitFor(async () =>
+        expect((await readFile(join(data!, "stage", "download"))).length).toBe(
+          2,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(30_001);
+      await work;
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(await readFile(join(data, "installed", "claude"))).toEqual(
+        Buffer.from(fixtureBinary),
+      );
+      expect((fetch.mock.calls[0]![1].signal as AbortSignal).aborted).toBe(
+        true,
+      );
+    } finally {
+      network.stop();
+      vi.useRealTimers();
+    }
+  },
+);
 
 it("retains a pinned damaged path until release, then repairs without waiting for the periodic check", async () => {
   data = await mkdtemp(join(tmpdir(), "managed-pinned-repair-"));

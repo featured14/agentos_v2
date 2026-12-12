@@ -42,8 +42,10 @@ bus.onRequest = (request) => {
       {
         retained: (id) => retained[id],
         startupKeep: (id) => request.published[id],
-        canRetire: async (runtime, version) =>
-          (await bus.call({ type: "retire", runtime, version })).retired,
+        canRetire: async (runtime, version) => {
+          const reply = await bus.call({ type: "retire", runtime, version });
+          return "retired" in reply && reply.retired;
+        },
       },
     );
     service.onChanged(() => {

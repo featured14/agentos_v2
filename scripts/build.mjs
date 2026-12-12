@@ -56,6 +56,14 @@ if (process.argv.includes("--e2e")) {
     format: "cjs",
     target: "node22",
   });
+  await build({
+    entryPoints: ["tests/fixtures/managed-runtime/e2e-host.ts"],
+    outfile: ".test-build/runtimes/managed/host.js",
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+  });
 }
 await build({
   entryPoints: ["src/renderer/index.tsx"],

@@ -5,6 +5,7 @@ import {
   type RuntimeInstall,
 } from "../../shared/runtime-updates";
 import { stableVersion } from "./catalog";
+import { networkRequest, networkReply } from "./network";
 
 const version = z.strictObject({ version: stableVersion });
 const installed = version.extend({
@@ -45,12 +46,18 @@ export const retainedVersions = z.strictObject({
   codex: z.array(stableVersion).max(1000),
 });
 export type RetainedVersions = z.infer<typeof retainedVersions>;
-export const kernelRequest = z.strictObject({
-  type: z.literal("retire"),
-  runtime: runtimeId,
-  version: stableVersion,
-});
-export const kernelReply = z.strictObject({ retired: z.boolean() });
+export const kernelRequest = z.discriminatedUnion("type", [
+  z.strictObject({
+    type: z.literal("retire"),
+    runtime: runtimeId,
+    version: stableVersion,
+  }),
+  ...networkRequest.options,
+]);
+export const kernelReply = z.union([
+  z.strictObject({ retired: z.boolean() }),
+  networkReply,
+]);
 export type KernelRequest = z.infer<typeof kernelRequest>;
 export type KernelReply = z.infer<typeof kernelReply>;
 export const managedRequest = z.discriminatedUnion("type", [

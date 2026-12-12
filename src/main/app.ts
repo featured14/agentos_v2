@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  net,
   powerMonitor,
   safeStorage,
   screen,
@@ -27,7 +28,8 @@ import { provider, type RuntimeProvider } from "../runtimes/provider";
 import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeId, runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
-import { sandboxCheck } from "./runtime-checks";
+import { sandboxCheck, runtimeCheckRefresh } from "./runtime-checks";
+import { runtimeRequest } from "./runtime-request";
 import { installAgentIpc, shellAuthorization } from "./agent-ipc";
 import { memoryService } from "../memory/service";
 import { installMemoryIpc } from "./memory-ipc";
@@ -82,6 +84,7 @@ export function startApp(
       : loadManagedRuntimes({
           entry: join(output, "runtimes/managed/host.js"),
           data,
+          fetch: runtimeRequest((options) => net.request(options)),
         }));
   const runtimeProvider =
     createProvider?.(data, helpers) ??
@@ -411,6 +414,14 @@ export function startApp(
       );
       installRuntimeUpdatesIpc(authorize, window, managed);
       if (managed) {
+        const refreshChecks = runtimeCheckRefresh(
+          checks,
+          () => starting,
+          () => {
+            void chatControl?.sync();
+          },
+          () => stopping,
+        );
         const noticed = new Map<string, string>();
         const detected = new Map<string, string>();
         const updateManaged = () => {
@@ -440,9 +451,7 @@ export function startApp(
               }).catch(() => noticed.delete(id));
             }
           }
-          if (detectionChanged && !starting && !stopping) {
-            void checks.run().then(() => chatControl?.sync());
-          }
+          if (detectionChanged) refreshChecks();
         };
         const stopWatching = managed.onChanged(updateManaged);
         updateManaged();

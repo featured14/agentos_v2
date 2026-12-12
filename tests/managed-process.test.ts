@@ -102,3 +102,96 @@ it("contains updater failure, retains verified leases across restart and resumes
   );
   expect(await readFile(pinned.path)).toEqual(Buffer.from(fixtureBinary));
 }, 15_000);
+
+it.skipIf(process.platform !== "darwin")(
+  "runs the production updater server, network bridge and startup detection with isolated releases",
+  async () => {
+    data = await mkdtemp(join(tmpdir(), "managed-production-server-"));
+    const entry = join(data, "host.cjs");
+    await build({
+      entryPoints: [resolve("tests/fixtures/managed-runtime/e2e-host.ts")],
+      outfile: entry,
+      bundle: true,
+      platform: "node",
+      format: "cjs",
+      logLevel: "silent",
+    });
+    let latest = "1.0.0";
+    let tamper = false;
+    let block = false;
+    const signals: AbortSignal[] = [];
+    service = loadManagedRuntimes({
+      entry,
+      data,
+      fetch: async (url, init) => {
+        if (block)
+          return new Promise((_resolve, reject) => {
+            const signal = init.signal!;
+            signals.push(signal);
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+          });
+        if (url.endsWith("/stable")) return new Response(latest);
+        return new Response(
+          tamper
+            ? Uint8Array.of(1, 2, 3, 4, 5)
+            : url.includes("/claude/")
+              ? fixtureBinary
+              : await readFile(join(data, "fixture-codex.tar.gz")),
+        );
+      },
+    });
+    service.start();
+    await vi.waitFor(
+      () => {
+        for (const id of ["claude", "codex"] as const)
+          expect(service!.status()[id]).toMatchObject({
+            current: { version: "1.0.0" },
+            checking: false,
+          });
+      },
+      { timeout: 5000 },
+    );
+    expect((await service.detect("codex"))?.path).toMatch(/\/bin\/codex$/);
+    latest = "1.1.0";
+    tamper = true;
+    service.action({ type: "check-updates", runtime: "claude" });
+    await vi.waitFor(() =>
+      expect(service!.status().claude.update?.phase).toBe("failed"),
+    );
+    expect((await service.detect("claude"))?.version).toBe("1.0.0");
+    tamper = false;
+    service.action({ type: "check-updates", runtime: "claude" });
+    await vi.waitFor(() =>
+      expect(service!.status().claude.update?.phase).toBe("ready"),
+    );
+    service.action({ type: "apply-update", runtime: "claude" });
+    await vi.waitFor(() =>
+      expect(service!.status().claude.current?.version).toBe("1.1.0"),
+    );
+    const held = service.resolve("claude")!;
+    block = true;
+    service.action({ type: "check-updates", runtime: "claude" });
+    await vi.waitFor(() => expect(signals).toHaveLength(1));
+    const oldPid = service.pid()!;
+    process.kill(oldPid, "SIGKILL");
+    await vi.waitFor(() => expect(signals[0]!.aborted).toBe(true));
+    expect((await service.detect("claude"))?.version).toBe("1.1.0");
+    block = false;
+    await vi.waitFor(
+      () => {
+        expect(service!.pid()).not.toBe(oldPid);
+        expect(service!.status().claude).toMatchObject({
+          current: { version: "1.1.0" },
+          checking: false,
+        });
+        expect(service!.status().claude.checkError).toBeUndefined();
+      },
+      { timeout: 5000 },
+    );
+    expect(await readFile(held.path)).toEqual(Buffer.from(fixtureBinary));
+    held.release();
+  },
+  15_000,
+);
