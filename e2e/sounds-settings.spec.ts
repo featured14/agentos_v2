@@ -229,7 +229,8 @@ test.describe("settings sounds", coverage, () => {
       chat().getByRole("article", { name: "Reply from Mira" }),
     ).toBeVisible({ timeout: 30_000 });
     await expect(sidebar().locator("[data-unread]").first()).toBeVisible();
-    await page.waitForTimeout(2_000);
+    // A chime fires after two IPC round trips: settle briefly, then assert once.
+    await page.waitForTimeout(1_500);
     expect((await counters()).ctx).toBe(before);
     // Preview works while off.
     await page.evaluate(() => {
@@ -253,9 +254,15 @@ test.describe("settings sounds", coverage, () => {
       .getByRole("combobox", { name: "New message sound", exact: true })
       .click();
     await page.getByRole("option", { name: "Dawn Bell" }).click();
-    await section
-      .getByRole("switch", { name: "Enable notification sound" })
-      .click();
+    const notificationSwitch = section.getByRole("switch", {
+      name: "Enable notification sound",
+    });
+    await expect(
+      section.getByRole("combobox", { name: "New message sound", exact: true }),
+    ).toHaveText("Dawn Bell");
+    await notificationSwitch.click();
+    // Wait until the switch shows the saved "off" state before closing.
+    await expect(notificationSwitch).toHaveAttribute("aria-checked", "false");
     await app.close();
     app = await launch();
     await prepare();
