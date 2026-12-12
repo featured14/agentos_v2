@@ -14,8 +14,9 @@ import {
   type PollEvent,
 } from "./protocol";
 
-// Set before accepting any work; the CLI and its descendants inherit this.
-if (getPriority(0) !== 10) setPriority(0, 10);
+// Lower priority before accepting work, preserving an already-niced parent.
+// The CLI and its descendants inherit the resulting niceness.
+if (getPriority(0) < 10) setPriority(0, 10);
 const bus = childBus(
   (send) =>
     new Bus<PollRequest, PollReply, PollEvent>(

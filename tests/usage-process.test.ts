@@ -17,38 +17,59 @@ import { loadUsage } from "../src/usage/module";
 import { pollTarget, pollReply } from "../src/usage/protocol";
 import { usageReader } from "../src/usage/target";
 
-it("runs the dedicated nice-10 host, emits cadence hints and shuts down its group", async () => {
-  const root = await mkdtemp(join(tmpdir(), "usage-host-"));
-  const tick = vi.fn();
-  const poller = loadUsage({
-    entry: resolve("out/usage/host.js"),
-    tick,
-    settings: {
-      data: root,
-      home: root,
-      app: root,
-      tempDir: root,
-      executableDirs: [],
-    },
-  });
-  try {
-    poller.module.start();
-    await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"));
-    await vi.waitFor(() =>
-      expect(tick).toHaveBeenCalledWith({
-        type: "tick",
-        poll: true,
-        prune: true,
-      }),
-    );
-    expect(getPriority(poller.pid()!)).toBe(10);
-    await poller.quiesce(randomUUID());
-  } finally {
-    await poller.module.stop();
-    await rm(root, { recursive: true, force: true });
-  }
-  expect(poller.pid()).toBeNull();
-});
+it.each([
+  { inheritedNice: undefined, scenario: "native priority" },
+  { inheritedNice: 15, scenario: "inherited nice 15" },
+])(
+  "starts the Usage host, ticks and shuts down at $scenario",
+  async ({ inheritedNice }) => {
+    const root = await mkdtemp(join(tmpdir(), "usage-host-"));
+    const builtHost = resolve("out/usage/host.js");
+    let entry = builtHost;
+    if (inheritedNice !== undefined) {
+      // Sandboxed runners cannot change niceness. Emulate an already-niced
+      // child and the OS denial of a priority increase before loading the host.
+      entry = join(root, "niced-host.cjs");
+      await writeFile(
+        entry,
+        `const os = require("node:os");
+os.getPriority = () => ${inheritedNice};
+os.setPriority = () => { throw new Error("setpriority: Operation not permitted"); };
+require(${JSON.stringify(builtHost)});`,
+      );
+    }
+    const tick = vi.fn();
+    const poller = loadUsage({
+      entry,
+      tick,
+      settings: {
+        data: root,
+        home: root,
+        app: root,
+        tempDir: root,
+        executableDirs: [],
+      },
+    });
+    try {
+      poller.module.start();
+      await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"));
+      await vi.waitFor(() =>
+        expect(tick).toHaveBeenCalledWith({
+          type: "tick",
+          poll: true,
+          prune: true,
+        }),
+      );
+      if (inheritedNice === undefined)
+        expect(getPriority(poller.pid()!)).toBe(Math.max(10, getPriority(0)));
+      await poller.quiesce(randomUUID());
+    } finally {
+      await poller.module.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+    expect(poller.pid()).toBeNull();
+  },
+);
 
 it("reaps a stalled poller before releasing the account reservation", async () => {
   const root = await mkdtemp(join(tmpdir(), "usage-cancel-"));

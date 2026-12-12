@@ -1,6 +1,7 @@
 # Usage polling and history
 
-`host.ts` runs as a supervised `ProcessModule` child, at nice 10. It owns the
+`host.ts` runs as a supervised `ProcessModule` child, at nice 10 or at its
+inherited niceness when that is higher. It owns the
 minute maintenance clock and Codex app-server sessions, JSON parsing and the
 10-second network timeout. The kernel brokers connected account launch targets,
 managed-runtime leases, numeric observations and cached snapshots. It does not
