@@ -298,10 +298,32 @@ Apple Developer ID certificate chain and Team ID of every Mach-O, and the
 runtime version in a temporary empty HOME.
 Version directories are immutable while the app runs. Each has a receipt,
 and atomic `state.json` updates select the active and previous installations.
-Startup verifies installed files against their receipts and tries to repair
-the same version if validation fails. A verified previous version remains
-available for recovery. A version probe has 45 seconds. A timeout leaves the
-version in place for a retry.
+The supervised managed-runtimes process owns downloads, SHA-256, zstd/tar,
+Apple signature verification, version probes and the six-hour check. It runs at
+nice 10 in its own POSIX group. Version probes inherit that group, so stopping
+the updater also reaps its probes. The kernel only mirrors typed status and
+detection and holds leases. Child failure leaves published runtimes and active
+leases usable and reports updates unavailable; the supervisor restarts within
+its budget. Check now can restart an updater whose budget was exhausted.
+
+Startup checks current first: a saved receipt must match each file's size,
+device, inode, modification/change times and read-only mode, with no links or
+extra files. The entrypoint also passes the pinned Apple signature check before
+publication. Legacy receipts without file identities require one full check.
+Full hashing, signature checks for every Mach-O and probes run afterwards;
+previous and staged versions are validated lazily. Failed integrity checks
+withdraw that version, publish a fully verified previous version before network
+repair, then repair the same version. Pinned files stay in place until their
+leases are released. A version probe has 45 seconds. A timeout preserves an
+already published runtime and retries after 30 seconds, two minutes and ten
+minutes, with no further automatic retries until the next regular/manual check.
+
+The managed process starts before the startup checklist. Detection waits up to
+1.5 seconds for its first publication, and later detection changes refresh the
+checklist. Lease acquisition/release updates internal retention without pushing
+install status to the renderer. Artifact downloads allow slow transfers while
+aborting after 30 seconds without response headers or another body chunk;
+one ranged resume is allowed. Catalog requests keep their separate time caps.
 
 The first run installs in the background and can continue once at least one
 runtime is ready and both install attempts have finished. Later checks run

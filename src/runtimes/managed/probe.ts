@@ -57,6 +57,7 @@ export async function probeRuntime(
           ...manifest.disableSelfUpdate.env,
         },
         timeout: 45_000,
+        group: "inherit",
       },
     );
     if (result.code !== 0 || manifest.probe.parse(result.output) !== expected) {

@@ -16,6 +16,12 @@ export function fixtureReleases(
   latest: (id: RuntimeId) => Promise<string>,
   fetch: Fetch = async () => new Response(fixtureBinary),
   probe = async () => {},
+  options: {
+    retryDelaysMs?: number[];
+    retained?: (id: RuntimeId) => string[];
+    startupKeep?: (id: RuntimeId) => string[];
+    canRetire?: (id: RuntimeId, version: string) => Promise<boolean>;
+  } = {},
 ) {
   const manifests = runtimeManifests(fetch);
   for (const id of ["claude", "codex"] as const) {
@@ -40,6 +46,7 @@ export function fixtureReleases(
     });
   }
   return managedRuntimes(data, fetch, {
+    ...options,
     manifests,
     verification: {
       // A hold file keeps verification busy so a test can see the switching state.

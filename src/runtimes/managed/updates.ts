@@ -1,4 +1,5 @@
-import { lstat, readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { lstat, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Detection, RuntimeId } from "../../shared/runtimes";
 import { runtimeId } from "../../shared/runtimes";
@@ -7,12 +8,19 @@ import type {
   RuntimeInstalls,
   RuntimeUpdateAction,
 } from "../../shared/runtime-updates";
-import type { Fetch } from "./catalog";
+import { releaseUrl, type Fetch } from "./catalog";
 import { installRuntime, runtimeVerification } from "./install";
-import { runtimeManifests } from "./manifest";
+import { runtimeManifests, type RuntimeBinaryManifest } from "./manifest";
 import { RuntimeProbeTimeout } from "./probe";
 import { runtimeStore, type StoreState } from "./store";
-import { receiptSchema, tool, verifyTree, type Receipt } from "./verify";
+import {
+  receiptSchema,
+  receiptFiles,
+  tool,
+  verifyReceipt,
+  verifyTree,
+  type Receipt,
+} from "./verify";
 
 const checkInterval = 6 * 60 * 60_000;
 
@@ -34,6 +42,17 @@ export function managedRuntimes(
   {
     manifests = runtimeManifests(fetch, join(data, "runtimes", "catalog")),
     verification = runtimeVerification,
+    retryDelaysMs = [30_000, 120_000, 600_000],
+    retained = (): string[] => [],
+    startupKeep = (): string[] => [],
+    canRetire = async () => true,
+  }: {
+    manifests?: Record<RuntimeId, RuntimeBinaryManifest>;
+    verification?: typeof runtimeVerification;
+    retryDelaysMs?: number[];
+    retained?: (id: RuntimeId) => string[];
+    startupKeep?: (id: RuntimeId) => string[];
+    canRetire?: (id: RuntimeId, version: string) => Promise<boolean>;
   } = {},
 ) {
   const listeners = new Set<() => void>();
@@ -67,6 +86,11 @@ export function managedRuntimes(
     const receipts = new Map<string, Receipt>();
     let operation: Promise<void> | undefined;
     let prepared = false;
+    let published = false;
+    let repairVersion: string | undefined;
+    let retry: NodeJS.Timeout | undefined;
+    let retryIndex = 0;
+    let timedOut = false;
     let lastProgress = 0;
     const targetPromise = architecture.then(
       (arch) =>
@@ -79,14 +103,19 @@ export function managedRuntimes(
       target ? runtimeStore(data, id, target) : undefined,
     );
 
-    async function verify(version: string, probe: boolean) {
+    async function verify(version: string, probe: boolean, fast = false) {
       const store = (await storePromise)!;
       const root = store.versionPath(version);
       if (!(await lstat(root)).isDirectory())
         throw new Error("Runtime version directory is unavailable.");
       const path = join(root, "install.json");
       const file = await lstat(path);
-      if (!file.isFile() || file.size > 128 * 1024)
+      if (
+        !file.isFile() ||
+        file.nlink !== 1 ||
+        (file.mode & 0o777) !== 0o444 ||
+        file.size > 256 * 1024
+      )
         throw new Error("Runtime receipt is invalid.");
       const receipt = receiptSchema.parse(
         JSON.parse(await readFile(path, "utf8")),
@@ -101,6 +130,12 @@ export function managedRuntimes(
         throw new Error(
           "Runtime receipt does not match the requested install.",
         );
+      releaseUrl(receipt.source, manifest.source.allowedHosts);
+      if (fast) {
+        await verifyReceipt(root, manifest, receipt, verification.checkTeam);
+        receipts.set(version, receipt);
+        return receipt;
+      }
       const { files, signed } = await verifyTree(
         root,
         manifest,
@@ -108,7 +143,16 @@ export function managedRuntimes(
         target,
         verification.checkTeam,
       );
-      if (JSON.stringify(files) !== JSON.stringify(receipt.files))
+      if (
+        JSON.stringify(files) !==
+        JSON.stringify(
+          receipt.files.map(({ path, sha256, size }) => ({
+            path,
+            sha256,
+            size,
+          })),
+        )
+      )
         throw new Error("Runtime files differ from the verified receipt.");
       for (const entry of files) {
         if (
@@ -120,9 +164,30 @@ export function managedRuntimes(
           );
         }
       }
-      if (probe) await verification.probe(root, manifest, version);
-      receipts.set(version, receipt);
-      return receipt;
+      if (probe) {
+        try {
+          await verification.probe(root, manifest, version);
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) timedOut = true;
+          throw error;
+        }
+      }
+      const refreshed = {
+        ...receipt,
+        files: await receiptFiles(root, files, signed),
+      };
+      const temp = join(root, "..", "..", `receipt-${randomUUID()}.tmp`);
+      try {
+        await writeFile(temp, JSON.stringify(refreshed), {
+          mode: 0o444,
+          flag: "wx",
+        });
+        await rename(temp, path);
+      } finally {
+        await rm(temp, { force: true });
+      }
+      receipts.set(version, refreshed);
+      return refreshed;
     }
 
     async function publish(next: StoreState) {
@@ -144,11 +209,15 @@ export function managedRuntimes(
         next.previous && receipts.has(next.previous)
           ? { version: next.previous }
           : undefined;
-      status.phase = current ? "ready" : "missing";
+      status.phase = current
+        ? "ready"
+        : next.repairVersion
+          ? "repairing"
+          : "missing";
       status.rolledBack = !!(
         current &&
-        status.previous &&
-        older(current.version, status.previous.version)
+        ((next.repairVersion && older(current.version, next.repairVersion)) ||
+          (status.previous && older(current.version, status.previous.version)))
       );
       status.newerThanTested = current
         ? older(manifest.versionRange.testedUpTo, current.version)
@@ -158,6 +227,7 @@ export function managedRuntimes(
           total + receipt.files.reduce((sum, file) => sum + file.size, 0),
         0,
       );
+      published = true;
       changed();
     }
 
@@ -201,67 +271,190 @@ export function managedRuntimes(
       await work;
     }
 
+    async function invalidate(version: string) {
+      receipts.delete(version);
+      // A pinned path must survive a host restart until its turn releases it.
+      if (retained(id).includes(version) || !(await canRetire(id, version)))
+        return false;
+      await (await storePromise)!.moveBroken(version);
+      return true;
+    }
+
+    async function recover(version: string) {
+      prepared = true;
+      repairVersion = version;
+      receipts.delete(version);
+      status.phase = "repairing";
+      status.current = undefined;
+      published = true;
+      changed();
+      let previous = state.previous;
+      if (previous === version) previous = undefined;
+      state = {
+        ...state,
+        current: undefined,
+        previous: undefined,
+        repairVersion: version,
+      };
+      if (previous) {
+        try {
+          await verify(previous, true);
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) {
+            timedOut = true;
+            state.previous = previous;
+          } else await invalidate(previous);
+          previous = undefined;
+        }
+      }
+      await publish({ ...state, current: previous });
+      status.rolledBack = !!previous;
+      status.error = "The current version is being repaired.";
+      changed();
+      await invalidate(version);
+    }
+
     async function prepare() {
       const store = await storePromise;
       if (!store)
         throw new Error("AgentOS has no managed runtime for this platform.");
       await store.prepare();
       state = await store.read();
+      repairVersion = state.repairVersion;
       status.setupRequired = !state.current && !state.previous;
       status.lastCheckedAt = state.lastCheckedAt;
       status.latestVersion = state.availableVersion;
-      if (state.previous) {
+      const current = state.current;
+      if (current) {
+        try {
+          try {
+            await verify(current, false, true);
+          } catch {
+            await verify(current, false);
+          }
+        } catch {
+          await recover(current);
+        }
+      } else if (state.previous) {
+        await verify(state.previous, true);
+        state = { ...state, current: state.previous, previous: undefined };
+      }
+      prepared = true;
+      await publish(state);
+      // Previous/staged versions stay on disk but do not delay current publication.
+      await store.sweep(
+        new Set([
+          ...[
+            state.current,
+            state.previous,
+            state.availableVersion,
+            state.repairVersion,
+          ].filter((v): v is string => !!v),
+          ...retained(id),
+          ...startupKeep(id),
+        ]),
+      );
+    }
+
+    async function maintain() {
+      if (!state.current && state.previous) {
+        const previous = state.previous;
+        try {
+          await verify(previous, true);
+          await publish({ ...state, current: previous, previous: undefined });
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) {
+            timedOut = true;
+            throw error;
+          }
+          await invalidate(previous);
+          state = { ...state, previous: undefined };
+        }
+      }
+      const current = state.current;
+      if (current) {
+        try {
+          await verify(current, true);
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) {
+            timedOut = true;
+            throw error;
+          }
+          await recover(current);
+        }
+      }
+      if (closed) return;
+      if (repairVersion) {
+        const version = repairVersion;
+        if (!(await invalidate(version))) {
+          status.error =
+            "Runtime repair is waiting for its active turns to finish.";
+          changed();
+          return;
+        }
+        try {
+          await stage(version);
+          const previous = state.current;
+          repairVersion = undefined;
+          status.error = undefined;
+          status.update = undefined;
+          await publish({
+            ...state,
+            current: version,
+            previous,
+            repairVersion: undefined,
+          });
+        } catch (error) {
+          if (error instanceof RuntimeProbeTimeout) timedOut = true;
+          status.error =
+            "The current version could not be repaired. Retry the check.";
+          status.update = {
+            version,
+            phase: timedOut ? "retry" : "failed",
+            error: status.error,
+          };
+          changed();
+          if (!state.current) throw error;
+        }
+      }
+      if (state.previous && !receipts.has(state.previous)) {
         try {
           await verify(state.previous, true);
         } catch (error) {
-          if (error instanceof RuntimeProbeTimeout) throw error;
-          receipts.delete(state.previous);
-          await store.moveBroken(state.previous);
-          state.previous = undefined;
-        }
-      }
-      if (state.current) {
-        try {
-          await verify(state.current, true);
-        } catch (error) {
-          if (error instanceof RuntimeProbeTimeout) throw error;
-          status.phase = "repairing";
-          status.current = undefined;
-          changed();
-          receipts.delete(state.current);
-          await store.moveBroken(state.current);
-          try {
-            await stage(state.current);
-          } catch (error) {
-            if (error instanceof RuntimeProbeTimeout) throw error;
-            status.error = "The current version could not be repaired.";
-            state.current = state.previous;
-            state.previous = undefined;
+          if (error instanceof RuntimeProbeTimeout) timedOut = true;
+          else {
+            await invalidate(state.previous);
+            state = { ...state, previous: undefined };
           }
         }
+        await publish(state);
       }
-      if (state.availableVersion && !receipts.has(state.availableVersion)) {
+      const staged = state.availableVersion;
+      if (
+        staged &&
+        staged !== state.current &&
+        staged !== state.previous &&
+        !receipts.has(staged)
+      ) {
         try {
-          await verify(state.availableVersion, true);
+          await verify(staged, true);
+          status.update = { version: staged, phase: "ready" };
+          changed();
         } catch (error) {
-          if (error instanceof RuntimeProbeTimeout) throw error;
-          await store.moveBroken(state.availableVersion);
+          if (error instanceof RuntimeProbeTimeout) {
+            timedOut = true;
+            throw error;
+          }
+          await invalidate(staged);
         }
       }
-      await store.sweep(new Set(receipts.keys()));
-      status.update =
-        state.availableVersion &&
-        state.availableVersion !== state.current &&
-        receipts.has(state.availableVersion)
-          ? { version: state.availableVersion, phase: "ready" }
-          : undefined;
-      await publish(state);
-      prepared = true;
     }
 
     async function check() {
       if (!prepared) await prepare();
       if (closed) return;
+      await maintain();
+      if (closed || repairVersion) return;
       if (!state.current) {
         status.phase = "installing";
         changed();
@@ -305,6 +498,7 @@ export function managedRuntimes(
           await publish(state);
         }
       } catch (error) {
+        if (error instanceof RuntimeProbeTimeout) timedOut = true;
         status.update = {
           version,
           phase: error instanceof RuntimeProbeTimeout ? "retry" : "failed",
@@ -325,7 +519,7 @@ export function managedRuntimes(
           : status.update?.phase === "ready"
             ? status.update.version
             : undefined;
-      if (!version || !receipts.has(version)) return;
+      if (!version) return;
       status.waiting = { version };
       changed();
       try {
@@ -345,6 +539,9 @@ export function managedRuntimes(
 
     function run(action: RuntimeUpdateAction["type"]) {
       if (closed || operation) return operation;
+      clearTimeout(retry);
+      retry = undefined;
+      timedOut = false;
       status.checking = action === "check-updates" || action === "install";
       if (status.checking) status.error = undefined;
       changed();
@@ -355,6 +552,7 @@ export function managedRuntimes(
       );
       operation = work
         .catch((error: unknown) => {
+          if (error instanceof RuntimeProbeTimeout) timedOut = true;
           status.error =
             error instanceof Error
               ? error.message
@@ -366,6 +564,11 @@ export function managedRuntimes(
           operation = undefined;
           status.checking = false;
           changed();
+          if (timedOut && retryIndex < retryDelaysMs.length && !closed) {
+            retry = setTimeout(() => {
+              void run("check-updates");
+            }, retryDelaysMs[retryIndex++]).unref();
+          } else if (!timedOut) retryIndex = 0;
         });
       return operation;
     }
@@ -378,13 +581,22 @@ export function managedRuntimes(
 
     return {
       status,
+      initialized: () => published || status.phase === "error",
+      stop: () => clearTimeout(retry),
+      settled: () => operation,
+      retentionChanged() {
+        if (repairVersion && !retained(id).includes(repairVersion)) {
+          void (operation ?? Promise.resolve()).then(() =>
+            run("check-updates"),
+          );
+        }
+      },
       detect,
       run,
       resolve() {
         const detection = detect();
         if (!detection) return;
         status.activeTurns++;
-        changed();
         let released = false;
         return {
           ...detection,
@@ -392,7 +604,6 @@ export function managedRuntimes(
             if (released) return;
             released = true;
             status.activeTurns--;
-            changed();
           },
         };
       },
@@ -412,6 +623,10 @@ export function managedRuntimes(
     detect: async (id: RuntimeId) => entries[id].detect(),
     resolve: (id: RuntimeId) => entries[id].resolve(),
     action,
+    initialized: (id: RuntimeId) => entries[id].initialized(),
+    retentionChanged: () => {
+      for (const entry of Object.values(entries)) entry.retentionChanged();
+    },
     onChanged(listener: () => void) {
       listeners.add(listener);
       return () => {
@@ -419,6 +634,7 @@ export function managedRuntimes(
       };
     },
     start() {
+      if (interval || closed) return;
       action({ type: "check-updates" });
       interval = setInterval(
         () => action({ type: "check-updates" }),
@@ -428,6 +644,10 @@ export function managedRuntimes(
     stop() {
       closed = true;
       clearInterval(interval);
+      for (const entry of Object.values(entries)) entry.stop();
+      return Promise.all(
+        Object.values(entries).map((entry) => entry.settled()),
+      ).then(() => undefined);
     },
   };
 }

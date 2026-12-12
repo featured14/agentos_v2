@@ -16,6 +16,7 @@ await build({
     "src/preload/index.ts",
     "src/agent/host.ts",
     "src/scheduler/host.ts",
+    "src/runtimes/managed/host.ts",
     "src/agent/workload.ts",
     "src/agent/burn.ts",
   ],

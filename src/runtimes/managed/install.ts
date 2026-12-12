@@ -15,6 +15,7 @@ import type { RuntimeBinaryManifest } from "./manifest";
 import { probeRuntime } from "./probe";
 import {
   quarantined,
+  receiptFiles,
   tool,
   verifyArtifact,
   verifyTeam,
@@ -23,6 +24,7 @@ import {
 } from "./verify";
 
 type Progress = (phase: "downloading" | "verifying", progress?: number) => void;
+export const downloadIdleMs = 30_000;
 
 function limitBytes(limit: number, progress?: (bytes: number) => void) {
   let total = 0;
@@ -41,12 +43,21 @@ async function* responseChunks(body: NonNullable<Response["body"]>) {
   const reader = body.getReader();
   try {
     for (;;) {
-      const { done, value } = await reader.read();
+      let timer: NodeJS.Timeout | undefined;
+      const { done, value } = await Promise.race([
+        reader.read(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("Runtime download stalled.")),
+            downloadIdleMs,
+          );
+        }),
+      ]).finally(() => clearTimeout(timer));
       if (done) return;
       yield value;
     }
   } finally {
-    await reader.cancel();
+    void reader.cancel().catch(() => undefined);
   }
 }
 
@@ -65,9 +76,15 @@ async function download(
       () => 0,
     );
     if (offset === size) return;
+    const controller = new AbortController();
+    const headerTimer = setTimeout(
+      () => controller.abort(new Error("Runtime download stalled.")),
+      downloadIdleMs,
+    );
     const response = await fetchRelease(fetch, hosts, release.url, {
       headers: offset ? { Range: `bytes=${offset}-` } : {},
-    });
+      signal: controller.signal,
+    }).finally(() => clearTimeout(headerTimer));
     const resume = response.status === 206;
     if (
       !response.body ||
@@ -93,6 +110,7 @@ async function download(
         }),
       );
     } catch (error) {
+      controller.abort();
       if (attempt === 1) throw error;
       continue;
     }
@@ -227,7 +245,7 @@ export async function installRuntime(
       teamId: manifest.verify.appleTeamId,
       verifiedAt: new Date().toISOString(),
       quarantined: quarantine,
-      files,
+      files: await receiptFiles(root, files, signed),
     };
     await writeFile(join(root, "install.json"), JSON.stringify(receipt), {
       mode: 0o444,
