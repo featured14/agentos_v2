@@ -169,6 +169,18 @@ test.describe("notifications UI", coverage, () => {
           },
         });
       }
+      // The message chime now shares the player and sets a type too; its
+      // 660 Hz and 880 Hz tones are subtracted again so only other sounds count.
+      const original = AudioParam.prototype.setValueAtTime;
+      AudioParam.prototype.setValueAtTime = function (
+        this: AudioParam,
+        value: number,
+        time: number,
+      ) {
+        if (value === 660 || value === 880)
+          w.__oscillators = (w.__oscillators ?? 0) - 1;
+        return original.call(this, value, time);
+      };
       const Original = window.Notification;
       window.Notification = new Proxy(Original, {
         construct(target, args) {
