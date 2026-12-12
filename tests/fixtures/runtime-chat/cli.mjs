@@ -123,6 +123,16 @@ if (claude) {
   flag("--settings", '{"sandbox":{"enabled":false},"autoMemoryEnabled":false}');
   if (prompt === "resume") assert.deepEqual(args.slice(-2), ["--resume", id]);
   send({ type: "system", subtype: "init", session_id: id });
+  if (prompt === "check quota") {
+    send({
+      type: "rate_limit_event",
+      rate_limit_info: { rateLimitType: "five_hour", utilization: 0.25 },
+    });
+    send({
+      type: "rate_limit_event",
+      rate_limit_info: { rateLimitType: "unsupported" },
+    });
+  }
 } else {
   assert.equal(args[0], "exec");
   flag("--json");

@@ -104,8 +104,17 @@ test(
       try {
         const insert = db.prepare(`
           INSERT INTO usage_quota (account, window, bucket, at, used, resets, rejected)
-          VALUES (?, 'sevenDay', ?, ?, ?, ?, 0)
+          VALUES (?, ?, ?, ?, ?, ?, 0)
         `);
+        const staleAt = now - 3 * 60 * 60_000;
+        insert.run(
+          claudeId,
+          "fiveHour",
+          Math.floor(staleAt / 300_000),
+          staleAt,
+          0.5,
+          now + 60 * 60_000,
+        );
         for (const [offset, used] of [
           [15, 0.3],
           [10, 0.6],
@@ -114,6 +123,7 @@ test(
           const at = now - offset * 60_000;
           insert.run(
             claudeId,
+            "sevenDay",
             Math.floor(at / 300_000),
             at,
             used,
@@ -148,7 +158,10 @@ test(
       await expect(updates).toBeHidden();
       await usage.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(
-        page.getByRole("button", { name: "My Writing Account", exact: true }),
+        page.getByRole("button", {
+          name: "Claude · My Writing Account",
+          exact: true,
+        }),
       ).toContainText("14%");
       await sidebar
         .getByRole("button", { name: "Control Center", exact: true })
@@ -167,7 +180,10 @@ test(
         ),
       );
       await expect(pill).toContainText("∞");
-      await expect(pill.locator("span[style*='height:']")).toHaveCount(3);
+      await expect(pill).toHaveAccessibleDescription(
+        "Claude · My Writing Account, Codex · Engineering Seat",
+      );
+      await expect(pill.locator("span[style*='height:']")).toHaveCount(4);
       await pill.hover();
       await expect(card).toBeVisible();
       await card.getByRole("heading", { name: /Usage/ }).hover();
@@ -180,21 +196,36 @@ test(
       await capture("hover-card");
 
       const meter = card.getByRole("button", {
-        name: /Engineering Seat Week, no reported usage limit/,
+        name: /Codex · Engineering Seat Week, no reported usage limit/,
       });
       await meter.focus();
-      await expect(
-        page.getByRole("dialog", { name: "Engineering Seat Week details" }),
-      ).toContainText("No reported usage limit.");
+      const codexDetail = page.getByRole("dialog", {
+        name: "Codex · Engineering Seat Week details",
+      });
+      await expect(codexDetail).toContainText("No limits reported by Codex");
+      await expect(codexDetail).toContainText("Polled from Codex every 5 min");
+      await expect(codexDetail).toContainText("Last read attempt");
+      await card
+        .getByRole("button", {
+          name: /Claude · My Writing Account 5h, 50% left/,
+        })
+        .focus();
+      const staleDetail = page.getByRole("dialog", {
+        name: "Claude · My Writing Account 5h details",
+      });
+      await expect(staleDetail).toContainText("Last known reading.");
+      await expect(staleDetail).toContainText("Stale: no reading for 3 h");
       const claudeMeter = card.getByRole("button", {
-        name: /My Writing Account Week, 14% left/,
+        name: /Claude · My Writing Account Week, 14% left/,
       });
       await claudeMeter.focus();
       const detail = page.getByRole("dialog", {
-        name: "My Writing Account Week details",
+        name: "Claude · My Writing Account Week details",
       });
       await expect(detail).toContainText("Resets in");
       await expect(detail).toContainText(/0[.,]03/);
+      await expect(detail).toContainText("From Claude turns run in AgentOS");
+      await expect(detail).toContainText(claudeId);
       await capture("details");
       await page.keyboard.press("Escape");
       await expect(detail).toBeHidden();
@@ -203,18 +234,18 @@ test(
 
       await expect(usageLink).toHaveAttribute("aria-current", "page");
       const codex = usage.getByRole("button", {
-        name: "Engineering Seat",
+        name: "Codex · Engineering Seat",
         exact: true,
       });
       const claude = usage.getByRole("button", {
-        name: "My Writing Account",
+        name: "Claude · My Writing Account",
         exact: true,
       });
       const rows = usage.getByRole("button", { expanded: false });
       await expect(rows).toHaveCount(2);
       await expect(rows).toContainText([
-        "My Writing Account",
-        "Engineering Seat",
+        "Claude · My Writing Account",
+        "Codex · Engineering Seat",
       ]);
       await expect(codex).toContainText("∞");
       await expect(claude).not.toContainText("∞");
@@ -225,24 +256,54 @@ test(
       await expect(
         page.getByRole("img", { name: "Week · % left over the last 7 days" }),
       ).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: "Engineering Seat history" }),
-      ).toBeVisible();
-      await expect(
-        page.getByRole("region", { name: "My Writing Account history" }),
-      ).toContainText("Tokens and estimated cost");
+      const codexHistory = page.getByRole("region", {
+        name: "Codex · Engineering Seat history",
+      });
+      await expect(codexHistory).toContainText("Polled from Codex every 5 min");
+      await expect(codexHistory).toContainText("No limits reported by Codex");
+      const claudeHistory = page.getByRole("region", {
+        name: "Claude · My Writing Account history",
+      });
+      await expect(claudeHistory).toContainText("Tokens and estimated cost");
+      await expect(claudeHistory).toContainText(
+        "From Claude turns run in AgentOS",
+      );
+      await expect(claudeHistory).toContainText("Stale: no reading for 3 h");
       await capture("system");
 
       await updatesLink.click();
       await expect(updates).toBeVisible();
+      await sidebar
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
+      const settings = page.getByRole("region", { name: "Claude Code" });
+      await settings
+        .getByRole("button", { name: "Actions for My Writing Account" })
+        .click();
+      await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+      const newLabel = settings.getByRole("textbox", {
+        name: "New account label",
+      });
+      await expect(newLabel).toHaveValue("My Writing Account");
+      await newLabel.fill("Personal");
+      await settings
+        .getByRole("button", { name: "Save name", exact: true })
+        .click();
+      await expect(
+        settings.getByRole("button", { name: "Actions for Personal" }),
+      ).toBeVisible();
+
       await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
       await expect(pill).toBeVisible();
       await pill.hover();
-      await expect(card).toContainText("Engineering Seat");
+      await expect(card).toContainText("Codex · Engineering Seat");
+      await expect(card).toContainText("Claude · Personal");
       await capture("collapsed");
       await card.getByRole("button", { name: "Open Usage" }).click();
       await expect(usageLink).toHaveAttribute("aria-current", "page");
-      await expect(usage).toBeVisible();
+      await expect(
+        usage.getByRole("button", { name: "Claude · Personal", exact: true }),
+      ).toContainText("14%");
     } finally {
       await app.close();
       await rm(directory, { recursive: true, force: true });

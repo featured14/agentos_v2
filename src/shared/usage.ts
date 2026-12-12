@@ -1,6 +1,8 @@
 import { z } from "zod";
+import type { RuntimeId } from "./runtimes";
 
 export const usageInterval = 5 * 60_000;
+export const usageMaxAge = 60 * 60_000;
 export const windows = ["fiveHour", "sevenDay"] as const;
 export type UsageWindow = (typeof windows)[number];
 export const quota = z.strictObject({
@@ -17,9 +19,15 @@ export const turnUsage = z.strictObject({
   cost: z.number().nonnegative().nullable(),
 });
 export type TurnUsage = z.infer<typeof turnUsage>;
+const claudeUsageAttempt = z.strictObject({
+  at: z.number().int().nonnegative().max(8_640_000_000_000_000),
+  hasReading: z.boolean(),
+});
+export type ClaudeUsageAttempt = z.infer<typeof claudeUsageAttempt>;
 export const turnTelemetry = z.strictObject({
   totals: turnUsage.optional(),
   readings: z.array(quota).max(2),
+  claudeAttempt: claudeUsageAttempt.optional(),
 });
 export type TurnTelemetry = z.infer<typeof turnTelemetry>;
 export const dailyUsage = turnUsage.extend({
@@ -33,14 +41,18 @@ export const usageHistory = z.strictObject({
   days: z.array(dailyUsage.extend({ account: z.string() })),
 });
 export type UsageHistory = z.infer<typeof usageHistory>;
+export type UsageReadAttempt = { at: number; error?: string };
 export type UsageSnapshot = UsageHistory & {
   unlimitedAccounts: string[];
+  unlimitedReadAt: Record<string, number>;
+  attempts: Record<string, UsageReadAttempt>;
   geminiAvailable: boolean;
 };
 export const geminiUsageId = "gemini";
 export type UsageAccount = {
   id: string;
   name: string;
+  source: RuntimeId | typeof geminiUsageId;
   unlimited: boolean;
 };
 
@@ -54,7 +66,7 @@ export function quotaView(
   const left = reading.rejected ? 0 : (1 - reading.used) * 100;
   const text = `${Math.round(left)}%`;
   if (
-    now - reading.at >= 60 * 60_000 ||
+    now - reading.at >= usageMaxAge ||
     (reading.resets !== null && reading.resets <= now)
   )
     return { text, left, severity: "stale" };

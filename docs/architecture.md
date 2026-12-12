@@ -303,6 +303,8 @@ small amount of Claude quota. A catalog failure is shown explicitly. A refresh
 failure preserves any previous catalog for a still-verified account. There is
 no static fallback for these runtimes. Sign-out deletes local credentials and
 does not revoke the authorization on the provider's website.
+Settings → Accounts can rename a connected profile. The label is stored on the
+same account ID used by credentials, agent bindings and Usage history.
 
 The shell only offers verified accounts for a detected runtime. Activation
 checks the explicit account/model/effort binding again at save time.
@@ -319,24 +321,29 @@ Usage pill. The pill and Usage section read the same account history through the
 authorized shell IPC.
 Quota reads carry numeric metadata only. Claude reports subscription windows
 during turns. Codex uses the connected profile’s app-server quota call.
-Usage lists connected accounts by their configured names. Personal Claude
+Usage lists connected accounts by runtime and configured label. Personal Claude
 accounts come first, followed by personal Codex, Gemini, and the remaining
 accounts. Usage groups a default Claude profile with no reported plan with
 personal Claude accounts. Default profiles come first within each group. Gemini
-has no account settings entry and appears when the local Antigravity CLI
-successfully reports its Gemini quota pool.
+has no account settings entry and appears when the local Antigravity CLI is
+found or stored Gemini readings exist. A failed poll leaves the account visible.
 Codex and Gemini are polled at five-minute intervals while the window is visible.
 Codex quota reads skip accounts with active turns. A completed Codex turn
 triggers a refresh, subject to a one-minute minimum interval.
 A Codex account with a successful quota response explicitly reporting neither
 window displays as unlimited until a later response provides quota readings.
+Bar details and expanded account rows show the source, mapped account ID,
+last reading, and last read attempt. A Claude attempt comes from a rate-limit
+event in an AgentOS turn. Attempts and short, fixed failure reasons are kept
+in memory. A reading becomes stale after one hour or when its reset time passes.
 
 The storage worker retains one quota reading per account and window per five
 minutes for 14 days. It stores reported token counts and provider-reported
 estimated cost alongside the saved turn transaction. Charts aggregate those
-counts over local calendar days. Values absent from a runtime’s response stay
-unknown. v2 can capture a local profile named Claude-RL, but has no Remote Lock
-runner connection to supply that account’s remote readings.
+counts over local calendar days. Quota polls do not add tokens, and v2 counts
+only telemetry saved from its own turns. Values absent from a runtime’s
+response stay unknown. v2 can capture a local profile named Claude-RL, but has no
+Remote Lock runner connection to supply that account’s remote readings.
 
 Chat prompts receive the latest quota snapshot for their attached account.
 Native sessions are bound to their account.

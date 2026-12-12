@@ -84,6 +84,8 @@ it("lists connected account labels in personal-first order and filters totals by
       cost: null,
     })),
     unlimitedAccounts: [work.id, signedOut.id],
+    unlimitedReadAt: {},
+    attempts: {},
     geminiAvailable: false,
   };
   expect(usageAccounts([])).toEqual([]);
@@ -97,18 +99,43 @@ it("lists connected account labels in personal-first order and filters totals by
   ];
   const accounts = usageAccounts(configured, history);
   expect(accounts).toEqual([
-    { id: claude.id, name: "Writing", unlimited: false },
-    { id: otherClaude.id, name: "Research", unlimited: false },
-    { id: personal.id, name: "My Codex", unlimited: false },
-    { id: work.id, name: "Team Tools", unlimited: true },
-    { id: workClaude.id, name: "Studio", unlimited: false },
+    {
+      id: claude.id,
+      name: "Claude · Writing",
+      source: "claude",
+      unlimited: false,
+    },
+    {
+      id: otherClaude.id,
+      name: "Claude · Research",
+      source: "claude",
+      unlimited: false,
+    },
+    {
+      id: personal.id,
+      name: "Codex · My Codex",
+      source: "codex",
+      unlimited: false,
+    },
+    {
+      id: work.id,
+      name: "Codex · Team Tools",
+      source: "codex",
+      unlimited: true,
+    },
+    {
+      id: workClaude.id,
+      name: "Claude · Studio",
+      source: "claude",
+      unlimited: false,
+    },
   ]);
   expect(tokenTotals(accounts, history)).toEqual({ today: 30, week: 30 });
   expect(
     usageAccounts(configured, { ...history, geminiAvailable: true }),
   ).toEqual([
     ...accounts.slice(0, 3),
-    { id: "gemini", name: "Gemini", unlimited: false },
+    { id: "gemini", name: "Gemini", source: "gemini", unlimited: false },
     ...accounts.slice(3),
   ]);
   expect(
@@ -117,6 +144,59 @@ it("lists connected account labels in personal-first order and filters totals by
       geminiAvailable: true,
     }).map(({ id }) => id),
   ).toEqual([personal.id, "gemini", workClaude.id]);
+});
+
+it("maps the personal Claude and Codex, Gemini, and both SponsorUnited accounts once", () => {
+  const personalCodex = {
+    ...configuredAccount,
+    label: "Personal",
+    plan: "plus",
+  };
+  const personalClaude = {
+    ...configuredAccount,
+    id: randomUUID(),
+    label: "Personal",
+    runtime: "claude" as const,
+  };
+  const sponsorClaude = {
+    ...personalClaude,
+    id: randomUUID(),
+    label: "SponsorUnited",
+    isDefault: false,
+  };
+  const sponsorCodex = {
+    ...personalCodex,
+    id: randomUUID(),
+    label: "SponsorUnited",
+    plan: "business",
+    isDefault: false,
+  };
+  const accounts = usageAccounts(
+    [sponsorClaude, sponsorCodex, personalCodex, personalClaude],
+    {
+      readings: [],
+      days: [],
+      totals: [],
+      unlimitedAccounts: [sponsorCodex.id],
+      unlimitedReadAt: { [sponsorCodex.id]: now },
+      attempts: {},
+      geminiAvailable: true,
+    },
+  );
+  expect(
+    accounts.map(({ id, name, source, unlimited }) => [
+      id,
+      name,
+      source,
+      unlimited,
+    ]),
+  ).toEqual([
+    [personalClaude.id, "Claude · Personal", "claude", false],
+    [personalCodex.id, "Codex · Personal", "codex", false],
+    ["gemini", "Gemini", "gemini", false],
+    [sponsorClaude.id, "Claude · SponsorUnited", "claude", false],
+    [sponsorCodex.id, "Codex · SponsorUnited", "codex", true],
+  ]);
 });
 
 describe("usage sources", () => {
@@ -294,7 +374,7 @@ it("keeps Codex quota reads and turns on the same account apart", async () => {
   }
 });
 
-it("keeps Codex unlimited after failed or unparseable polls until windows return", async () => {
+it("records sanitized poll failures by account and clears them after a usable reading", async () => {
   const account = configuredAccount;
   const state: RuntimeState = {
     accounts: [account],
@@ -309,13 +389,17 @@ it("keeps Codex unlimited after failed or unparseable polls until windows return
       readCodexUsage: vi
         .fn()
         .mockResolvedValueOnce("unlimited")
-        .mockRejectedValueOnce(new Error("quota request failed"))
+        .mockRejectedValueOnce(
+          new Error("CLI output containing private details"),
+        )
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([base]),
       readGeminiUsage: vi
         .fn()
         .mockResolvedValueOnce([base])
-        .mockResolvedValueOnce(undefined),
+        .mockRejectedValueOnce(new Error("Unexpected CLI output"))
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce([base]),
       detect: vi.fn(),
       signIn: vi.fn(),
       check: vi.fn(),
@@ -335,31 +419,93 @@ it("keeps Codex unlimited after failed or unparseable polls until windows return
   try {
     expect(await usage.read()).toMatchObject({
       unlimitedAccounts: [account.id],
+      unlimitedReadAt: { [account.id]: now },
+      attempts: { [account.id]: { at: now }, gemini: { at: now } },
       geminiAvailable: true,
     });
     expect(observeUsage.mock.calls).toEqual([
       [{ account: "gemini", readings: [base] }],
     ]);
     clock.mockReturnValue(now + usageInterval);
-    expect(await usage.read()).toMatchObject({
-      unlimitedAccounts: [account.id],
-      geminiAvailable: false,
-      readings: [{ ...base, account: "gemini" }],
-    });
+    expect(await usage.read()).toEqual(
+      expect.objectContaining({
+        unlimitedAccounts: [account.id],
+        unlimitedReadAt: { [account.id]: now },
+        attempts: {
+          [account.id]: {
+            at: now + usageInterval,
+            error: "Codex quota request failed.",
+          },
+          gemini: {
+            at: now + usageInterval,
+            error: "Gemini CLI quota request failed.",
+          },
+        },
+        geminiAvailable: true,
+        readings: [{ ...base, account: "gemini" }],
+      }),
+    );
     clock.mockReturnValue(now + 2 * usageInterval);
     expect(await usage.read()).toMatchObject({
       unlimitedAccounts: [account.id],
+      attempts: {
+        [account.id]: {
+          at: now + 2 * usageInterval,
+          error: "Codex returned no usable quota reading.",
+        },
+        gemini: {
+          at: now + 2 * usageInterval,
+          error: "Gemini CLI was not found.",
+        },
+      },
+      geminiAvailable: true,
     });
     expect(observeUsage).toHaveBeenCalledOnce();
     clock.mockReturnValue(now + 3 * usageInterval);
-    expect(await usage.read()).toMatchObject({ unlimitedAccounts: [] });
-    expect(observeUsage).toHaveBeenLastCalledWith({
+    expect(await usage.read()).toEqual(
+      expect.objectContaining({
+        unlimitedAccounts: [],
+        unlimitedReadAt: {},
+        attempts: {
+          [account.id]: { at: now + 3 * usageInterval },
+          gemini: { at: now + 3 * usageInterval },
+        },
+      }),
+    );
+    expect(observeUsage).toHaveBeenCalledWith({
       account: account.id,
       readings: [base],
     });
   } finally {
     clock.mockRestore();
   }
+});
+
+it("keeps the newest Claude event attempt when turns finish out of order", async () => {
+  const claude = { ...configuredAccount, runtime: "claude" as const };
+  const usage = usageService(
+    { detect: vi.fn(), signIn: vi.fn(), check: vi.fn(), clear: vi.fn() },
+    {
+      observeUsage: vi.fn(),
+      usageHistory: vi.fn(async () => ({ readings: [], days: [], totals: [] })),
+    },
+    async () => ({
+      accounts: [claude],
+      detection: { codex: null, claude: null },
+      checking: [],
+      defaults: {},
+      login: null,
+    }),
+  );
+  usage.recordClaudeAttempt(claude.id, { at: now, hasReading: false });
+  usage.recordClaudeAttempt(claude.id, { at: now - 1, hasReading: true });
+  expect((await usage.read()).attempts).toEqual({
+    [claude.id]: { at: now, error: "Claude reported no usable quota reading." },
+  });
+  usage.recordClaudeAttempt(claude.id, { at: now + 1, hasReading: true });
+  expect((await usage.read()).attempts).toEqual({
+    [claude.id]: { at: now + 1 },
+  });
 });
 
 it("retains the newest five-minute sample per account/window, aggregates turns once and prunes old readings", () => {

@@ -3,6 +3,8 @@ import type { MemoryService } from "../memory/service";
 import type { Runtimes } from "../runtimes/module";
 import type { loadStorage } from "../storage/module";
 import { memoryGrants } from "../shared/memory";
+import type { RuntimeId } from "../shared/runtimes";
+import type { ClaudeUsageAttempt } from "../shared/usage";
 import { agentView, type TaskOp } from "../tasks/tools";
 import type { Scheduler } from "../scheduler/module";
 
@@ -21,6 +23,7 @@ export function agentServices({
   schedule,
   turnInfo,
   beforeCodexTurn,
+  recordClaudeAttempt,
 }: {
   storage: Pick<
     ReturnType<typeof loadStorage>,
@@ -45,13 +48,20 @@ export function agentServices({
   /** The scheduler, for the agent's schedule tools. */
   schedule?: Pick<Scheduler, "tool">;
   beforeCodexTurn?: (agentId: string, accountId: string) => Promise<void>;
+  recordClaudeAttempt?: (
+    accountId: string,
+    attempt: ClaudeUsageAttempt,
+  ) => void;
   /** The agent's running turn, as the kernel knows it: whether it is a
    *  scheduled wake-up decides what its tools may schedule. */
   turnInfo?: (
     agentId: string,
   ) => { chatId: string; turnId: string; runId?: string } | undefined;
 }) {
-  const launched = new Map<string, { turnId: string; account: string }>();
+  const launched = new Map<
+    string,
+    { turnId: string; account: string; runtime: RuntimeId }
+  >();
   return async (agentId: string, request: HostRequest): Promise<unknown> => {
     /** The agent's board, limited to one project; the agent is the actor. */
     async function boardOp(chatId: string, projectId: string, op: TaskOp) {
@@ -267,6 +277,12 @@ export function agentServices({
           ...(request.telemetry &&
             account && { telemetry: { ...request.telemetry, account } }),
         };
+        if (
+          account &&
+          source?.runtime === "claude" &&
+          request.telemetry?.claudeAttempt
+        )
+          recordClaudeAttempt?.(account, request.telemetry.claudeAttempt);
         if (source?.turnId === request.turn.turnId) launched.delete(agentId);
         return request.type === "chat.record"
           ? storage.runtimes.write({ type: "runtime.chat.record", ...turn })
@@ -310,7 +326,11 @@ export function agentServices({
         const readings = await storage.latestUsage(accountId).catch(() => []);
         const active = turnInfo?.(agentId);
         if (active)
-          launched.set(agentId, { turnId: active.turnId, account: accountId });
+          launched.set(agentId, {
+            turnId: active.turnId,
+            account: accountId,
+            runtime,
+          });
         return {
           bin: target.bin,
           env,

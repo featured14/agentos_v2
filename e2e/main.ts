@@ -39,6 +39,7 @@ if (process.platform === "darwin") {
 app.on("web-contents-created", (_event, contents) => {
   contents.setAudioMuted(true);
 });
+const fivePlans = new Map<string, string>();
 startApp(
   join(__dirname, "../out"),
   (options) =>
@@ -80,6 +81,18 @@ startApp(
       // A Claude account is on a personal plan, so it may title chats.
       signIn: async (profile, _bin, login) => {
         login.verifying();
+        // The five-account usage fixture: the third and fourth accounts
+        // added are work (SponsorUnited) seats.
+        if (process.env.AGENTOS_E2E_USAGE === "five") {
+          const plan =
+            fivePlans.size >= 2
+              ? "enterprise"
+              : profile.runtime === "claude"
+                ? "max"
+                : "plus";
+          fivePlans.set(profile.id, plan);
+          return { ...checked, plan };
+        }
         return profile.runtime === "claude"
           ? { ...checked, plan: "max" }
           : checked;
@@ -89,7 +102,9 @@ startApp(
         Promise.resolve({
           ...checked,
           models: undefined,
-          ...(profile.runtime === "claude" && { plan: "max" }),
+          ...(profile.runtime === "claude" &&
+            !fivePlans.size && { plan: "max" }),
+          ...(fivePlans.has(profile.id) && { plan: fivePlans.get(profile.id) }),
         }),
       chatEnvironment: (profile) =>
         Promise.resolve(
@@ -117,6 +132,11 @@ startApp(
             { rateLimits: { primary: null, secondary: null } },
             Date.now(),
           ),
+      }),
+      // Every Codex read fails, with a message that carries a secret.
+      ...(process.env.AGENTOS_E2E_USAGE === "five" && {
+        readCodexUsage: () =>
+          Promise.reject(new Error("401 token sk-SECRET-fixture-1234")),
       }),
       clear: () => Promise.resolve(),
     };

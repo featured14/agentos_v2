@@ -68,6 +68,7 @@ export type RuntimeState = {
 export const runtimeAction = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("detect") }),
   z.strictObject({ type: z.literal("add"), runtime: runtimeId, label }),
+  z.strictObject({ type: z.literal("rename"), id: z.uuid(), label }),
   z.strictObject({ type: z.literal("code") }),
   z.strictObject({ type: z.literal("cancel") }),
   z.strictObject({

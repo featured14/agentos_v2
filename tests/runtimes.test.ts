@@ -126,6 +126,17 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
       models: connected.models,
     });
     expect(await module.eligible(binding)).toBe(true);
+    const rename = runtimeAction.parse({
+      type: "rename",
+      id: work.id,
+      label: "  SponsorUnited  ",
+    });
+    await module.action(rename);
+    expect(await storage.runtimes.list()).toMatchObject({
+      accounts: [{ ...work, label: "SponsorUnited" }],
+    });
+    expect(await module.eligible(binding)).toBe(true);
+    expect(slots.has(work.id)).toBe(true);
     expect(await module.eligible({ ...binding, effort: "max" })).toBe(false);
     expect(await module.eligible({ ...binding, runtime: "codex" })).toBe(false);
     await module.action({ type: "add", runtime: "claude", label: "Personal" });
@@ -170,6 +181,9 @@ it("verifies and isolates multiple accounts, caches models, and never substitute
       plan: "max",
     });
     await module.action({ type: "sign-out", id: work.id });
+    await expect(module.action(rename)).rejects.toThrow(
+      "Connect the account before renaming it.",
+    );
     expect(clear).toHaveBeenCalledWith(
       expect.objectContaining({ id: work.id }),
     );
@@ -327,6 +341,13 @@ it("rejects untrusted credential, path and malformed action inputs", () => {
     { type: "add", runtime: "grok", label: "OK" },
     { type: "add", runtime: "claude", label: " " },
     { type: "remove", id: "../../.codex" },
+    { type: "rename", id: "../../.codex", label: "Personal" },
+    { type: "rename", id: "00000000-0000-4000-8000-000000000001", label: " " },
+    {
+      type: "rename",
+      id: "00000000-0000-4000-8000-000000000001",
+      label: "a".repeat(81),
+    },
     { type: "code", code: "fixture" },
     { type: "detect", path: "/fixture" },
   ])

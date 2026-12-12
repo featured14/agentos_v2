@@ -116,16 +116,17 @@ export function readCodexUsage(bin: string, opts: ProcessOptions) {
     bin,
     ["app-server", ...codexConfig],
     { ...opts, timeout: 10_000 },
-    ({ write, stdout, finish }) => {
+    ({ write, stdout, finish, fail }) => {
       stdout(
         jsonLines((message) => {
           if (message.id === 1) {
-            if (!message.result) return finish([]);
+            if (!message.result) return fail();
             write('{"method":"initialized"}\n');
             write(
               '{"id":2,"method":"account/rateLimits/read","params":{"excludeResetCreditDetails":true}}\n',
             );
           } else if (message.id === 2) {
+            if (!message.result) return fail();
             finish(codexReadings(message.result, Date.now()));
           }
         }),
