@@ -141,7 +141,7 @@ test.describe("settings sounds", coverage, () => {
     app = await launch();
     page = await app.firstWindow();
     await expect(
-      page.getByRole("heading", { name: "Connect a runtime first" }),
+      page.getByRole("heading", { name: "Control Center" }),
     ).toBeVisible();
     miraId = await page.evaluate(async () => {
       const shell = (window as unknown as { shell: Shell }).shell;
