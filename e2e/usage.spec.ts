@@ -249,3 +249,58 @@ test(
     }
   },
 );
+
+test(
+  "shows no fake accounts without connected accounts and keeps Settings working",
+  { tag: ["@renderer"] },
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "agentos-usage-empty-"));
+    const app = await electron.launch({
+      args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
+      env: {
+        ...process.env,
+        AGENTOS_E2E_USER_DATA: directory,
+        AGENTOS_E2E_USAGE: "1",
+      },
+    });
+    try {
+      const page = await app.firstWindow();
+      await expect(
+        page.getByRole("heading", { name: "Control Center" }),
+      ).toBeVisible();
+      const sidebar = page.getByRole("complementary", {
+        name: "AgentOS sidebar",
+      });
+      await sidebar
+        .getByRole("button", { name: "System", exact: true })
+        .click();
+      await page
+        .getByRole("navigation", { name: "System sections" })
+        .getByRole("button", { name: "Usage" })
+        .click();
+      const usage = page.getByRole("region", { name: "Usage", exact: true });
+      await expect(usage).toBeVisible();
+      await expect(usage.getByRole("button", { expanded: false })).toHaveCount(
+        0,
+      );
+      await expect(usage).not.toContainText(
+        /Claude-SU|Codex-SU|Claude-RL|Gemini|∞/,
+      );
+      await sidebar
+        .getByRole("button", { name: "Control Center", exact: true })
+        .click();
+      await expect(
+        sidebar.getByRole("button", { name: /Claude-SU|Codex-SU|Gemini/ }),
+      ).toHaveCount(0);
+      await sidebar
+        .getByRole("button", { name: "Settings", exact: true })
+        .click();
+      await expect(
+        page.getByRole("navigation", { name: "Settings sections" }),
+      ).toBeVisible();
+    } finally {
+      await app.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
