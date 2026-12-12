@@ -104,7 +104,6 @@ startApp(
         if (version === "error") throw new Error("Fixture detection failed");
         return { path, version };
       },
-      // A Claude account is on a personal plan, so it may title chats.
       signIn: async (profile, _bin, login) => {
         login.verifying();
         // The four-account usage fixture: the third and fourth accounts

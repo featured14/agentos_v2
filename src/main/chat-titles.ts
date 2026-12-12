@@ -5,8 +5,8 @@ import { cleanTitle } from "../runtimes/titles";
 
 /**
  * Titles a new chat after its first message, in the background. The chat
- * gets the message's first line (shortened) at once, then a 2 to 4 word
- * title from the small model, unless the user renamed it meanwhile (even to
+ * gets the message's first line (shortened) at once, then a 2 to 3 word
+ * title from the agent's runtime, unless the user renamed it meanwhile (even to
  * the same text). Text the user marked private never leaves: such a message
  * keeps the shortened, redacted title. Failures keep the shortened title.
  */
@@ -22,7 +22,7 @@ export function chatTitler({
     title: string,
     ifTitle: string,
   ): Promise<boolean>;
-  /** A title from the small model, made in the agent's host. */
+  /** A title from the agent's runtime, made in the agent's host. */
   generate(agentId: string, message: string): Promise<string | undefined>;
   changed(agentId: string): void;
 }) {
@@ -40,7 +40,7 @@ export function chatTitler({
       try {
         if (await rename(agentId, chatId, fallback, "")) changed(agentId);
         if (privateSpans(prompt).length || !message) return;
-        // Whatever the model answered is cleaned to two to four words; an
+        // Whatever the model answered is cleaned to two to three words; an
         // answer that looks like it holds a credential is not used.
         const answer = (await generate(agentId, message.trim())) ?? "";
         const cleaned = cleanTitle(answer);

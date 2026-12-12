@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { chatRequest, compactionNote, turnEvent } from "./chat";
+import { runtimeId, selection } from "./runtimes";
 
 export const runSettings = z.strictObject({
   concurrent: z.number().int().min(1).max(16),
@@ -99,8 +100,10 @@ export const agentRequest = z.discriminatedUnion("type", [
   /** A one-shot chat title: the kernel picks the account and hands over its
    *  launch target; the host runs the CLI under Seatbelt and parses it. */
   z.strictObject({
+    ...selection.shape,
     type: z.literal("title"),
     message: z.string().min(1).max(65536),
+    runtime: runtimeId,
     accountId: z.uuid(),
     bin: absolute,
     env: z.record(z.string(), z.string()),

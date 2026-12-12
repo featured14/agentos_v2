@@ -25,8 +25,7 @@ function launch(directory: string) {
   });
 }
 
-/** Mira on a fixture Codex account, and a fixture Claude account for chat
- *  titles (its title model is the fixture CLI, run by the agent host). */
+/** Mira uses the fixture Codex account for turns and titles. */
 async function activate(page: Page) {
   return page.evaluate(async () => {
     const shell = (window as unknown as { shell: Shell }).shell;
@@ -52,7 +51,6 @@ async function activate(page: Page) {
       throw new Error(`Fixture ${runtime} account did not connect`);
     }
     const accountId = await connect("codex", "Work");
-    await connect("claude", "Personal");
     const result = await shell.activate({
       preset: "personal",
       color: "Teal",
@@ -211,13 +209,13 @@ test.describe("chat and project navigation", coverage, () => {
     }
   });
 
-  test("the first message titles the chat; the user can rename it", async () => {
+  test("a Codex-only agent titles the chat and the user can rename it", async () => {
     await tab("Projects").click();
     await send("Plan the spring garden layout");
-    // The stub model's noisy reply is cleaned to at most four words.
-    await expect(sidebarChat("Plan the spring notes")).toBeVisible();
+    // The stub model's noisy reply is cleaned to at most three words.
+    await expect(sidebarChat("Plan the spring")).toBeVisible();
     await expect(chatSwitch()).toHaveAccessibleName(
-      "Chat: Plan the spring notes. Switch chat",
+      "Chat: Plan the spring. Switch chat",
     );
     await capture(app, "02-auto-title");
     await chatSwitch().click();
@@ -286,7 +284,7 @@ test.describe("chat and project navigation", coverage, () => {
     await send("Compare oven models");
     await expect(
       page.locator('[data-overview-project="Kitchen"]'),
-    ).toContainText("Compare oven models notes");
+    ).toContainText("Compare oven models");
     await capture(app, "05-projects-tab");
 
     // With the sidebar collapsed, the chat bar still switches.

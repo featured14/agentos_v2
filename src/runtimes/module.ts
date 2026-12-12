@@ -1,11 +1,11 @@
 import type { Detection } from "../shared/runtimes";
 import { randomUUID } from "node:crypto";
 import type { Manifest } from "../core/modules";
+import { cheapTitleSettings } from "../core/runtime-adapter-manifest";
 import { runtimeCheck } from "../main/runtime-checks";
 import {
   accepts,
   connectedAccounts,
-  isPersonalAccount,
   runtimes,
   type Account,
   type RuntimeAction,
@@ -227,28 +227,38 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
       const env = await provider.chatEnvironment(account);
       return env && { bin: detected.path, env };
     },
-    /**
-     * The launch target for a chat title: the user's own Claude account, the
-     * default connected one, else another connected one. Only accounts on a
-     * verified personal plan qualify, never a work (Team or Enterprise)
-     * account or one whose plan is unknown. The CLI runs in an agent host
-     * (see agent/title.ts). Undefined when none can make a title.
-     */
-    async titleTarget() {
+    /** A title uses the account and runtime bound to the agent's active definition. */
+    async titleTarget(choice: Binding) {
       if (closed || !provider.chatEnvironment) return undefined;
       const current = await state();
-      const bin = current.detection.claude;
+      const { runtime, accountId } = choice;
+      const bin = current.detection[runtime];
       if (!bin?.version) return undefined;
-      const account = connectedAccounts(current)
-        .filter((a) => a.runtime === "claude" && isPersonalAccount(a))
-        .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
+      const account = connectedAccounts(current).find(
+        (a) => a.runtime === runtime && a.id === accountId,
+      );
       if (!account || closed) return undefined;
+      const cheap = cheapTitleSettings[runtime];
+      const model = cheap.models
+        .map((id) => account.models.find((m) => m.id === id))
+        .find((m) => m !== undefined);
+      const selection = model
+        ? {
+            model: model.id,
+            effort:
+              cheap.efforts.find((effort) => model.efforts.includes(effort)) ??
+              model.defaultEffort ??
+              model.efforts[0] ??
+              null,
+          }
+        : { model: choice.model, effort: choice.effort };
+      if (!accepts(account, selection)) return undefined;
       const env = await provider.chatEnvironment(account);
       if (!env || closed) return undefined;
       const values: Record<string, string> = {};
       for (const [key, value] of Object.entries(env))
         if (value !== undefined) values[key] = value;
-      return { accountId: account.id, bin: bin.path, env: values };
+      return { runtime, accountId, ...selection, bin: bin.path, env: values };
     },
     async eligible(choice: Binding) {
       return eligible(await state(), choice);

@@ -893,53 +893,62 @@ it("keeps a chat from being discarded while its message is on its way", async ()
   expect(rename).toHaveBeenCalledWith(agentId, chatId, "Mine");
 });
 
-it("makes a chat title in the agent's host, through its launcher", async () => {
-  const agentId = randomUUID();
-  const k = kernel({ enabled: new Set([agentId]) });
-  try {
-    await k.send({ agentId, turnId: randomUUID(), prompt: "hello" });
-    const host = k.supervisor.get(agentId)!;
-    // The fixture CLI asserts the launcher's command, env and no tools.
-    await expect(
-      host.request(
-        {
-          type: "title",
-          message: "Plan the spring garden layout",
-          accountId: randomUUID(),
-          bin: cli,
-          env: { PATH: process.env.PATH ?? "" },
-        },
-        20_000,
-      ),
-    ).resolves.toEqual({ type: "title", title: "Plan the spring notes" });
-    // A CLI that cannot run gives no title, and the host keeps running.
-    await expect(
-      host.request(
-        {
-          type: "title",
-          message: "Plan it",
-          accountId: randomUUID(),
-          bin: join(root, "missing-cli"),
-          env: {},
-        },
-        20_000,
-      ),
-    ).resolves.toEqual({ type: "title", title: null });
-    expect(host.status.state).toBe("running");
-  } finally {
-    await k.close();
-  }
-});
+it.each(["claude", "codex"] as const)(
+  "%s makes a chat title in the agent's host, through its launcher",
+  async (runtime) => {
+    const titleSettings = { runtime, model: "test-model", effort: "high" };
+    const agentId = randomUUID();
+    const k = kernel({ enabled: new Set([agentId]) });
+    try {
+      await k.send({ agentId, turnId: randomUUID(), prompt: "hello" });
+      const host = k.supervisor.get(agentId)!;
+      // The fixture CLI asserts the launcher's command, env and no tools.
+      await expect(
+        host.request(
+          {
+            type: "title",
+            ...titleSettings,
+            message: "Plan the spring garden layout",
+            accountId: randomUUID(),
+            bin: cli,
+            env: { PATH: process.env.PATH ?? "" },
+          },
+          20_000,
+        ),
+      ).resolves.toEqual({ type: "title", title: "Plan the spring" });
+      // A CLI that cannot run gives no title, and the host keeps running.
+      await expect(
+        host.request(
+          {
+            type: "title",
+            ...titleSettings,
+            message: "Plan it",
+            accountId: randomUUID(),
+            bin: join(root, "missing-cli"),
+            env: {},
+          },
+          20_000,
+        ),
+      ).resolves.toEqual({ type: "title", title: null });
+      expect(host.status.state).toBe("running");
+    } finally {
+      await k.close();
+    }
+  },
+);
 
-it("keeps a title's helpers through a turn's sweep, and sweeps what a title leaves", async () => {
+it("keeps a Codex title's helpers through a chat turn's sweep, and sweeps what a title leaves", async () => {
   const agentId = randomUUID();
-  const k = kernel({ enabled: new Set([agentId]) });
+  const k = kernel({ runtime: "codex", enabled: new Set([agentId]) });
   const pidFile = join(root, `title-helper-${agentId}`);
   const releaseFile = join(root, `title-release-${agentId}`);
   const title = (mode: string) =>
     k.supervisor.get(agentId)!.request(
       {
         type: "title",
+        runtime: "codex",
+        model: "test-model",
+        effort: "high",
         message: "Plan the spring garden layout",
         accountId: randomUUID(),
         bin: cli,
@@ -964,13 +973,13 @@ it("keeps a title's helpers through a turn's sweep, and sweeps what a title leav
     await writeFile(releaseFile, "");
     await expect(waiting).resolves.toEqual({
       type: "title",
-      title: "Plan the spring notes",
+      title: "Plan the spring",
     });
     // A helper the title CLI leaves behind is gone once the title replies.
     await rm(pidFile, { force: true });
     await expect(title("leave")).resolves.toEqual({
       type: "title",
-      title: "Plan the spring notes",
+      title: "Plan the spring",
     });
     const left = Number(await readFile(pidFile, "utf8"));
     expect(alive(left)).toBe(false);
