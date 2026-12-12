@@ -335,9 +335,6 @@ export function managedRuntimes(
         } catch {
           await recover(current);
         }
-      } else if (state.previous) {
-        await verify(state.previous, true);
-        state = { ...state, current: state.previous, previous: undefined };
       }
       prepared = true;
       await publish(state);

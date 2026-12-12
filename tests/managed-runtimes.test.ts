@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -28,7 +29,13 @@ import {
 } from "../src/runtimes/managed/probe";
 import { runtimeRequest } from "../src/main/runtime-request";
 import { runtimeStore } from "../src/runtimes/managed/store";
-import { fileDigest, tool, verifyTeam } from "../src/runtimes/managed/verify";
+import {
+  fileDigest,
+  receiptFiles,
+  tool,
+  verifyReceipt,
+  verifyTeam,
+} from "../src/runtimes/managed/verify";
 import {
   fixtureBinary,
   fixtureDigest,
@@ -667,6 +674,93 @@ it("publishes current from its receipt before probing current or validating prev
   const stopped = restarted.stop();
   finishProbe();
   await stopped;
+});
+
+it("retries repair after discarding an invalid previous version with no current version", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-previous-"));
+  const previous = fixtureReleases(data, async () => "1.0.0");
+  previous.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(previous.status().claude.current?.version).toBe("1.0.0"),
+  );
+  await previous.stop();
+  const path = previous.status().claude.current!.path;
+  await chmod(path, 0o700);
+  await writeFile(path, "tampered");
+  const store = runtimeStore(data, "claude", "fixture");
+  await store.write({
+    channel: "stable",
+    previous: "1.0.0",
+    repairVersion: "1.1.0",
+  });
+  const fetch = vi
+    .fn(async () => new Response(fixtureBinary))
+    .mockRejectedValueOnce(new Error("Offline"));
+  const restarted = fixtureReleases(data, async () => "1.1.0", fetch);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      checking: false,
+      phase: "error",
+      update: { version: "1.1.0", phase: "failed" },
+    }),
+  );
+  expect(await restarted.detect("claude")).toBeNull();
+  expect(
+    await readdir(join(data, "runtimes", "claude", "broken")),
+  ).toHaveLength(1);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      checking: false,
+      current: { version: "1.1.0" },
+    }),
+  );
+  await restarted.stop();
+  const saved = await store.read();
+  expect(saved.current).toBe("1.1.0");
+  expect(saved.previous).toBeUndefined();
+  expect(saved.repairVersion).toBeUndefined();
+});
+
+it("rejects a Codex helper with an invalid signature during receipt verification", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-quick-signature-"));
+  const manifest = runtimeManifests(async () => new Response()).codex;
+  const executables = manifest.verify.executables;
+  const root = data;
+  for (const path of executables) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), fixtureBinary, { mode: 0o555 });
+  }
+  const files = await receiptFiles(
+    root,
+    executables.map((path) => ({
+      path,
+      size: fixtureBinary.length,
+      sha256: fixtureDigest,
+    })),
+    new Set(executables),
+  );
+  const receipt = {
+    version: manifest.versionRange.min,
+    target: "darwin-arm64",
+    source: "https://example.test/fixture",
+    archiveSha256: fixtureDigest,
+    teamId: manifest.verify.appleTeamId,
+    verifiedAt: new Date().toISOString(),
+    quarantined: false,
+    files,
+  };
+  const checkTeam = vi.fn(async (path: string) => {
+    if (path === join(root, "codex-path/rg"))
+      throw new Error("Invalid signature");
+  });
+  await expect(
+    verifyReceipt(root, manifest, receipt, checkTeam),
+  ).rejects.toThrow("Invalid signature");
+  expect(checkTeam.mock.calls.map(([path]) => path)).toEqual(
+    executables.map((path) => join(root, path)),
+  );
 });
 
 it("retries timed-out probes soon, keeps a usable receipt, and bounds the retry budget", async () => {

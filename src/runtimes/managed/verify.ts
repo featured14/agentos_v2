@@ -85,7 +85,11 @@ export async function verifyReceipt(
     768 * 1024 * 1024
   )
     throw new Error("Runtime package exceeds the unpacked size limit.");
-  for (const path of [manifest.entrypoint, ...manifest.verify.executables]) {
+  const executables = new Set([
+    manifest.entrypoint,
+    ...manifest.verify.executables,
+  ]);
+  for (const path of executables) {
     if (!expected.get(path)?.identity?.signed)
       throw new Error("Runtime receipt lacks verified executable metadata.");
   }
@@ -125,7 +129,8 @@ export async function verifyReceipt(
   }
   await walk("", 0);
   if (files !== expected.size) throw new Error("Runtime files are missing.");
-  await checkTeam(join(root, manifest.entrypoint), manifest.verify.appleTeamId);
+  for (const path of executables)
+    await checkTeam(join(root, path), manifest.verify.appleTeamId);
 }
 
 export async function fileDigest(path: string) {

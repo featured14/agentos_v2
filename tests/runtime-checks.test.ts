@@ -13,26 +13,34 @@ it("reports an absent managed runtime as a warning with the in-app recovery loca
 
 it("coalesces late first publication while startup checks remain in flight", async () => {
   let releaseStorage!: () => void;
+  let releaseDetection!: () => void;
   let available = false;
-  const detect = vi.fn(async () =>
-    available ? { path: "/managed/claude", version: "1.0.0" } : null,
-  );
+  const detect = vi.fn(async () => {
+    if (!available) return null;
+    await new Promise<void>((resolve) => {
+      releaseDetection = resolve;
+    });
+    return { path: "/managed/claude", version: "1.0.0" };
+  });
+  const detectCodex = vi.fn(async () => null);
+  const storage = vi.fn(async () => {
+    await new Promise<void>((resolve) => {
+      releaseStorage = resolve;
+    });
+    return { state: "pass" as const, detail: "ready" };
+  });
   const checks = new StartupChecks([
     runtimeCheck("claude", "Claude Code", detect),
+    runtimeCheck("codex", "Codex", detectCodex),
     {
       id: "storage",
       label: "Storage",
-      run: async () => {
-        await new Promise<void>((resolve) => {
-          releaseStorage = resolve;
-        });
-        return { state: "pass", detail: "ready" };
-      },
+      run: storage,
     },
   ]);
   const startup = checks.run();
   await vi.waitFor(() => expect(checks.status[0]!.state).toBe("warning"));
-  const refreshed = vi.fn();
+  const refreshed = vi.fn(() => checks.ready);
   const refresh = runtimeCheckRefresh(
     checks,
     () => startup,
@@ -45,15 +53,21 @@ it("coalesces late first publication while startup checks remain in flight", asy
   refresh();
   releaseStorage();
   await startup;
+  const storageResult = checks.status[2];
   await vi.waitFor(() => expect(detect).toHaveBeenCalledTimes(2));
-  releaseStorage();
+  expect(checks.ready).toBe(true);
+  expect(checks.status[2]).toBe(storageResult);
+  expect(storage).toHaveBeenCalledOnce();
+  expect(detectCodex).toHaveBeenCalledTimes(2);
+  releaseDetection();
   await vi.waitFor(() => expect(refreshed).toHaveBeenCalledOnce());
+  expect(refreshed).toHaveReturnedWith(true);
   expect(checks.status[0]!.state).toBe("pass");
 });
 
 it("reruns for a publication during a refresh and stops after shutdown", async () => {
   let release!: () => void;
-  const run = vi.fn(
+  const rerun = vi.fn(
     () =>
       new Promise<void>((done) => {
         release = done;
@@ -61,20 +75,20 @@ it("reruns for a publication during a refresh and stops after shutdown", async (
   );
   let stopping = false;
   const refresh = runtimeCheckRefresh(
-    { run },
+    { refresh: rerun },
     () => undefined,
     () => {},
     () => stopping,
   );
   refresh();
-  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
   refresh();
   refresh();
   release();
-  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+  await vi.waitFor(() => expect(rerun).toHaveBeenCalledTimes(2));
   stopping = true;
   refresh();
   release();
   await Promise.resolve();
-  expect(run).toHaveBeenCalledTimes(2);
+  expect(rerun).toHaveBeenCalledTimes(2);
 });

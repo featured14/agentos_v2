@@ -310,11 +310,15 @@ propagate cancellation, and child failure/stop aborts its native requests.
 The broker expires abandoned requests after 30 seconds. Child failure leaves published runtimes and active
 leases usable and reports updates unavailable; the supervisor restarts within
 its budget. Check now can restart an updater whose budget was exhausted.
+The network broker keeps Chromium networking available to the detached updater.
+Moving requests to an Electron utility process would require a replacement for
+the current supervisor's POSIX group cleanup of version probes.
 
 Startup checks current first: a saved receipt must match each file's size,
 device, inode, modification/change times and read-only mode, with no links or
-extra files. The entrypoint also passes the pinned Apple signature check before
-publication. Legacy receipts without file identities require one full check.
+extra files. The entrypoint and declared helpers also pass the pinned Apple
+signature check before publication. Legacy receipts without file identities
+require one full check.
 Full hashing, signature checks for every Mach-O and probes run afterwards;
 previous and staged versions are validated lazily. Failed integrity checks
 withdraw that version, publish a fully verified previous version before network

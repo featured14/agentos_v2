@@ -431,7 +431,7 @@ export function startApp(
             const row = status[id];
             const current = row.current;
             const key = current ? `${current.path}:${current.verifiedAt}` : "";
-            if (detected.get(id) !== key) {
+            if ((detected.get(id) ?? "") !== key) {
               detected.set(id, key);
               detectionChanged = true;
               runtimes.updateDetection(
