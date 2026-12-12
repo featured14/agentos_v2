@@ -1,9 +1,10 @@
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { Bus } from "../src/core/bus";
 import { ProcessModule } from "../src/core/process-module";
+import * as processGroup from "../src/core/process-group";
 
 const entry = resolve("tests/fixtures/process-child.mjs");
 const modules: ProcessModule<unknown, unknown, unknown, unknown, unknown>[] =
@@ -107,7 +108,52 @@ describe("process-backed modules", () => {
     await module.stop();
     expect(module.status).toMatchObject({ state: "offline", pid: null });
     await until(() => !alive(pid));
+    await expect(module.stop()).resolves.toBeUndefined();
   });
+
+  it.each(["false", "reject"] as const)(
+    "keeps repeated stops failed after reaping returns %s and the child reference is cleared",
+    async (result) => {
+      const { module } = open();
+      module.start();
+      await until(() => module.status.state === "running");
+      const pid = module.status.pid!;
+      const pending = expect(
+        module.request({ type: "hold" }, null),
+      ).rejects.toThrow("Peer disconnected");
+      const reaper = vi.spyOn(processGroup, "reapGroup");
+      if (result === "false") reaper.mockResolvedValue(false);
+      else reaper.mockRejectedValue(new Error("Inspection unavailable"));
+      try {
+        await expect(module.stop()).rejects.toThrow(
+          "Process group could not be stopped",
+        );
+        await pending;
+        expect(alive(pid)).toBe(true);
+        expect(module.status).toMatchObject({
+          state: "offline",
+          pid,
+          restarting: false,
+          lastFailure: "Group could not be stopped",
+        });
+        await expect(module.stop()).rejects.toThrow(
+          "Process group could not be stopped",
+        );
+        // The retry no longer has a child handle; the retained PID guards it.
+        expect(reaper).toHaveBeenCalledTimes(1);
+        expect(module.health()).toBe("degraded");
+        expect(module.restart()).toBe(false);
+        module.start();
+        expect(module.status.pid).toBe(pid);
+      } finally {
+        reaper.mockRestore();
+        // Failed supervision deliberately retains the PID. Reap the real
+        // fixture independently instead of asking the failed module to stop.
+        modules.splice(modules.indexOf(module), 1);
+        expect(await processGroup.reapGroup(pid, 500)).toBe(true);
+      }
+    },
+  );
 });
 
 describe("the scheduler's state", () => {

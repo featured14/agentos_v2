@@ -56,7 +56,7 @@ sets. Every branch that adds a feature says here which process it runs in.
 | Fonts, board drag and layout                                                                  | Renderer                                                                                                                                                                                                                                                                             | Fonts are local assets under CSP `font-src 'self'`                                            |
 | Scheduler: clock, due times, catch-up, limits, chains                                         | Scheduler process (`scheduler/host.ts`, `scheduler/engine.ts`), started by the `scheduler` module as a process-backed module; SQL in the storage worker through the kernel                                                                                                           | See [scheduler.md](scheduler.md). Down: schedules wait, the rest keeps working                |
 | Usage polling                                                                                 | Usage process (`usage/host.ts`), its own supervised process group, nice 10 or lower priority                                                                                                                                                                                         | Down: shows saved usage. Only accounts with unfinished cleanup may wait.                      |
-| Scheduler delivery: reminder cards, wake-up turns, notification events                        | Kernel forwards (`main/schedule-delivery.ts`, `main/chat-ipc.ts`); wake-up turns run in the agent host like any turn                                                                                                                                                                 | Events are content-free; no consumer yet                                                      |
+| Scheduler delivery: reminder cards, wake-up turns, notification events                        | Kernel forwards (`main/schedule-delivery.ts`, `main/chat-ipc.ts`); wake-up turns run in the agent host like any turn                                                                                                                                                                 | Events are content-free; the inbox consumes reminder deliveries                               |
 | Managed runtimes: download, verify, extract, probe, update checks                             | Managed-runtimes process (`runtimes/managed/`), supervised process group                                                                                                                                                                                                             | See the managed-runtimes section below                                                        |
 | Usage: history SQL and page shaping                                                           | Storage worker (`usage/storage.ts`); renderer charts                                                                                                                                                                                                                                 | Bounded reads and history trim (Usage workstream)                                             |
 | Notifications: inbox, read state, retention, paging                                           | Storage worker (`notifications/storage.ts`); kernel authorizes and relays                                                                                                                                                                                                            | 50 rows, 280-character previews; full item by ID on open; independent unread count            |
@@ -64,6 +64,13 @@ sets. Every branch that adds a feature says here which process it runs in.
 | Sounds                                                                                        | Renderer (`sound-catalogue.ts`), synthesized Web Audio                                                                                                                                                                                                                               | Saved choices in storage; 10-second notification burst window                                 |
 | System page and navigation                                                                    | Renderer; authorized IPC to the owning modules                                                                                                                                                                                                                                       | No heavy processing in the page itself                                                        |
 | Window state                                                                                  | Kernel, small debounced write                                                                                                                                                                                                                                                        |                                                                                               |
+
+At cross-stream integration, the confirmed Usage shape moves polling and CLI
+parsing to its budget-supervised nice-10 `ProcessModule` child. Electron main
+brokers lifecycle and visibility and serves cache-facing IPC; SQLite history
+and aggregation stay in the storage worker. The table above describes this
+branch before that integration; replace its kernel polling entry when the
+Usage stream lands rather than treating the target as already implemented here.
 
 Memory is still created by `startApp` rather than registered as a module,
 and there is no bus handshake yet (audit items G and J). Each memory lane
@@ -87,6 +94,10 @@ and `AgentProcess` use `core/liveness.ts`: a probe every 10 seconds, with a
 10-second response deadline and failure after three consecutive misses
 (detection within about 40 seconds of an idle hang). Disconnect and exit fail
 immediately; stopping cancels probes and retries and rejects pending RPC.
+If group reaping fails, `ProcessModule` retains the PID even after releasing
+its child handle. Repeated `stop()` calls reject while that PID remains
+unreaped, and start/restart stay blocked; an offline state alone does not
+confirm cleanup. A successful stop remains idempotent.
 
 Agent hosts retain their separate lifecycle wrapper: `AgentProcess` has
 owner-scoped host services, turn/status events, `whenRunning` waiters and
