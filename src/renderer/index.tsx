@@ -1,14 +1,22 @@
 import { RuntimeUpdates, useRuntimeInstalls } from "./runtime-updates";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Bot, TriangleAlert } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
-import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
+import { connectedAccounts } from "../shared/runtimes";
 import { useChatAttention } from "./chat-attention";
 import { NotificationsPage, useInbox } from "./notifications";
 import { useUsage } from "./usage/data";
 import { usageAccounts } from "./usage/accounts";
 import { UsageSection } from "./usage/usage-page";
+import { runtimeStateSource } from "./runtime-state";
 import { SettingsPage } from "./settings-page";
 import { SystemPage, type SystemSection } from "./system-page";
 import type {
@@ -21,9 +29,9 @@ import { SidebarInset, SidebarProvider } from "./components/ui/sidebar";
 import { ChatLayout, type AgentTab } from "./chat-layout";
 import { MemoryPage, type MemoryTab } from "./memory/memory-page";
 import { AgentMemory, type AgentMemoryTab } from "./memory/agent-memory";
-import { ChatPanel } from "./chat-panel";
+import { ChatSession } from "./chat-panel";
 import { ContextMeter } from "./context-meter";
-import { useChat } from "./use-chat";
+import { useChatStore } from "./use-chat";
 import { startTheme } from "./theme/controller";
 import { AppSidebar } from "./app-sidebar";
 import { Splash } from "./splash";
@@ -193,7 +201,7 @@ function App() {
         creatingChat.current = false;
       });
   }, [agent?.id, workspace.projects, workspace.chats, chatId]);
-  const chat = useChat(agent?.id, chatId);
+  const chatStore = useChatStore();
   // The chat on screen marks its replies seen, only while the window is
   // focused and visible: replies that arrive while the user is in another
   // app stay unread until they come back.
@@ -214,14 +222,12 @@ function App() {
   // A chat left without a message is removed (the kernel keeps any chat
   // with a message, a running turn, or the agent's only chat).
   const shownChat = useRef<{ agentId: string; chatId: string }>(undefined);
-  const started = useRef(chat.started);
-  started.current = chat.started;
   useEffect(() => {
     const previous = shownChat.current;
     shownChat.current =
       agent && chatId ? { agentId: agent.id, chatId } : undefined;
     if (!previous || previous.chatId === chatId) return;
-    if (started.current(previous.chatId)) return;
+    if (chatStore.started(previous.chatId)) return;
     void work({ kind: "chatDiscard", ...previous }).catch(() => undefined);
   }, [agent?.id, chatId]);
   const unreadAgents = useUnreadAgents(agents.map((entry) => entry.id));
@@ -237,20 +243,7 @@ function App() {
       },
       play: playSound,
       focusedChat: () => (isWindowActive() ? openChatId.current : undefined),
-      isUnread: async (agentId, id) => {
-        const [chats, projects] = await Promise.all([
-          work({ kind: "chats", agentId }),
-          work({ kind: "projects", agentId }),
-        ]);
-        const incoming = chats.find((chat) => chat.id === id);
-        return (
-          !!incoming?.unread &&
-          projects.some(
-            (project) =>
-              project.id === incoming.projectId && !project.archivedAt,
-          )
-        );
-      },
+      isUnread: (agentId, id) => window.shell.chatUnread(agentId, id),
     });
     return window.shell.onChatEvent((event) => {
       void chime(event).catch(() => undefined);
@@ -277,34 +270,40 @@ function App() {
   const [projectDialog, setProjectDialog] = useState<
     { kind: "new" } | { kind: "archive"; project: Project }
   >();
-  async function newChat(projectId: string) {
-    if (!agent) return;
-    const agentId = agent.id;
-    try {
-      const created = await work({ kind: "chatCreate", agentId, projectId });
-      await workspace.reload();
-      selectChat(agentId, created.id);
-    } catch {
-      // The sidebar stays as it was; the project may have been archived.
-      void workspace.reload();
-    }
-  }
-  function viewTasks(project: Project) {
-    setTasksPreset({
+  const newChat = useCallback(
+    async (projectId: string) => {
+      if (!agent) return;
+      const agentId = agent.id;
+      try {
+        const created = await work({ kind: "chatCreate", agentId, projectId });
+        await workspace.reload();
+        selectChat(agentId, created.id);
+      } catch {
+        // The sidebar stays as it was; the project may have been archived.
+        void workspace.reload();
+      }
+    },
+    [agent?.id, workspace.reload, selectChat],
+  );
+  const viewTasks = useCallback((project: Project) => {
+    setTasksPreset((current) => ({
       view: project.archivedAt ? "archive" : "board",
       projectId: project.id,
-      nonce: (tasksPreset?.nonce ?? 0) + 1,
-    });
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
     setAgentTab("tasks");
-  }
-  function openChat(id: string, fromSidebar = false) {
-    if (!agent) return;
-    setSourceVisit(undefined);
-    selectChat(agent.id, id);
-    const pending = attention?.chats.get(id);
-    setReveal(pending && { ...pending, nonce: Date.now() });
-    setFocusChatTitle(fromSidebar && !pending ? id : undefined);
-  }
+  }, []);
+  const openChat = useCallback(
+    (id: string, fromSidebar = false) => {
+      if (!agent) return;
+      setSourceVisit(undefined);
+      selectChat(agent.id, id);
+      const pending = attention?.chats.get(id);
+      setReveal(pending && { ...pending, nonce: Date.now() });
+      setFocusChatTitle(fromSidebar && !pending ? id : undefined);
+    },
+    [agent?.id, selectChat, attention?.chats],
+  );
   useEffect(() => {
     if (!focusChatTitle || focusChatTitle !== currentChat?.id) return;
     document
@@ -413,12 +412,12 @@ function App() {
         ?.focus({ preventScroll: true }),
     );
   }
-  const openSettings = () => {
+  const openSettings = useCallback(() => {
     inboxOpen.current++;
     setSourceVisit(undefined);
-    chat.clearUnavailable();
+    chatStore.clearUnavailable(chatId);
     setScreen("settings");
-  };
+  }, [chatStore, chatId]);
   const clearReveal = useCallback(() => setReveal(undefined), []);
   const showReply = (turnId: string) =>
     setReveal({ turnId, nonce: (reveal?.nonce ?? 0) + 1 });
@@ -437,26 +436,30 @@ function App() {
     void revealTurn(agentId, turnId);
   }
 
-  function openInbox() {
+  const openInbox = useCallback(() => {
     inboxOpen.current++;
     setSourceVisit(undefined);
     setInboxError(undefined);
     setScreen("notifications");
-  }
+  }, []);
 
-  function leaveNotification(
-    target: "control-center" | "agents" | "memory" | "system" | ChatAgent,
-  ) {
-    inboxOpen.current++;
-    setSourceVisit(undefined);
-    setReveal(undefined);
-    setScreen(target);
-  }
+  const leaveNotification = useCallback(
+    (target: "control-center" | "agents" | "memory" | "system" | ChatAgent) => {
+      inboxOpen.current++;
+      setSourceVisit(undefined);
+      setReveal(undefined);
+      setScreen(target);
+    },
+    [],
+  );
 
-  function openSystem(section: SystemSection) {
-    setSystemSection(section);
-    leaveNotification("system");
-  }
+  const openSystem = useCallback(
+    (section: SystemSection) => {
+      setSystemSection(section);
+      leaveNotification("system");
+    },
+    [leaveNotification],
+  );
 
   const sourceUnavailable = useCallback((id: number) => {
     setInboxSelection(id);
@@ -509,7 +512,7 @@ function App() {
         setScreen(target);
         return;
       }
-      await chat.refreshCachedHistory(target.id, source.chatId);
+      await chatStore.refreshCachedHistory(target.id, source.chatId);
       if (current !== inboxOpen.current) return;
       setReveal(undefined);
       setSourceVisit({
@@ -580,31 +583,24 @@ function App() {
     };
   }, [boot]);
 
-  const [runtimeState, setRuntimeState] = useState<RuntimeState>();
-  const loadRuntimes = useCallback(async () => {
-    try {
-      setRuntimeState(await window.shell.runtimes());
-      return true;
-    } catch {
-      setRuntimeState(undefined);
-      return false;
-    }
-  }, []);
+  const [runtimeSource] = useState(() => runtimeStateSource(window.shell));
+  const runtimeState = useSyncExternalStore(
+    runtimeSource.subscribe,
+    runtimeSource.get,
+  );
+  const loadRuntimes = runtimeSource.refresh;
+  useEffect(() => {
+    if (!boot) return runtimeSource.connect();
+  }, [boot, runtimeSource]);
   const refreshInstalledRuntimes = useCallback(() => {
     void loadRuntimes();
   }, [loadRuntimes]);
   const installs = useRuntimeInstalls(refreshInstalledRuntimes);
+  const accounts = useMemo(
+    () => usageAccounts(runtimeState?.accounts ?? [], usage.history),
+    [runtimeState?.accounts, usage.history],
+  );
   const [setupContinued, setSetupContinued] = useState(false);
-  useEffect(() => {
-    if (boot) return;
-    void loadRuntimes();
-    if (screen !== "settings" && !runtimeState?.login?.phase) return;
-    const timer = setInterval(
-      () => void loadRuntimes(),
-      screen === "settings" ? 600 : 2500,
-    );
-    return () => clearInterval(timer);
-  }, [boot, loadRuntimes, screen, runtimeState?.login?.phase]);
 
   async function retry() {
     setStatus(undefined);
@@ -630,6 +626,54 @@ function App() {
     setLanded({});
     setFocusAgent(undefined);
   }
+
+  const navigation = useMemo(
+    () => ({
+      controlCenter: () => leaveNotification("control-center"),
+      memory: () => leaveNotification("memory"),
+      agents: () => leaveNotification("agents"),
+      system: () => openSystem("Updates"),
+      usage: () => openSystem("Usage"),
+    }),
+    [leaveNotification, openSystem],
+  );
+  const sidebarProjects = useMemo(
+    () =>
+      agent &&
+      workspace.projects &&
+      workspace.chats && (
+        <SidebarProjects
+          key={agent.id}
+          agent={agent}
+          projects={workspace.projects}
+          chats={workspace.chats}
+          chatId={chatId}
+          archivedOpen={agentTab === "archived"}
+          attention={attention?.chats}
+          disabled={working}
+          openChat={(entry) => openChat(entry.id, true)}
+          newChat={(projectId) => void newChat(projectId)}
+          newProject={() => setProjectDialog({ kind: "new" })}
+          viewTasks={viewTasks}
+          archiveProject={(project) =>
+            setProjectDialog({ kind: "archive", project })
+          }
+          openArchived={() => setAgentTab("archived")}
+        />
+      ),
+    [
+      agent,
+      workspace.projects,
+      workspace.chats,
+      chatId,
+      agentTab,
+      attention?.chats,
+      working,
+      openChat,
+      newChat,
+      viewTasks,
+    ],
+  );
 
   if (boot)
     return (
@@ -674,7 +718,6 @@ function App() {
       Back to Notifications
     </Button>
   );
-  const accounts = usageAccounts(runtimeState?.accounts ?? [], usage.history);
   const form = editResult?.id === editId ? editResult?.form : undefined;
   const blocked =
     limited || listStatus !== "ready"
@@ -691,7 +734,7 @@ function App() {
         agents={agents}
         accounts={accounts}
         usage={usage}
-        showControlCenter={() => leaveNotification("control-center")}
+        showControlCenter={navigation.controlCenter}
         controlCenterOpen={screen === "control-center"}
         selected={agent?.id}
         limited={limited}
@@ -704,38 +747,15 @@ function App() {
         }
         showNotifications={openInbox}
         systemOpen={screen === "system"}
-        showSystem={() => openSystem("Updates")}
-        showUsage={() => openSystem("Usage")}
+        showSystem={navigation.system}
+        showUsage={navigation.usage}
         settingsOpen={settings}
         showSettings={openSettings}
         memoryOpen={screen === "memory"}
-        showMemory={() => leaveNotification("memory")}
-        showAgents={() => leaveNotification("agents")}
+        showMemory={navigation.memory}
+        showAgents={navigation.agents}
         openAgent={leaveNotification}
-        projects={
-          agent &&
-          workspace.projects &&
-          workspace.chats && (
-            <SidebarProjects
-              key={agent.id}
-              agent={agent}
-              projects={workspace.projects}
-              chats={workspace.chats}
-              chatId={chatId}
-              archivedOpen={agentTab === "archived"}
-              attention={attention?.chats}
-              disabled={working}
-              openChat={(entry) => openChat(entry.id, true)}
-              newChat={(projectId) => void newChat(projectId)}
-              newProject={() => setProjectDialog({ kind: "new" })}
-              viewTasks={viewTasks}
-              archiveProject={(project) =>
-                setProjectDialog({ kind: "archive", project })
-              }
-              openArchived={() => setAgentTab("archived")}
-            />
-          )
-        }
+        projects={sidebarProjects}
       />
       <div
         className={cn(
@@ -836,10 +856,11 @@ function App() {
                   </div>
                 }
               >
-                <ChatPanel
+                <ChatSession
                   key={`${agent.id}:${chatId ?? ""}`}
                   agent={agent}
-                  chat={chat}
+                  store={chatStore}
+                  chatId={chatId}
                   openSchedule={openSchedule}
                   notification={
                     sourceVisit?.runId &&
@@ -850,7 +871,7 @@ function App() {
                   }
                   notificationLocated={sourceLocated}
                   notificationUnavailable={sourceUnavailable}
-                  header={
+                  header={(chat) => (
                     <>
                       {backToInbox && (
                         <div className="px-3 py-2">{backToInbox}</div>
@@ -887,7 +908,7 @@ function App() {
                           />
                         )}
                     </>
-                  }
+                  )}
                   locked={
                     currentProject?.archivedAt ? (
                       <Notice icon={<TriangleAlert />}>

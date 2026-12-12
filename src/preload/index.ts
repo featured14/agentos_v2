@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { RuntimeAccountsChanged } from "../shared/runtimes";
 import type { ChatEvent } from "../shared/chat";
 import type { MemoryActivity } from "../shared/memory";
 import type { ScheduleChanged } from "../shared/schedule";
@@ -28,6 +29,16 @@ const shell: Shell = {
     };
   },
   runtimes: () => ipcRenderer.invoke(channels.runtimes),
+  chatUnread: (agentId, chatId) =>
+    ipcRenderer.invoke(channels.chatUnread, agentId, chatId),
+  onRuntimesChanged(listener) {
+    const receive = (_event: unknown, value: RuntimeAccountsChanged) =>
+      listener(value);
+    ipcRenderer.on(channels.runtimesChanged, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.runtimesChanged, receive);
+    };
+  },
   runtimeAction: (action) => ipcRenderer.invoke(channels.runtimeAction, action),
   checks: () => ipcRenderer.invoke(channels.checks),
   retry: () => ipcRenderer.invoke(channels.retry),

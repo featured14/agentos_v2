@@ -66,7 +66,11 @@ export const runtimeRequest = z.discriminatedUnion("type", [
     after: z.number().int().nonnegative().optional(),
   }),
   /** Unread replies in the agent's chats of active projects. */
-  z.strictObject({ type: z.literal("runtime.chat.unread"), agentId: z.uuid() }),
+  z.strictObject({
+    type: z.literal("runtime.chat.unread"),
+    agentId: z.uuid(),
+    chatId: z.uuid().optional(),
+  }),
   z.strictObject({
     type: z.literal("runtime.chat.info"),
     agentId: z.uuid(),
@@ -492,9 +496,10 @@ export function runtimeRepository(db: DatabaseSync) {
             .prepare(
               `SELECT coalesce(sum(${unreadOf("c")}), 0) AS unread FROM runtime_chats AS c
               JOIN projects AS p ON p.id = c.project_id
-              WHERE c.agent_id = ? AND p.archived_at IS NULL`,
+              WHERE c.agent_id = ? AND p.archived_at IS NULL${req.chatId ? " AND c.id = ?" : ""}`,
             )
-            .get(req.agentId)!.unread,
+            .get(...(req.chatId ? [req.agentId, req.chatId] : [req.agentId]))!
+            .unread,
         );
       case "runtime.chat.ofTurn":
         return chatSession.parse(
