@@ -87,6 +87,16 @@ const modelUsage = z.record(
 /** Claude's window when its result reports none. */
 const claudeWindow = 200_000;
 
+/** Project layers can be discovered independently of Codex's user config. */
+export function codexUntrustedProjects(cwd: string) {
+  const projects: string[] = [];
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    projects.push(`${JSON.stringify(dir)} = { trust_level = "untrusted" }`);
+    if (dir === dirname(dir)) break;
+  }
+  return `projects={ ${projects.join(", ")} }`;
+}
+
 export function runtimeAdapter(
   runtime: RuntimeId,
   launch: RuntimeLaunch,
@@ -140,16 +150,6 @@ export function runtimeAdapter(
         } else nativeId = parsed.data;
       };
       const claude = runtime === "claude";
-      // Project layers can be discovered independently of Codex's user config.
-      const projects: string[] = [];
-      if (!claude) {
-        for (let dir = turn.context.cwd; ; dir = dirname(dir)) {
-          projects.push(
-            `${JSON.stringify(dir)} = { trust_level = "untrusted" }`,
-          );
-          if (dir === dirname(dir)) break;
-        }
-      }
       const mcp = turn.toolBridge;
       const args = claude
         ? [
@@ -198,7 +198,7 @@ export function runtimeAdapter(
             "--ignore-user-config",
             "--ignore-rules",
             "-c",
-            `projects={ ${projects.join(", ")} }`,
+            codexUntrustedProjects(turn.context.cwd),
             "-c",
             'cli_auth_credentials_store="file"',
             ...disableCodexUpdates,

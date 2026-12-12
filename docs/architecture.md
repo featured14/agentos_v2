@@ -68,19 +68,25 @@ scheduler is its first user; agent hosts still use `AgentProcess`.
 
 ## Chat titles
 
-A new chat gets its first message's first line at once. The kernel
-(`main/chat-titles.ts`) then asks for a 2 to 4 word title, unless the message
-has private text. Only the safe part of the message is sent (private spans and
-anything from where a credential may start are cut). The kernel picks the
-user's own Claude account on a verified personal plan and hands its launch
-target, with the credential, to the chat agent's host in a one-shot `title`
-request. Titles are only asked for while the Seatbelt check passes. The host
-runs the CLI with the small model, no tools and no saved session through its
-Seatbelt launcher in the agent's default workspace, as a direct child in its
-own process group, so the host's group cleanup covers it. The host parses the
-CLI's output and returns at most the cleaned title; the kernel checks it again
-before renaming the chat. A host runs one title at a time; a failure keeps the
-first-line title. The group sweep after a turn spares the process trees of the
+A new chat gets its first message's shortened first line at once. The kernel
+(`main/chat-titles.ts`) then asks for a 2 to 3 word title in the background,
+using the same prompt for every runtime. Messages with private text keep the
+local title. Only the safe part of a message is sent, with credential text
+redacted or cut. The kernel uses the runtime and account in the agent's
+active definition and leases that runtime's managed binary. Title runs prefer
+the models and efforts in `core/runtime-adapter-manifest.ts` when the account
+offers them, with the agent's configured model and effort as the model
+fallback. If the bound account or runtime is unavailable, the chat keeps the
+local title.
+
+The kernel hands the launch target to the chat agent's host in a one-shot
+`title` request while the Seatbelt check passes. The host runs the CLI
+without a saved session through its Seatbelt launcher, with read-only
+access to the agent's default workspace and no AgentOS tools. The CLI is a
+direct child in the host's process group. The host parses the CLI's output
+and returns the cleaned title, which the kernel checks again before renaming
+the chat. A host runs one title at a time and a failure keeps the first-line
+title. The group sweep after a turn spares the process trees of the
 host's live children, so a title running beside a turn keeps its helpers.
 When a title ends with no turn running, the host sweeps its group at once; when it
 ends during a turn, that turn's cleanup sweeps again before the turn settles.

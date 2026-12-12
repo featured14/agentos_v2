@@ -1,10 +1,11 @@
 import { mkdir, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { claudeTitle } from "../runtimes/titles";
+import { runtimeTitle } from "../runtimes/titles";
+import type { AgentRequest } from "../shared/agent-protocol";
 import type { SandboxPrepare } from "./chat-turn";
 
 /**
- * Makes a chat title in the agent host: the kernel chose the Claude account
+ * Makes a chat title in the agent host: the kernel chose the agent's account
  * and handed over its launch target; the CLI runs here through the Seatbelt
  * launcher, in the agent's default workspace and in the host's process group
  * (so the host's group cleanup covers it), and its output is parsed here.
@@ -21,7 +22,10 @@ export async function hostTitle({
   agentId: string;
   workspaceRoot: string;
   sandbox: SandboxPrepare;
-  target: { accountId: string; bin: string; env: NodeJS.ProcessEnv };
+  target: Pick<
+    Extract<AgentRequest, { type: "title" }>,
+    "runtime" | "accountId" | "model" | "effort" | "bin" | "env"
+  >;
   message: string;
   signal: AbortSignal;
 }) {
@@ -36,10 +40,11 @@ export async function hostTitle({
     env: target.env,
     folders: [],
     fullAccess: false,
+    readOnlyHome: true,
   });
   signal.throwIfAborted();
-  return claudeTitle(
-    target.bin,
+  return runtimeTitle(
+    target,
     { cwd, env: prepared.env, signal, group: "inherit" },
     message,
     (command) => prepared.launch(command, { agentId, revisionId: "", cwd }),

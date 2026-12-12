@@ -149,9 +149,19 @@ export function startApp(
       if (!sandboxPassed()) return undefined;
       const host = supervisor.get(agentId);
       if (!host || !(await host.whenRunning(10_000))) return undefined;
-      const target = await runtimes.titleTarget();
+      const entry = await storage.registry.get(agentId);
+      const definition = entry?.agent.enabled
+        ? entry.revision?.definition
+        : undefined;
+      const config =
+        definition?.kind === "main" ? definition.config : undefined;
+      if (!config?.accountId) return undefined;
+      const target = await runtimes.titleTarget({
+        ...config,
+        accountId: config.accountId,
+      });
       if (!target) return undefined;
-      const lease = managed?.resolve("claude");
+      const lease = managed?.resolve(target.runtime);
       if (managed && !lease) return undefined;
       try {
         const reply = await host.request(

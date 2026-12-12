@@ -20,11 +20,22 @@ const fullPrompt = fs.readFileSync(0, "utf8");
 // A chat title request (agent/title.ts): never a real model, a fixed, noisy
 // reply that the app must clean up ("Title: \"<first three words> notes!\"").
 // It must come through the agent host's launcher, with no tools.
-if (args.includes("--no-session-persistence")) {
+if (args.includes("--no-session-persistence") || args.includes("--ephemeral")) {
   assert.equal(process.title, "agentos-sandboxed", "sandboxed title");
   assert.equal(process.env.AGENTOS_SANDBOX_ENV, "1", "sandboxed title env");
-  assert.equal(args[args.indexOf("--tools") + 1], "", "no tools");
-  assert.equal(args[args.indexOf("--model") + 1], "claude-haiku-5-5");
+  if (claude) {
+    assert.equal(args[args.indexOf("--tools") + 1], "", "no tools");
+    assert(args.includes("--strict-mcp-config"));
+  } else {
+    assert.equal(args[0], "exec");
+    assert(args.includes("--ignore-user-config"));
+    assert(args.some((arg) => arg.includes("shell_tool=false")));
+    assert(args.includes('sandbox_mode="read-only"'));
+  }
+  assert.equal(
+    args[args.indexOf("--model") + 1],
+    process.env.AGENTOS_FIXTURE_MODEL ?? "test-model",
+  );
   const message = /<message>\n([\s\S]*)\n<\/message>/.exec(fullPrompt)[1];
   const words = message.split(/\s+/).slice(0, 3).join(" ");
   // A helper the title CLI waits on ("wait": until the file named by
@@ -50,14 +61,22 @@ if (args.includes("--no-session-persistence")) {
       if (code !== 0) process.exit(3);
     } else helper.unref();
   }
-  process.stdout.write(
-    JSON.stringify({
-      type: "result",
-      subtype: "success",
-      is_error: false,
-      result: `Title: "${words} notes!"`,
-    }) + "\n",
-  );
+  const answer = `Title: "${words} notes!"`;
+  const events = claude
+    ? [{ type: "result", subtype: "success", is_error: false, result: answer }]
+    : [
+        {
+          type: "item.completed",
+          item: { type: "agent_message", text: answer },
+        },
+        { type: "turn.completed" },
+      ];
+  await new Promise((done) => {
+    process.stdout.write(
+      events.map((event) => JSON.stringify(event)).join("\n") + "\n",
+      done,
+    );
+  });
   process.exit(0);
 }
 // Bridged turns start with the app's generated tool preamble; the fixture's
