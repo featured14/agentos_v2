@@ -312,10 +312,7 @@ test(
             await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()
           ).toPNG(),
         ]);
-        await writeFile(
-          join(output, "settings-sounds.png"),
-          Buffer.from(png),
-        );
+        await writeFile(join(output, "settings-sounds.png"), Buffer.from(png));
       }
     } finally {
       await app.close();
