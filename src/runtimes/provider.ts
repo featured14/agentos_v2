@@ -27,8 +27,11 @@ export interface RuntimeProvider {
   signIn(profile: Profile, bin: string, login: Login): Promise<Checked>;
   check(profile: Profile, bin: string, signal?: AbortSignal): Promise<Checked>;
   chatEnvironment?(profile: Profile): Promise<NodeJS.ProcessEnv | undefined>;
-  readCodexUsage?(profile: Profile, bin: string): Promise<Quota[]>;
-  readGeminiUsage?(): Promise<Quota[]>;
+  readCodexUsage?(
+    profile: Profile,
+    bin: string,
+  ): Promise<Quota[] | "unlimited">;
+  readGeminiUsage?(): Promise<Quota[] | undefined>;
   clear(profile: Profile): Promise<void>;
 }
 export function provider(

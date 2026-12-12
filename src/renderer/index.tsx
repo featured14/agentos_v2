@@ -5,7 +5,8 @@ import { createRoot } from "react-dom/client";
 import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
 import { useChatAttention } from "./chat-attention";
 import { NotificationsPage, useInbox } from "./notifications";
-import { useUsage, usageAccounts } from "./usage/data";
+import { useUsage } from "./usage/data";
+import { usageAccounts } from "./usage/accounts";
 import { UsagePage } from "./usage/usage-page";
 import { SettingsPage } from "./settings-page";
 import type {
@@ -642,7 +643,7 @@ function App() {
       Back to Notifications
     </Button>
   );
-  const accounts = usageAccounts(runtimeState?.accounts ?? []);
+  const accounts = usageAccounts(runtimeState?.accounts ?? [], usage.history);
   const form = editResult?.id === editId ? editResult?.form : undefined;
   const blocked =
     limited || listStatus !== "ready"

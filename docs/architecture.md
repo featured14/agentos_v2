@@ -317,11 +317,15 @@ Control Center is the empty startup page. The sidebar Usage pill and System’s
 Usage tab read the same account history through the authorized shell IPC.
 Quota reads carry numeric metadata only. Claude reports subscription windows
 during turns. Codex uses the connected profile’s app-server quota call.
-The local Antigravity CLI supplies Gemini quota when installed and signed in.
+Usage lists connected accounts by their configured names, with recognized
+personal plans first and default profiles first within each group. Gemini has no
+account settings entry and appears when the local Antigravity CLI successfully
+reports its Gemini quota pool.
 Codex and Gemini are polled at five-minute intervals while the window is visible.
 Codex quota reads skip accounts with active turns. A completed Codex turn
 triggers a refresh, subject to a one-minute minimum interval.
-Codex-SU’s allowance displays as unlimited.
+A Codex account with a successful quota response explicitly reporting neither
+window displays as unlimited.
 
 The storage worker retains one quota reading per account and window per five
 minutes for 14 days. It stores reported token counts and provider-reported

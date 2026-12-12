@@ -7,7 +7,7 @@ import { geminiReadings } from "./readings";
 
 export async function readGeminiUsage() {
   const bin = await findExecutable("agy");
-  if (!bin) return [];
+  if (!bin) return;
   const cwd = await mkdtemp(join(tmpdir(), "agentos-gemini-quota-"));
   try {
     const { output, code } = await command(
@@ -19,7 +19,9 @@ export async function readGeminiUsage() {
         env: { HOME: homedir(), PATH: searchPaths().join(":") },
       },
     );
-    return code === 0 ? geminiReadings(JSON.parse(output), Date.now()) : [];
+    return code === 0
+      ? geminiReadings(JSON.parse(output), Date.now())
+      : undefined;
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

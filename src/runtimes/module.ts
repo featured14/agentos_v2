@@ -4,6 +4,7 @@ import { runtimeCheck } from "../main/runtime-checks";
 import {
   accepts,
   connectedAccounts,
+  isPersonalAccount,
   runtimes,
   type Account,
   type RuntimeAction,
@@ -24,8 +25,6 @@ export const runtimeManifest: Manifest = {
 };
 type Repository = ReturnType<typeof loadStorage>["runtimes"];
 type Binding = Selection & { runtime: RuntimeId; accountId: string };
-/** Claude plans of a person's own account (not an organization's). */
-const personalPlans = new Set(["free", "pro", "max"]);
 
 export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
   const detection: RuntimeState["detection"] = { claude: null, codex: null };
@@ -237,11 +236,7 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
       const bin = current.detection.claude;
       if (!bin?.version) return undefined;
       const account = connectedAccounts(current)
-        .filter(
-          (a) =>
-            a.runtime === "claude" &&
-            personalPlans.has(a.plan?.toLowerCase() ?? ""),
-        )
+        .filter((a) => a.runtime === "claude" && isPersonalAccount(a))
         .sort((a, b) => Number(b.isDefault) - Number(a.isDefault))[0];
       if (!account || closed) return undefined;
       const env = await provider.chatEnvironment(account);

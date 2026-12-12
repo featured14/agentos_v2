@@ -217,7 +217,7 @@ export function UsagePage({
   actions,
   updates,
 }: {
-  accounts: (UsageAccount & { label: string })[];
+  accounts: UsageAccount[];
   usage: UsageState;
   /** Extra header controls, such as a way back to a notification. */
   actions?: ReactNode;
@@ -326,12 +326,7 @@ export function UsagePage({
                           className="size-3 transition-transform group-data-[state=open]:rotate-90"
                           aria-hidden
                         />
-                        <span className="min-w-0">
-                          <span className="block truncate">{account.name}</span>
-                          <span className="block truncate text-xs font-normal text-muted-foreground">
-                            {account.label}
-                          </span>
-                        </span>
+                        <span className="truncate">{account.name}</span>
                         {windows.map((window) => {
                           const meter = quotaView(
                             latest.get(window),

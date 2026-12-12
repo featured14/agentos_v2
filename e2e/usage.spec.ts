@@ -1,8 +1,42 @@
-import { _electron as electron, expect, test } from "@playwright/test";
+import {
+  _electron as electron,
+  expect,
+  test,
+  type Page,
+} from "@playwright/test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Shell } from "../src/shared/shell";
+import type { RuntimeId } from "../src/shared/runtimes";
+
+async function connectAccount(page: Page, runtime: RuntimeId, label: string) {
+  const result = await page.evaluate(
+    ({ runtime, label }) =>
+      (window as unknown as { shell: Shell }).shell.runtimeAction({
+        type: "add",
+        runtime,
+        label,
+      }),
+    { runtime, label },
+  );
+  expect(result).toEqual({});
+  const connected = () =>
+    page.evaluate(async (label) => {
+      const { accounts, login } = await (
+        window as unknown as { shell: Shell }
+      ).shell.runtimes();
+      return login
+        ? undefined
+        : accounts.find(
+            (account) =>
+              account.label === label && account.status === "connected",
+          )?.id;
+    }, label);
+  await expect.poll(connected).toBeTruthy();
+  return (await connected())!;
+}
 
 test(
   "opens Control Center, reveals Usage details and expands account graphs independently",
@@ -11,7 +45,11 @@ test(
     const directory = await mkdtemp(join(tmpdir(), "agentos-usage-"));
     const app = await electron.launch({
       args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
-      env: { ...process.env, AGENTOS_E2E_USER_DATA: directory },
+      env: {
+        ...process.env,
+        AGENTOS_E2E_USER_DATA: directory,
+        AGENTOS_E2E_USAGE: "1",
+      },
     });
     async function capture(name: string) {
       const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
@@ -41,6 +79,24 @@ test(
           .first(),
       ).toHaveAccessibleName("Control Center");
 
+      const claudeId = await connectAccount(
+        page,
+        "claude",
+        "My Writing Account",
+      );
+      await connectAccount(page, "codex", "Engineering Seat");
+      const offlineId = await connectAccount(page, "claude", "Old Workspace");
+      expect(
+        await page.evaluate(
+          (id) =>
+            (window as unknown as { shell: Shell }).shell.runtimeAction({
+              type: "sign-out",
+              id,
+            }),
+          offlineId,
+        ),
+      ).toEqual({});
+
       const db = new DatabaseSync(join(directory, "agentos.db"), {
         timeout: 1500,
       });
@@ -48,7 +104,7 @@ test(
       try {
         const insert = db.prepare(`
           INSERT INTO usage_quota (account, window, bucket, at, used, resets, rejected)
-          VALUES ('gemini', 'sevenDay', ?, ?, ?, ?, 0)
+          VALUES (?, 'sevenDay', ?, ?, ?, ?, 0)
         `);
         for (const [offset, used] of [
           [15, 0.3],
@@ -56,14 +112,20 @@ test(
           [0, 0.86],
         ] as const) {
           const at = now - offset * 60_000;
-          insert.run(Math.floor(at / 300_000), at, used, now + 60 * 60_000);
+          insert.run(
+            claudeId,
+            Math.floor(at / 300_000),
+            at,
+            used,
+            now + 60 * 60_000,
+          );
         }
         db.prepare(
           `
           INSERT INTO usage_turns (turn, account, at, input, output, cost)
-          VALUES ('fixture-gemini-turn', 'gemini', ?, 1000, 200, 0.03)
+          VALUES ('fixture-claude-turn', ?, ?, 1000, 200, 0.03)
         `,
-        ).run(now);
+        ).run(claudeId, now);
       } finally {
         db.close();
       }
@@ -72,32 +134,40 @@ test(
         .click();
       await page.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(
-        page.getByRole("button", { name: "Gemini", exact: true }),
+        page.getByRole("button", { name: "My Writing Account", exact: true }),
       ).toContainText("14%");
       await sidebar
         .getByRole("button", { name: "Control Center", exact: true })
         .click();
       const pill = sidebar.getByRole("button", { name: "Show usage" });
       const card = page.getByRole("dialog", { name: "Usage allowances" });
+      await expect(pill).toContainText("∞");
+      await expect(pill.locator("span[style*='height:']")).toHaveCount(3);
       await pill.hover();
       await expect(card).toBeVisible();
       await card.getByRole("heading", { name: /Usage/ }).hover();
+      await expect(card.getByRole("button", { name: /Details$/ })).toHaveCount(
+        4,
+      );
+      await expect(card).not.toContainText(/Old Workspace|Gemini/);
       await expect(card).toContainText("Tokens today");
       await expect(card).toContainText("Last 7 days");
       await capture("hover-card");
 
       const meter = card.getByRole("button", {
-        name: /Codex-SU Week, no reported usage limit/,
+        name: /Engineering Seat Week, no reported usage limit/,
       });
       await meter.focus();
       await expect(
-        page.getByRole("dialog", { name: "Codex-SU Week details" }),
+        page.getByRole("dialog", { name: "Engineering Seat Week details" }),
       ).toContainText("No reported usage limit.");
-      const gemini = card.getByRole("button", {
-        name: /Gemini Week, 14% left/,
+      const claudeMeter = card.getByRole("button", {
+        name: /My Writing Account Week, 14% left/,
       });
-      await gemini.focus();
-      const detail = page.getByRole("dialog", { name: "Gemini Week details" });
+      await claudeMeter.focus();
+      const detail = page.getByRole("dialog", {
+        name: "My Writing Account Week details",
+      });
       await expect(detail).toContainText("Resets in");
       await expect(detail).toContainText(/0[.,]03/);
       await capture("details");
@@ -110,32 +180,43 @@ test(
         "aria-selected",
         "true",
       );
-      const codexSu = page.getByRole("button", {
-        name: "Codex-SU",
+      const codex = page.getByRole("button", {
+        name: "Engineering Seat",
         exact: true,
       });
-      const claude = page.getByRole("button", { name: "Claude", exact: true });
-      await expect(codexSu).toContainText("∞");
-      await expect(codexSu).toHaveAttribute("aria-expanded", "false");
+      const claude = page.getByRole("button", {
+        name: "My Writing Account",
+        exact: true,
+      });
+      const rows = page
+        .getByRole("tabpanel")
+        .getByRole("button", { expanded: false });
+      await expect(rows).toHaveCount(2);
+      await expect(rows).toContainText([
+        "My Writing Account",
+        "Engineering Seat",
+      ]);
+      await expect(codex).toContainText("∞");
+      await expect(claude).not.toContainText("∞");
+      await expect(codex).toHaveAttribute("aria-expanded", "false");
       await expect(claude).toHaveAttribute("aria-expanded", "false");
-      await codexSu.click();
+      await codex.click();
       await claude.click();
-      await page.getByRole("button", { name: "Gemini", exact: true }).click();
       await expect(
         page.getByRole("img", { name: "Week · % left over the last 7 days" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("region", { name: "Codex-SU history" }),
+        page.getByRole("region", { name: "Engineering Seat history" }),
       ).toBeVisible();
       await expect(
-        page.getByRole("region", { name: "Claude history" }),
+        page.getByRole("region", { name: "My Writing Account history" }),
       ).toContainText("Tokens and estimated cost");
       await capture("system");
 
       await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
       await expect(pill).toBeVisible();
       await pill.hover();
-      await expect(card).toContainText("Codex-SU");
+      await expect(card).toContainText("Engineering Seat");
       await capture("collapsed");
     } finally {
       await app.close();

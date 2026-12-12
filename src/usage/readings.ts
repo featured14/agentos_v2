@@ -52,13 +52,17 @@ const codexResult = z.object({
   rateLimits: z.unknown().optional(),
 });
 
-export function codexReadings(value: unknown, at: number): Quota[] {
+export function codexReadings(
+  value: unknown,
+  at: number,
+): Quota[] | "unlimited" {
   const result = codexResult.safeParse(value).data;
   const limits = codexLimits.safeParse(
     result?.rateLimitsByLimitId?.codex ?? result?.rateLimits,
   ).data;
   if (!limits || (limits.limitId != null && limits.limitId !== "codex"))
     return [];
+  if (limits.primary === null && limits.secondary === null) return "unlimited";
   const slots = [limits.primary, limits.secondary].flatMap((slot) => {
     const parsed = codexWindow.safeParse(slot).data;
     return parsed ? [parsed] : [];
@@ -96,10 +100,13 @@ const geminiBucket = z.object({
   reset_time: z.string().optional(),
 });
 
-export function geminiReadings(value: unknown, at: number): Quota[] {
+export function geminiReadings(
+  value: unknown,
+  at: number,
+): Quota[] | undefined {
   const groups = geminiResult.safeParse(value).data?.command.data.groups;
-  const buckets =
-    groups?.find(({ name }) => name === "Gemini Models")?.buckets ?? [];
+  const buckets = groups?.find(({ name }) => name === "Gemini Models")?.buckets;
+  if (!buckets) return;
   return windows.flatMap((window, index) => {
     for (const raw of buckets) {
       const bucket = geminiBucket.safeParse(raw).data;

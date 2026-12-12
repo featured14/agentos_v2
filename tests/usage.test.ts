@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
+import { tokenTotals, usageAccounts } from "../src/renderer/usage/accounts";
 import type { Account, RuntimeState } from "../src/shared/runtimes";
 import {
   localDay,
@@ -24,6 +25,59 @@ const base: Quota = {
   resets: now + 60_000,
   rejected: false,
 };
+
+const configuredAccount: Account = {
+  id: randomUUID(),
+  runtime: "codex",
+  label: "My Codex",
+  identity: null,
+  plan: null,
+  status: "connected",
+  checkedAt: new Date(now).toISOString(),
+  models: [],
+  modelError: false,
+  isDefault: true,
+};
+
+it("lists connected account labels in personal-first order and filters totals by ID", () => {
+  const personal = { ...configuredAccount, plan: "Plus", isDefault: false };
+  const work = {
+    ...personal,
+    id: randomUUID(),
+    label: "Team Tools",
+    plan: "business",
+    isDefault: true,
+  };
+  const signedOut = {
+    ...work,
+    id: randomUUID(),
+    label: "Codex-SU",
+    status: "needs-sign-in" as const,
+  };
+  const history = {
+    readings: [],
+    totals: [],
+    days: [work, signedOut].map(({ id }) => ({
+      account: id,
+      day: localDay(Date.now()),
+      input: 20,
+      output: 10,
+      cost: null,
+    })),
+    unlimitedAccounts: [work.id, signedOut.id],
+    geminiAvailable: false,
+  };
+  expect(usageAccounts([])).toEqual([]);
+  const accounts = usageAccounts([work, signedOut, personal], history);
+  expect(accounts).toEqual([
+    { id: personal.id, name: "My Codex", unlimited: false },
+    { id: work.id, name: "Team Tools", unlimited: true },
+  ]);
+  expect(tokenTotals(accounts, history)).toEqual({ today: 30, week: 30 });
+  expect(
+    usageAccounts([personal], { ...history, geminiAvailable: true }),
+  ).toEqual([accounts[0], { id: "gemini", name: "Gemini", unlimited: false }]);
+});
 
 describe("usage sources", () => {
   it("reads partial and rejected Claude windows without inventing weekly usage", () => {
@@ -81,6 +135,23 @@ describe("usage sources", () => {
     ).toEqual([]);
   });
 
+  it("distinguishes an explicit Codex no-window response from missing quota", () => {
+    expect(
+      codexReadings({ rateLimits: { primary: null, secondary: null } }, now),
+    ).toBe("unlimited");
+    expect(codexReadings({ rateLimits: { primary: null } }, now)).toEqual([]);
+    expect(
+      codexReadings({ rateLimits: { primary: {}, secondary: null } }, now),
+    ).toEqual([]);
+    expect(
+      codexReadings(
+        { rateLimits: { limitId: "other", primary: null, secondary: null } },
+        now,
+      ),
+    ).toEqual([]);
+    expect(codexReadings(undefined, now)).toEqual([]);
+  });
+
   it("extracts Gemini quota from the Gemini pool only", () => {
     const group = (name: string, remaining_fraction: number) => ({
       name,
@@ -124,18 +195,7 @@ it("displays remaining allowances and unlimited accounts", () => {
 });
 
 it("keeps Codex quota reads and turns on the same account apart", async () => {
-  const account: Account = {
-    id: randomUUID(),
-    runtime: "codex",
-    label: "Personal",
-    identity: null,
-    plan: null,
-    status: "connected",
-    checkedAt: new Date(now).toISOString(),
-    models: [],
-    modelError: false,
-    isDefault: true,
-  };
+  const account = configuredAccount;
   const other = { ...account, id: randomUUID(), label: "Work" };
   const state: RuntimeState = {
     accounts: [account],
@@ -189,6 +249,65 @@ it("keeps Codex quota reads and turns on the same account apart", async () => {
     await usage.settled(account.id);
     expect(readCodexUsage).toHaveBeenCalledTimes(3);
     expect(readCodexUsage).toHaveBeenLastCalledWith(account, "/fixture/codex");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("updates quota availability independently of historical samples", async () => {
+  const account = configuredAccount;
+  const state: RuntimeState = {
+    accounts: [account],
+    detection: { codex: { path: "/fixture/codex" }, claude: null },
+    checking: [],
+    defaults: {},
+    login: null,
+  };
+  const observeUsage = vi.fn();
+  const usage = usageService(
+    {
+      readCodexUsage: vi
+        .fn()
+        .mockResolvedValueOnce("unlimited")
+        .mockResolvedValueOnce([base]),
+      readGeminiUsage: vi
+        .fn()
+        .mockResolvedValueOnce([base])
+        .mockResolvedValueOnce(undefined),
+      detect: vi.fn(),
+      signIn: vi.fn(),
+      check: vi.fn(),
+      clear: vi.fn(),
+    },
+    {
+      observeUsage,
+      usageHistory: vi.fn(async () => ({
+        readings: [{ ...base, account: "gemini" }],
+        days: [],
+        totals: [],
+      })),
+    },
+    async () => state,
+  );
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  try {
+    expect(await usage.read()).toMatchObject({
+      unlimitedAccounts: [account.id],
+      geminiAvailable: true,
+    });
+    expect(observeUsage.mock.calls).toEqual([
+      [{ account: "gemini", readings: [base] }],
+    ]);
+    clock.mockReturnValue(now + usageInterval);
+    expect(await usage.read()).toMatchObject({
+      unlimitedAccounts: [],
+      geminiAvailable: false,
+      readings: [{ ...base, account: "gemini" }],
+    });
+    expect(observeUsage).toHaveBeenLastCalledWith({
+      account: account.id,
+      readings: [base],
+    });
   } finally {
     clock.mockRestore();
   }
