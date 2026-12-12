@@ -7,8 +7,9 @@ import { useChatAttention } from "./chat-attention";
 import { NotificationsPage, useInbox } from "./notifications";
 import { useUsage } from "./usage/data";
 import { usageAccounts } from "./usage/accounts";
-import { UsagePage } from "./usage/usage-page";
+import { UsageSection } from "./usage/usage-page";
 import { SettingsPage } from "./settings-page";
+import { SystemPage, type SystemSection } from "./system-page";
 import type {
   AgentEdit,
   ChatAgent,
@@ -90,6 +91,7 @@ function App() {
     | ChatAgent
   >("control-center");
   const usage = useUsage(!boot);
+  const [systemSection, setSystemSection] = useState<SystemSection>("Updates");
   // Where the Memory views are: the global page's tab and turn, and the
   // agent page's tab, its Memory tab and turn, and a reply to reveal.
   const [memoryTab, setMemoryTab] = useState<MemoryTab>("memories");
@@ -450,6 +452,11 @@ function App() {
     setScreen(target);
   }
 
+  function openSystem(section: SystemSection) {
+    setSystemSection(section);
+    leaveNotification("system");
+  }
+
   const sourceUnavailable = useCallback((id: number) => {
     setInboxSelection(id);
     setSourceVisit(undefined);
@@ -474,6 +481,7 @@ function App() {
       if (!source) return sourceUnavailable(id);
       if (source.kind === "update") {
         setSourceVisit({ id });
+        setSystemSection("Updates");
         setScreen("system");
         return;
       }
@@ -673,7 +681,8 @@ function App() {
         }
         showNotifications={openInbox}
         systemOpen={screen === "system"}
-        showSystem={() => leaveNotification("system")}
+        showSystem={() => openSystem("Updates")}
+        showUsage={() => openSystem("Usage")}
         settingsOpen={settings}
         showSettings={openSettings}
         memoryOpen={screen === "memory"}
@@ -907,11 +916,12 @@ function App() {
               </SidebarInset>
             ) : screen === "system" ? (
               <SidebarInset className="min-w-0 overflow-hidden">
-                <UsagePage
-                  accounts={accounts}
-                  usage={usage}
+                <SystemPage
+                  section={systemSection}
+                  onSelect={setSystemSection}
                   actions={backToInbox}
                   updates={systemUpdate?.preview ?? "No update notices."}
+                  usage={<UsageSection accounts={accounts} usage={usage} />}
                 />
               </SidebarInset>
             ) : screen === "memory" ? (

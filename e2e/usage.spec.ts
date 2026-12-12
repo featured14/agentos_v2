@@ -132,7 +132,21 @@ test(
       await sidebar
         .getByRole("button", { name: "System", exact: true })
         .click();
-      await page.getByRole("button", { name: "Refresh", exact: true }).click();
+      const sections = page.getByRole("navigation", {
+        name: "System sections",
+      });
+      const updatesLink = sections.getByRole("button", { name: "Updates" });
+      const usageLink = sections.getByRole("button", { name: "Usage" });
+      const updates = page.getByRole("region", { name: "Updates" });
+      const usage = page.getByRole("region", { name: "Usage", exact: true });
+      await expect(updatesLink).toHaveAttribute("aria-current", "page");
+      await expect(updates).toContainText("No update notices.");
+      await expect(usage).toBeHidden();
+      await capture("system-updates");
+      await usageLink.click();
+      await expect(usageLink).toHaveAttribute("aria-current", "page");
+      await expect(updates).toBeHidden();
+      await usage.getByRole("button", { name: "Refresh", exact: true }).click();
       await expect(
         page.getByRole("button", { name: "My Writing Account", exact: true }),
       ).toContainText("14%");
@@ -140,7 +154,18 @@ test(
         .getByRole("button", { name: "Control Center", exact: true })
         .click();
       const pill = sidebar.getByRole("button", { name: "Show usage" });
+      const systemButton = sidebar.getByRole("button", {
+        name: "System",
+        exact: true,
+      });
       const card = page.getByRole("dialog", { name: "Usage allowances" });
+      await expect(pill).toHaveCSS("border-top-width", "0px");
+      await expect(pill).toHaveCSS(
+        "border-radius",
+        await systemButton.evaluate(
+          (button) => getComputedStyle(button).borderRadius,
+        ),
+      );
       await expect(pill).toContainText("∞");
       await expect(pill.locator("span[style*='height:']")).toHaveCount(3);
       await pill.hover();
@@ -176,21 +201,16 @@ test(
       await expect(card).toBeVisible();
       await card.getByRole("button", { name: "Open Usage" }).click();
 
-      await expect(page.getByRole("tab", { name: "Usage" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
-      const codex = page.getByRole("button", {
+      await expect(usageLink).toHaveAttribute("aria-current", "page");
+      const codex = usage.getByRole("button", {
         name: "Engineering Seat",
         exact: true,
       });
-      const claude = page.getByRole("button", {
+      const claude = usage.getByRole("button", {
         name: "My Writing Account",
         exact: true,
       });
-      const rows = page
-        .getByRole("tabpanel")
-        .getByRole("button", { expanded: false });
+      const rows = usage.getByRole("button", { expanded: false });
       await expect(rows).toHaveCount(2);
       await expect(rows).toContainText([
         "My Writing Account",
@@ -213,11 +233,16 @@ test(
       ).toContainText("Tokens and estimated cost");
       await capture("system");
 
+      await updatesLink.click();
+      await expect(updates).toBeVisible();
       await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
       await expect(pill).toBeVisible();
       await pill.hover();
       await expect(card).toContainText("Engineering Seat");
       await capture("collapsed");
+      await card.getByRole("button", { name: "Open Usage" }).click();
+      await expect(usageLink).toHaveAttribute("aria-current", "page");
+      await expect(usage).toBeVisible();
     } finally {
       await app.close();
       await rm(directory, { recursive: true, force: true });

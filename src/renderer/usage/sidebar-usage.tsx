@@ -11,6 +11,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "../components/ui/popover";
+import { SidebarMenuButton } from "../components/ui/sidebar";
 import { Button } from "../ui/controls";
 import {
   accountReadings,
@@ -154,14 +155,8 @@ export function SidebarUsage({
       }}
     >
       <PopoverTrigger asChild>
-        <Button
-          variant="outline"
-          size={expanded ? "sm" : "icon-sm"}
-          className={
-            expanded
-              ? "h-9 w-full justify-between gap-1 rounded-full px-2 text-xs"
-              : "self-center"
-          }
+        <SidebarMenuButton
+          type="button"
           aria-label="Show usage"
           onPointerEnter={() => {
             stay();
@@ -181,7 +176,7 @@ export function SidebarUsage({
               <span>Usage</span>
               <span
                 aria-hidden
-                className="flex items-center gap-1 overflow-hidden"
+                className="ml-auto flex items-center gap-1 overflow-hidden"
               >
                 {rows.map(({ account, latest }) => (
                   <span
@@ -214,7 +209,7 @@ export function SidebarUsage({
           ) : (
             <ChartNoAxesColumnIncreasing aria-hidden />
           )}
-        </Button>
+        </SidebarMenuButton>
       </PopoverTrigger>
       <PopoverContent
         align="end"

@@ -313,8 +313,10 @@ are copied into userData under the activated agent ID and video state.
 
 ## Account usage
 
-Control Center is the empty startup page. The sidebar Usage pill and System’s
-Usage tab read the same account history through the authorized shell IPC.
+Control Center is the empty startup page. System uses the same section navigation
+as Settings, opens on Updates, and opens directly to Usage from the sidebar’s
+Usage pill. The pill and Usage section read the same account history through the
+authorized shell IPC.
 Quota reads carry numeric metadata only. Claude reports subscription windows
 during turns. Codex uses the connected profile’s app-server quota call.
 Usage lists connected accounts by their configured names, with recognized

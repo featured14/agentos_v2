@@ -65,6 +65,7 @@ export function AppSidebar({
   showNotifications,
   systemOpen,
   showSystem,
+  showUsage,
   projects,
 }: {
   agents: ChatAgent[];
@@ -76,6 +77,7 @@ export function AppSidebar({
   showNotifications(): void;
   systemOpen: boolean;
   showSystem(): void;
+  showUsage(): void;
   selected?: string;
   limited: boolean;
   working: boolean;
@@ -260,12 +262,16 @@ export function AppSidebar({
         </SidebarFooter>
       )}
       <SidebarFooter>
-        <SidebarUsage
-          accounts={accounts}
-          usage={usage}
-          navigate={showSystem}
-          expanded={open}
-        />
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarUsage
+              accounts={accounts}
+              usage={usage}
+              navigate={showUsage}
+              expanded={open}
+            />
+          </SidebarMenuItem>
+        </SidebarMenu>
       </SidebarFooter>
       <SidebarRail />
       <AmbientWave />
