@@ -338,6 +338,9 @@ test(
     });
     try {
       const page = await app.firstWindow();
+      await expect(
+        page.getByRole("heading", { name: "Control Center" }),
+      ).toBeVisible();
       const id = await connectAccount(page, "claude", "Reset account");
       const now = Date.now();
       const db = new DatabaseSync(join(directory, "agentos.db"), {
