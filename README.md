@@ -67,7 +67,8 @@ typecheck, lint and format checks separately. Use `npm test` and
 `npm run test:e2e` for full runs before a release.
 
 QA agents must use the background e2e scripts. They create hidden, non-focusable
-windows and hide the Dock icon on macOS. The test uses a
+windows and hide the Dock icon on macOS. Electron mutes all test web contents
+while the renderer still runs its audio code. The test uses a
 separate main entry and temporary app data. The test captures
 screens using Electron; set `AGENTOS_SCREENSHOT_DIR` to also keep copies in a
 specific directory.

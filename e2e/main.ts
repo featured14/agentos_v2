@@ -35,6 +35,9 @@ if (process.platform === "darwin") {
   app.setActivationPolicy("accessory");
   app.dock?.hide();
 }
+app.on("web-contents-created", (_event, contents) => {
+  contents.setAudioMuted(true);
+});
 startApp(
   join(__dirname, "../out"),
   (options) =>
