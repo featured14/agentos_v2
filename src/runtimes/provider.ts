@@ -8,7 +8,6 @@ import type {
   RuntimeId,
 } from "../shared/runtimes";
 import { checkClaude, loginClaude } from "./claude";
-import { readGeminiUsage } from "../usage/gemini";
 import type { Quota } from "../shared/usage";
 import { checkCodex, loginCodex, readCodexUsage } from "./codex";
 import type { Credentials } from "./credentials";
@@ -31,7 +30,6 @@ export interface RuntimeProvider {
     profile: Profile,
     bin: string,
   ): Promise<Quota[] | "unlimited">;
-  readGeminiUsage?(): Promise<Quota[] | undefined>;
   clear(profile: Profile): Promise<void>;
 }
 export function provider(
@@ -95,7 +93,6 @@ export function provider(
       return check(profile, bin, login.signal);
     },
     check,
-    readGeminiUsage,
     async readCodexUsage(profile, bin) {
       return readCodexUsage(bin, await options(profile));
     },

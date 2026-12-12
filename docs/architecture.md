@@ -322,12 +322,13 @@ authorized shell IPC.
 Quota reads carry numeric metadata only. Claude reports subscription windows
 during turns. Codex uses the connected profile’s app-server quota call.
 Usage lists connected accounts by runtime and configured label. Personal Claude
-accounts come first, followed by personal Codex, Gemini, and the remaining
+accounts come first, followed by personal Codex and the remaining
 accounts. Usage groups a default Claude profile with no reported plan with
-personal Claude accounts. Default profiles come first within each group. Gemini
-has no account settings entry and appears when the local Antigravity CLI is
-found or stored Gemini readings exist. A failed poll leaves the account visible.
-Codex and Gemini are polled at five-minute intervals while the window is visible.
+personal Claude accounts. Default profiles come first within each group.
+v2 supports Claude and Codex runtime accounts. Usage ignores legacy Gemini CLI
+readings, which expire under the quota retention policy.
+Codex is polled at five-minute intervals while the window is visible.
+A failed poll leaves the account visible.
 Codex quota reads skip accounts with active turns. A completed Codex turn
 triggers a refresh, subject to a one-minute minimum interval.
 A Codex account with a successful quota response explicitly reporting neither

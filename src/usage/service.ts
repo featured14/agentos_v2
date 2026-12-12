@@ -1,6 +1,5 @@
 import type { Account, RuntimeState } from "../shared/runtimes";
 import {
-  geminiUsageId,
   usageInterval,
   type ClaudeUsageAttempt,
   type Quota,
@@ -19,7 +18,6 @@ export function usageService(
   state: () => Promise<RuntimeState>,
 ) {
   const unlimited = new Map<string, number>();
-  let geminiAvailable = false;
   const attempts = new Map<string, UsageReadAttempt>();
   const pending = new Map<string, Promise<void>>();
   const codexTurns = new Map<
@@ -28,8 +26,7 @@ export function usageService(
   >();
   function observe(
     account: string,
-    source: "Codex" | "Gemini CLI",
-    read: () => Promise<Quota[] | "unlimited" | undefined>,
+    read: () => Promise<Quota[] | "unlimited">,
     interval: number,
   ) {
     const current = pending.get(account);
@@ -40,14 +37,6 @@ export function usageService(
     const work = Promise.resolve()
       .then(read)
       .then(async (readings) => {
-        if (readings === undefined) {
-          attempts.set(account, {
-            at: now,
-            error: "Gemini CLI was not found.",
-          });
-          return;
-        }
-        if (account === geminiUsageId) geminiAvailable = true;
         if (readings === "unlimited") {
           unlimited.set(account, Date.now());
         } else if (readings.length) {
@@ -63,15 +52,14 @@ export function usageService(
         } else {
           attempts.set(account, {
             at: now,
-            error: `${source} returned no usable quota reading.`,
+            error: "Codex returned no usable quota reading.",
           });
         }
       })
       .catch(() => {
-        if (account === geminiUsageId) geminiAvailable = true;
         attempts.set(account, {
           at: now,
-          error: `${source} quota request failed.`,
+          error: "Codex quota request failed.",
         });
       })
       .finally(() => pending.delete(account));
@@ -92,7 +80,6 @@ export function usageService(
     }
     return observe(
       account.id,
-      "Codex",
       () => provider.readCodexUsage!(account, bin),
       interval,
     );
@@ -121,26 +108,21 @@ export function usageService(
     },
     async read(): Promise<UsageSnapshot> {
       const current = await state();
-      await Promise.all([
-        ...current.accounts.map((account) =>
+      await Promise.all(
+        current.accounts.map((account) =>
           codex(account, current.detection.codex?.path, usageInterval),
         ),
-        provider.readGeminiUsage &&
-          observe(
-            geminiUsageId,
-            "Gemini CLI",
-            () => provider.readGeminiUsage!(),
-            usageInterval,
-          ),
-      ]);
+      );
       const history = await storage.usageHistory(Date.now());
       const connected = current.accounts
         .filter(({ status }) => status === "connected")
         .map(({ id }) => id);
-      const ids = new Set([...connected, geminiUsageId]);
+      const ids = new Set(connected);
       const unlimitedAccounts = connected.filter((id) => unlimited.has(id));
       return {
-        ...history,
+        readings: history.readings.filter(({ account }) => ids.has(account)),
+        totals: history.totals.filter(({ account }) => ids.has(account)),
+        days: history.days.filter(({ account }) => ids.has(account)),
         unlimitedAccounts,
         unlimitedReadAt: Object.fromEntries(
           unlimitedAccounts.map((id) => [id, unlimited.get(id)!]),
@@ -148,9 +130,6 @@ export function usageService(
         attempts: Object.fromEntries(
           [...attempts].filter(([id]) => ids.has(id)),
         ),
-        geminiAvailable:
-          geminiAvailable ||
-          history.readings.some(({ account }) => account === geminiUsageId),
       };
     },
     async settled(accountId: string) {

@@ -46,13 +46,11 @@ export type UsageSnapshot = UsageHistory & {
   unlimitedAccounts: string[];
   unlimitedReadAt: Record<string, number>;
   attempts: Record<string, UsageReadAttempt>;
-  geminiAvailable: boolean;
 };
-export const geminiUsageId = "gemini";
 export type UsageAccount = {
   id: string;
   name: string;
-  source: RuntimeId | typeof geminiUsageId;
+  source: RuntimeId;
   unlimited: boolean;
 };
 

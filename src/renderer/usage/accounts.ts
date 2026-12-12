@@ -1,6 +1,5 @@
 import { isPersonalAccount, type Account } from "../../shared/runtimes";
 import {
-  geminiUsageId,
   localDay,
   type UsageAccount,
   type UsageHistory,
@@ -29,16 +28,6 @@ export function usageAccounts(configured: Account[], usage?: UsageSnapshot) {
   return [
     ...personal.filter(({ runtime }) => runtime === "claude").map(account),
     ...personal.filter(({ runtime }) => runtime === "codex").map(account),
-    ...(usage?.geminiAvailable
-      ? [
-          {
-            id: geminiUsageId,
-            name: "Gemini",
-            source: geminiUsageId,
-            unlimited: false,
-          } satisfies UsageAccount,
-        ]
-      : []),
     ...connected.filter((profile) => !isPersonalForUsage(profile)).map(account),
   ];
 }

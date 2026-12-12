@@ -40,18 +40,18 @@ async function connect(page: Page, runtime: RuntimeId, label: string) {
 }
 
 test(
-  "five accounts each show once with their runtime; rename persists; a failed read shows a short safe error",
+  "four accounts each show once with their runtime; rename persists; a failed read shows a short safe error",
   { tag: ["@renderer", "@storage"] },
   async ({}, info) => {
     test.setTimeout(120_000);
-    const directory = await mkdtemp(join(tmpdir(), "agentos-usage-five-"));
+    const directory = await mkdtemp(join(tmpdir(), "agentos-usage-four-"));
     const launch = () =>
       electron.launch({
         args: [resolve(".test-build/e2e.js"), "--agentos-e2e"],
         env: {
           ...process.env,
           AGENTOS_E2E_USER_DATA: directory,
-          AGENTOS_E2E_USAGE: "five",
+          AGENTOS_E2E_USAGE: "four",
         },
       });
     let app: ElectronApplication = await launch();
@@ -89,14 +89,13 @@ test(
           VALUES (?, 'sevenDay', ?, ?, ?, ?, 0)
         `);
         const at = now - 60_000;
-        for (const account of [claudeId, "gemini"])
-          insert.run(
-            account,
-            Math.floor(at / 300_000),
-            at,
-            0.4,
-            now + 3_600_000,
-          );
+        insert.run(
+          claudeId,
+          Math.floor(at / 300_000),
+          at,
+          0.4,
+          now + 3_600_000,
+        );
       } finally {
         db.close();
       }
@@ -107,7 +106,6 @@ test(
       const names = [
         "Claude · Personal",
         "Codex · Personal",
-        "Gemini",
         "Claude · SponsorUnited",
         "Codex · SponsorUnited",
       ];
@@ -131,7 +129,7 @@ test(
           usage.getByRole("button", { name, exact: true }),
         ).toHaveCount(1);
       await expect(usage.getByRole("button", { expanded: false })).toHaveCount(
-        5,
+        4,
       );
 
       // A failed Codex read: short error, no secret.
@@ -182,7 +180,7 @@ test(
         usage.getByRole("button", { name: "Claude · Personal", exact: true }),
       ).toHaveCount(0);
       await expect(usage.getByRole("button", { expanded: false })).toHaveCount(
-        5,
+        4,
       );
 
       // Survives a relaunch.

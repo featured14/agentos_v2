@@ -130,6 +130,15 @@ test(
             now + 60 * 60_000,
           );
         }
+        // Simulate a database with quota history from the former CLI poller.
+        insert.run(
+          "gemini",
+          "sevenDay",
+          Math.floor(now / 300_000),
+          now,
+          0.4,
+          null,
+        );
         db.prepare(
           `
           INSERT INTO usage_turns (turn, account, at, input, output, cost)
@@ -163,6 +172,9 @@ test(
           exact: true,
         }),
       ).toContainText("14%");
+      await expect(usage.getByRole("button", { expanded: false })).toHaveCount(
+        2,
+      );
       await sidebar
         .getByRole("button", { name: "Control Center", exact: true })
         .click();

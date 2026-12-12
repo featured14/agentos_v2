@@ -1,15 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
-import {
-  geminiUsageId,
-  quota,
-  turnUsage,
-  usageHistory,
-  usageInterval,
-} from "../shared/usage";
+import { quota, turnUsage, usageHistory, usageInterval } from "../shared/usage";
 import { transaction, type Schema } from "../storage/migrations";
 
-const account = z.union([z.uuid(), z.literal(geminiUsageId)]);
+const account = z.uuid();
 export const usageObservation = z.strictObject({
   account,
   readings: z.array(quota).max(2),

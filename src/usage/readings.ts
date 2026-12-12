@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { quota, usageInterval, windows, type Quota } from "../shared/usage";
+import { usageInterval, windows, type Quota } from "../shared/usage";
 
 const claudeWindow = z.object({
   utilization: z.number().min(0).max(1).optional(),
@@ -80,55 +80,5 @@ export function codexReadings(
         rejected: false,
       },
     ];
-  });
-}
-
-const geminiResult = z.object({
-  status: z.literal("SUCCESS"),
-  command: z.object({
-    name: z.literal("usage"),
-    data: z.object({
-      groups: z.array(
-        z.object({ name: z.string(), buckets: z.array(z.unknown()) }),
-      ),
-    }),
-  }),
-});
-const geminiBucket = z.object({
-  window: z.string(),
-  remaining_fraction: z.number().min(0).max(1),
-  reset_time: z.string().optional(),
-});
-
-export function geminiReadings(
-  value: unknown,
-  at: number,
-): Quota[] | undefined {
-  const groups = geminiResult.safeParse(value).data?.command.data.groups;
-  const buckets = groups?.find(({ name }) => name === "Gemini Models")?.buckets;
-  if (!buckets) return;
-  return windows.flatMap((window, index) => {
-    for (const raw of buckets) {
-      const bucket = geminiBucket.safeParse(raw).data;
-      const name = bucket?.window.toLowerCase().replace(/[-_ ]/g, "");
-      if (
-        !bucket ||
-        !(index === 0
-          ? name === "fivehour" || name === "5hour"
-          : name === "weekly")
-      )
-        continue;
-      const reset = Date.parse(bucket.reset_time ?? "");
-      return [
-        quota.parse({
-          window,
-          at,
-          used: 1 - bucket.remaining_fraction,
-          resets: reset > 0 ? reset : null,
-          rejected: false,
-        }),
-      ];
-    }
-    return [];
   });
 }
