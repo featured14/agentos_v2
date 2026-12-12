@@ -667,8 +667,8 @@ describe("runtimes.titleTarget", () => {
     {
       runtime: "codex",
       plan: "pro",
-      cheap: model("gpt-6-luna", ["low", "medium"]),
-      effort: "low",
+      cheap: model("gpt-6-luna", ["low", "none", "medium"]),
+      effort: "none",
     },
     {
       runtime: "codex",
@@ -679,8 +679,8 @@ describe("runtimes.titleTarget", () => {
     {
       runtime: "claude",
       plan: "team",
-      cheap: model("haiku", ["low", "high"]),
-      effort: "low",
+      cheap: model("haiku", ["medium", "high"]),
+      effort: "medium",
     },
   ] as const)(
     "uses the bound $runtime account on the $plan plan and its cheap settings",
