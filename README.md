@@ -73,6 +73,22 @@ separate main entry and temporary app data. The test captures
 screens using Electron; set `AGENTOS_SCREENSHOT_DIR` to also keep copies in a
 specific directory.
 
+Managed-runtime QA can opt into foreground Electron with
+`AGENTOS_E2E_FOREGROUND=1`. The managed fixture uses the production supervisor,
+updater server, network bridge, install/receipt logic and startup detection;
+release bytes and platform signature/probe dependencies are deterministic test
+fixtures. No real credentials or vendor network requests are used. The deadline
+regression holds a startup check open while the child publishes after the
+1.5-second detection cap, then requires the checklist to refresh automatically.
+Run the foreground regression and affected update flows with:
+
+```sh
+env AGENTOS_E2E_FOREGROUND=1 OMP_NUM_THREADS=4 UV_THREADPOOL_SIZE=4 nice -n 10 npm run test:e2e -- e2e/runtime-updates-process.spec.ts e2e/runtime-updates.spec.ts e2e/runtime-updates-states.spec.ts e2e/runtime-updates-tamper.spec.ts --repeat-each=3
+```
+
+This verifies the supervised path, not real macOS proxy routing or enterprise
+certificate trust; those require a configured host-network check.
+
 ### Circadian theme
 
 The colours follow the local time (Aurora, Zenith, Horizon, Eclipse; see

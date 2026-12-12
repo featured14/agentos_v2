@@ -1,5 +1,5 @@
 import { ipcMain, type BrowserWindow } from "electron";
-import type { ManagedRuntimes } from "../runtimes/managed/updates";
+import type { ManagedRuntimes } from "../runtimes/managed/module";
 import { runtimeUpdateAction } from "../shared/runtime-updates";
 import { channels } from "../shared/shell";
 import type { shellAuthorization } from "./agent-ipc";

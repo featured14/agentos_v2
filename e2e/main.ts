@@ -1,12 +1,10 @@
-import {
-  fixtureBinary,
-  fixtureReleases,
-} from "../tests/fixtures/managed-runtime/releases";
+import { fixtureBinary } from "../tests/fixtures/managed-runtime/releases";
+import { loadManagedRuntimes } from "../src/runtimes/managed/module";
 import { codexReadings } from "../src/usage/readings";
 import type { NoticeInput } from "../src/shared/notifications";
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { mkdirSync } from "node:fs";
-import { mkdir, readFile, rename } from "node:fs/promises";
+import { access, mkdir, readFile, rename } from "node:fs/promises";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { startApp } from "../src/main/app";
 import { sandboxCheck } from "../src/main/runtime-checks";
@@ -36,7 +34,8 @@ shell.trashItem = async (path) => {
 const fakeChat = process.env.AGENTOS_E2E_FAKE_CHAT === "1";
 const fixtureCli = resolve(__dirname, "../tests/fixtures/runtime-chat/cli.mjs");
 app.setPath("userData", directory);
-if (process.platform === "darwin") {
+const foreground = process.env.AGENTOS_E2E_FOREGROUND === "1";
+if (process.platform === "darwin" && !foreground) {
   app.setActivationPolicy("accessory");
   app.dock?.hide();
 }
@@ -46,24 +45,36 @@ app.on("web-contents-created", (_event, contents) => {
 const usagePlans = new Map<string, string>();
 const managedFixture =
   process.env.AGENTOS_E2E_MANAGED_RUNTIMES === "1"
-    ? fixtureReleases(
-        directory,
-        async (id) => {
-          if (id === "codex")
-            return readFile(join(directory, "fixture-codex-release"), "utf8");
-          return readFile(
-            join(directory, "fixture-claude-release"),
-            "utf8",
-          ).catch(() => "1.0.0");
+    ? loadManagedRuntimes({
+        entry: join(__dirname, "runtimes/managed/host.js"),
+        data: directory,
+        fetch: async (url) => {
+          const [, , id, file] = new URL(url).pathname.split("/");
+          if (id !== "claude" && id !== "codex")
+            throw new Error("Invalid fixture runtime.");
+          if (file === "stable") {
+            const version = await readFile(
+              join(directory, `fixture-${id}-release`),
+              "utf8",
+            ).catch((error) => {
+              if (id === "claude") return "1.0.0";
+              throw error;
+            });
+            return new Response(version);
+          }
+          const tamper = await readFile(join(directory, "fixture-tamper")).then(
+            () => true,
+            () => false,
+          );
+          return new Response(
+            tamper
+              ? Uint8Array.of(1, 2, 3, 4, 5)
+              : id === "claude"
+                ? fixtureBinary
+                : await readFile(join(directory, "fixture-codex.tar.gz")),
+          );
         },
-        async () =>
-          new Response(
-            await readFile(join(directory, "fixture-tamper")).then(
-              () => Uint8Array.of(1, 2, 3, 4, 5),
-              () => fixtureBinary,
-            ),
-          ),
-      )
+      })
     : undefined;
 (globalThis as { qaManaged?: unknown }).qaManaged = managedFixture;
 startApp(
@@ -71,8 +82,8 @@ startApp(
   (options) =>
     new BrowserWindow({
       ...options,
-      show: false,
-      focusable: false,
+      show: foreground,
+      focusable: foreground,
       paintWhenInitiallyHidden: true,
     }),
   () => {
@@ -91,6 +102,7 @@ startApp(
     };
     return {
       async detect(runtime) {
+        if (managedFixture) return managedFixture.detect(runtime);
         if (fakeChat) return { path: fixtureCli, version: "1.2.3" };
         const path = "/fixture/" + runtime;
         if (runtime !== "codex") return { path, version: "1.2.3" };
@@ -173,13 +185,21 @@ startApp(
   // runs turns through the fixture CLI.
   {
     ...sandboxCheck,
-    run: () =>
-      fakeChat
+    run: async () => {
+      while (
+        await access(join(directory, "fixture-check-hold")).then(
+          () => true,
+          () => false,
+        )
+      )
+        await new Promise((done) => setTimeout(done, 25));
+      return fakeChat
         ? { state: "pass", detail: "Fixture launcher." }
         : {
             state: "warning",
             detail: "Seatbelt is unavailable. Live chat is disabled.",
-          },
+          };
+    },
   },
   fakeChat ? join(__dirname, "agent/host.js") : undefined,
   (post) => {

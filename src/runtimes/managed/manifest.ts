@@ -50,6 +50,15 @@ export const disableClaudeUpdates = {
 export const disableCodexUpdates = ["-c", "check_for_update_on_startup=false"];
 
 const os = "darwin";
+export const releaseHosts = {
+  claude: ["downloads.claude.ai", "storage.googleapis.com"],
+  codex: [
+    "releases.openai.com",
+    "api.github.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
+  ],
+};
 const stable = { channels: ["stable"], defaultChannel: "stable" };
 const probe = {
   args: ["--version"],
@@ -81,13 +90,7 @@ export function runtimeManifests(
   fetch: Fetch,
   directory?: string,
 ): Record<RuntimeId, RuntimeBinaryManifest> {
-  const claudeHosts = ["downloads.claude.ai", "storage.googleapis.com"];
-  const codexHosts = [
-    "releases.openai.com",
-    "api.github.com",
-    "github.com",
-    "release-assets.githubusercontent.com",
-  ];
+  const { claude: claudeHosts, codex: codexHosts } = releaseHosts;
   const claudeRoot = "https://downloads.claude.ai/claude-code-releases";
   const codexRoot = "https://releases.openai.com/codex";
   const githubApi = "https://api.github.com/repos/openai/codex/releases";

@@ -31,12 +31,29 @@ export class StartupChecks {
       state: "pending",
       detail: "Checking…",
     }));
-    this.running = Promise.all(
+    this.running = this.runProviders().then(() => {
+      this.running = undefined;
+    });
+    return this.running;
+  }
+
+  /** Refresh selected rows while their last results remain available. */
+  async refresh(ids: readonly string[]) {
+    while (this.running) await this.running;
+    await this.runProviders(ids);
+  }
+
+  private async runProviders(ids?: readonly string[]) {
+    // A full retry replaces this array, so results from an older refresh
+    // cannot overwrite that retry's results.
+    const results = this.results;
+    await Promise.all(
       this.providers.map(async ({ id, label, run }, index) => {
+        if (ids && !ids.includes(id)) return;
         try {
-          this.results[index] = { id, label, ...(await run()) };
+          results[index] = { id, label, ...(await run()) };
         } catch {
-          this.results[index] = {
+          results[index] = {
             id,
             label,
             state: "fail",
@@ -44,9 +61,6 @@ export class StartupChecks {
           };
         }
       }),
-    ).then(() => {
-      this.running = undefined;
-    });
-    return this.running;
+    );
   }
 }

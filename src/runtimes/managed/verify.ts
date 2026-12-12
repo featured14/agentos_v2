@@ -24,6 +24,16 @@ const fileInfo = z.object({
     .int()
     .min(0)
     .max(512 * 1024 * 1024),
+  identity: z
+    .strictObject({
+      dev: z.number().int().nonnegative(),
+      ino: z.number().int().nonnegative(),
+      mtimeMs: z.number().finite(),
+      ctimeMs: z.number().finite(),
+      mode: z.number().int().nonnegative(),
+      signed: z.boolean(),
+    })
+    .optional(),
 });
 export const receiptSchema = z.object({
   version: stableVersion,
@@ -36,6 +46,92 @@ export const receiptSchema = z.object({
   files: z.array(fileInfo).min(1).max(512),
 });
 export type Receipt = z.infer<typeof receiptSchema>;
+
+export async function receiptFiles(
+  root: string,
+  files: Receipt["files"],
+  signed: Set<string>,
+): Promise<Receipt["files"]> {
+  return Promise.all(
+    files.map(async (file) => {
+      const info = await lstat(join(root, file.path));
+      return {
+        ...file,
+        identity: {
+          dev: info.dev,
+          ino: info.ino,
+          mtimeMs: info.mtimeMs,
+          ctimeMs: info.ctimeMs,
+          mode: info.mode,
+          signed: signed.has(file.path),
+        },
+      };
+    }),
+  );
+}
+
+/** No hashing or probes: accept only the exact files recorded after verification. */
+export async function verifyReceipt(
+  root: string,
+  manifest: RuntimeBinaryManifest,
+  receipt: Receipt,
+  checkTeam = verifyTeam,
+) {
+  const expected = new Map(receipt.files.map((file) => [file.path, file]));
+  if (expected.size !== receipt.files.length)
+    throw new Error("Runtime receipt contains duplicate paths.");
+  if (
+    receipt.files.reduce((sum, file) => sum + file.size, 0) >
+    768 * 1024 * 1024
+  )
+    throw new Error("Runtime package exceeds the unpacked size limit.");
+  const executables = new Set([
+    manifest.entrypoint,
+    ...manifest.verify.executables,
+  ]);
+  for (const path of executables) {
+    if (!expected.get(path)?.identity?.signed)
+      throw new Error("Runtime receipt lacks verified executable metadata.");
+  }
+  let count = 0;
+  let files = 0;
+  async function walk(dir: string, depth: number) {
+    if (depth > 8 || !(await lstat(join(root, dir))).isDirectory())
+      throw new Error("Invalid runtime directory.");
+    for (const name of await readdir(join(root, dir))) {
+      if (++count > 512)
+        throw new Error("Runtime package has too many entries.");
+      const path = safeFile.parse(dir ? `${dir}/${name}` : name);
+      const info = await lstat(join(root, path));
+      if (info.isDirectory()) {
+        await walk(path, depth + 1);
+        continue;
+      }
+      if (path === "install.json") continue;
+      const file = expected.get(path);
+      const saved = file?.identity;
+      if (
+        !file ||
+        !saved ||
+        !info.isFile() ||
+        info.nlink !== 1 ||
+        info.size !== file.size ||
+        info.dev !== saved.dev ||
+        info.ino !== saved.ino ||
+        info.mtimeMs !== saved.mtimeMs ||
+        info.ctimeMs !== saved.ctimeMs ||
+        info.mode !== saved.mode ||
+        (info.mode & 0o777) !== (saved.signed ? 0o555 : 0o444)
+      )
+        throw new Error("Runtime metadata differs from the verified receipt.");
+      files++;
+    }
+  }
+  await walk("", 0);
+  if (files !== expected.size) throw new Error("Runtime files are missing.");
+  for (const path of executables)
+    await checkTeam(join(root, path), manifest.verify.appleTeamId);
+}
 
 export async function fileDigest(path: string) {
   const hash = createHash("sha256");

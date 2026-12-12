@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -21,13 +22,20 @@ import {
 } from "../src/runtimes/managed/catalog";
 import { installRuntime } from "../src/runtimes/managed/install";
 import { runtimeManifests } from "../src/runtimes/managed/manifest";
+import { runtimeNetwork, updaterFetch } from "../src/runtimes/managed/network";
 import {
   probeRuntime,
   RuntimeProbeTimeout,
 } from "../src/runtimes/managed/probe";
 import { runtimeRequest } from "../src/main/runtime-request";
 import { runtimeStore } from "../src/runtimes/managed/store";
-import { fileDigest, tool, verifyTeam } from "../src/runtimes/managed/verify";
+import {
+  fileDigest,
+  receiptFiles,
+  tool,
+  verifyReceipt,
+  verifyTeam,
+} from "../src/runtimes/managed/verify";
 import {
   fixtureBinary,
   fixtureDigest,
@@ -122,7 +130,7 @@ it("moves a tampered active version aside and uses the verified rollback when re
   const { chmod } = await import("node:fs/promises");
   await chmod(path, 0o700);
   await writeFile(path, "tampered");
-  service.stop();
+  await service.stop();
   const offline = async () => {
     throw new Error("Offline");
   };
@@ -370,7 +378,7 @@ it("leaves an installed version in place when its startup probe times out and re
   await vi.waitFor(() =>
     expect(service.status().claude.current?.version).toBe("1.0.0"),
   );
-  service.stop();
+  await service.stop();
 
   const probe = vi
     .fn()
@@ -401,7 +409,7 @@ it("leaves an installed version in place when its startup probe times out and re
     }),
   );
   expect(probe).toHaveBeenCalledTimes(2);
-  restarted.stop();
+  await restarted.stop();
 });
 
 it("checks Electron redirect targets synchronously before following them", async () => {
@@ -628,4 +636,356 @@ it("parses Claude manifests and verifies the downloaded and decompressed zstd co
   await expect(claude.source.release("2.1.333", target)).rejects.toThrow(
     "does not match",
   );
+});
+
+it("publishes current from its receipt before probing current or validating previous", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-warm-"));
+  let latest = "1.0.0";
+  const installed = fixtureReleases(data, async () => latest);
+  installed.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current?.version).toBe(latest),
+  );
+  latest = "1.1.0";
+  installed.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.update?.phase).toBe("ready"),
+  );
+  installed.action({ type: "apply-update", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current?.version).toBe(latest),
+  );
+  await installed.stop();
+  let finishProbe!: () => void;
+  const probe = vi.fn(
+    () =>
+      new Promise<void>((done) => {
+        finishProbe = done;
+      }),
+  );
+  const restarted = fixtureReleases(data, async () => latest, undefined, probe);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude.current?.version).toBe(latest),
+  );
+  expect(restarted.status().claude.previous).toBeUndefined();
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(1));
+  expect(await restarted.detect("claude")).toMatchObject({ version: latest });
+  const stopped = restarted.stop();
+  finishProbe();
+  await stopped;
+});
+
+it("retries repair after discarding an invalid previous version with no current version", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-previous-"));
+  const previous = fixtureReleases(data, async () => "1.0.0");
+  previous.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(previous.status().claude.current?.version).toBe("1.0.0"),
+  );
+  await previous.stop();
+  const path = previous.status().claude.current!.path;
+  await chmod(path, 0o700);
+  await writeFile(path, "tampered");
+  const store = runtimeStore(data, "claude", "fixture");
+  await store.write({
+    channel: "stable",
+    previous: "1.0.0",
+    repairVersion: "1.1.0",
+  });
+  const fetch = vi
+    .fn(async () => new Response(fixtureBinary))
+    .mockRejectedValueOnce(new Error("Offline"));
+  const restarted = fixtureReleases(data, async () => "1.1.0", fetch);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      checking: false,
+      phase: "error",
+      update: { version: "1.1.0", phase: "failed" },
+    }),
+  );
+  expect(await restarted.detect("claude")).toBeNull();
+  expect(
+    await readdir(join(data, "runtimes", "claude", "broken")),
+  ).toHaveLength(1);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      checking: false,
+      current: { version: "1.1.0" },
+    }),
+  );
+  await restarted.stop();
+  const saved = await store.read();
+  expect(saved.current).toBe("1.1.0");
+  expect(saved.previous).toBeUndefined();
+  expect(saved.repairVersion).toBeUndefined();
+});
+
+it("rejects a Codex helper with an invalid signature during receipt verification", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-quick-signature-"));
+  const manifest = runtimeManifests(async () => new Response()).codex;
+  const executables = manifest.verify.executables;
+  const root = data;
+  for (const path of executables) {
+    await mkdir(join(root, path, ".."), { recursive: true });
+    await writeFile(join(root, path), fixtureBinary, { mode: 0o555 });
+  }
+  const files = await receiptFiles(
+    root,
+    executables.map((path) => ({
+      path,
+      size: fixtureBinary.length,
+      sha256: fixtureDigest,
+    })),
+    new Set(executables),
+  );
+  const receipt = {
+    version: manifest.versionRange.min,
+    target: "darwin-arm64",
+    source: "https://example.test/fixture",
+    archiveSha256: fixtureDigest,
+    teamId: manifest.verify.appleTeamId,
+    verifiedAt: new Date().toISOString(),
+    quarantined: false,
+    files,
+  };
+  const checkTeam = vi.fn(async (path: string) => {
+    if (path === join(root, "codex-path/rg"))
+      throw new Error("Invalid signature");
+  });
+  await expect(
+    verifyReceipt(root, manifest, receipt, checkTeam),
+  ).rejects.toThrow("Invalid signature");
+  expect(checkTeam.mock.calls.map(([path]) => path)).toEqual(
+    executables.map((path) => join(root, path)),
+  );
+});
+
+it("retries timed-out probes soon, keeps a usable receipt, and bounds the retry budget", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-retry-"));
+  const installed = fixtureReleases(data, async () => "1.0.0");
+  installed.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current).toBeDefined(),
+  );
+  await installed.stop();
+  const probe = vi.fn(async () => {
+    throw new RuntimeProbeTimeout("Try again");
+  });
+  const restarted = fixtureReleases(
+    data,
+    async () => "1.0.0",
+    undefined,
+    probe,
+    { retryDelaysMs: [5, 10, 15] },
+  );
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() => expect(probe).toHaveBeenCalledTimes(4));
+  expect(restarted.status().claude.current?.version).toBe("1.0.0");
+  await new Promise((done) => setTimeout(done, 60));
+  expect(probe).toHaveBeenCalledTimes(4);
+  await restarted.stop();
+  const recovery = fixtureReleases(data, async () => "1.0.0");
+  recovery.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(recovery.status().claude).toMatchObject({
+      current: { version: "1.0.0" },
+      checking: false,
+    }),
+  );
+  expect(recovery.status().claude.error).toBeUndefined();
+  await recovery.stop();
+});
+
+it("serves verified rollback while the repair download is still pending", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-repair-"));
+  let latest = "1.0.0";
+  const installed = fixtureReleases(data, async () => latest);
+  installed.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current?.version).toBe(latest),
+  );
+  latest = "1.1.0";
+  installed.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.update?.phase).toBe("ready"),
+  );
+  installed.action({ type: "apply-update", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current?.version).toBe(latest),
+  );
+  await installed.stop();
+  const path = installed.status().claude.current!.path;
+  const { chmod } = await import("node:fs/promises");
+  await chmod(path, 0o700);
+  await writeFile(
+    path,
+    fixtureBinary.map((byte) => byte ^ 1),
+  );
+  await chmod(path, 0o555);
+  let finishDownload!: (value: Response) => void;
+  const download = vi.fn(
+    () =>
+      new Promise<Response>((done) => {
+        finishDownload = done;
+      }),
+  );
+  const restarted = fixtureReleases(data, async () => latest, download);
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+  expect(restarted.status().claude.current?.version).toBe("1.0.0");
+  expect(restarted.resolve("claude")?.version).toBe("1.0.0");
+  expect(restarted.status().claude.rolledBack).toBe(true);
+  finishDownload(new Response(fixtureBinary));
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      current: { version: latest },
+      checking: false,
+    }),
+  );
+  await restarted.stop();
+});
+
+it("does not push install changes on lease acquisition or idempotent release", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-lease-"));
+  const installed = fixtureReleases(data, async () => "1.0.0");
+  installed.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude).toMatchObject({
+      current: { version: "1.0.0" },
+      checking: false,
+    }),
+  );
+  const changed = vi.fn();
+  installed.onChanged(changed);
+  const lease = installed.resolve("claude")!;
+  expect(installed.status().claude.activeTurns).toBe(1);
+  lease.release();
+  lease.release();
+  expect(installed.status().claude.activeTurns).toBe(0);
+  expect(changed).not.toHaveBeenCalled();
+  await installed.stop();
+});
+
+it.each([false, true])(
+  "resumes after a download idle timeout without a fixed overall transfer cap (transport bridge: %s)",
+  async (bridge) => {
+    data = await mkdtemp(join(tmpdir(), "managed-idle-"));
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      if (new Headers(init.headers).has("range")) {
+        return new Response(fixtureBinary.slice(2), {
+          status: 206,
+          headers: { "content-range": `bytes 2-4/5` },
+        });
+      }
+      return new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(fixtureBinary.slice(0, 2));
+          },
+        }),
+      );
+    });
+    const network = runtimeNetwork(fetch);
+    const download = bridge
+      ? updaterFetch((request) => network.request(request))
+      : fetch;
+    const manifest = runtimeManifests(download).claude;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const work = installRuntime(
+        download,
+        manifest,
+        {
+          url: "https://downloads.claude.ai/fixture",
+          size: fixtureBinary.length,
+          sha256: fixtureDigest,
+          packaging: "binary",
+        },
+        "2.1.332",
+        "darwin-arm64",
+        join(data, "stage"),
+        join(data, "installed"),
+        () => {},
+        {
+          checkTeam: async () => {},
+          probe: async () => {},
+          quarantined: async () => false,
+        },
+      );
+      // Wait for the first chunk to be written before advancing the idle clock.
+      await vi.waitFor(async () =>
+        expect((await readFile(join(data!, "stage", "download"))).length).toBe(
+          2,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(30_001);
+      await work;
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(await readFile(join(data, "installed", "claude"))).toEqual(
+        Buffer.from(fixtureBinary),
+      );
+      expect((fetch.mock.calls[0]![1].signal as AbortSignal).aborted).toBe(
+        true,
+      );
+    } finally {
+      network.stop();
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("retains a pinned damaged path until release, then repairs without waiting for the periodic check", async () => {
+  data = await mkdtemp(join(tmpdir(), "managed-pinned-repair-"));
+  let latest = "1.0.0";
+  const installed = fixtureReleases(data, async () => latest);
+  installed.action({ type: "install", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current?.version).toBe(latest),
+  );
+  latest = "1.1.0";
+  installed.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.update?.phase).toBe("ready"),
+  );
+  installed.action({ type: "apply-update", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(installed.status().claude.current?.version).toBe(latest),
+  );
+  await installed.stop();
+  const path = installed.status().claude.current!.path;
+  const { chmod } = await import("node:fs/promises");
+  await chmod(path, 0o700);
+  await writeFile(path, "tampered");
+  let retained = [latest];
+  const fetch = vi.fn(async () => new Response(fixtureBinary));
+  const restarted = fixtureReleases(
+    data,
+    async () => latest,
+    fetch,
+    undefined,
+    { retained: () => retained },
+  );
+  restarted.action({ type: "check-updates", runtime: "claude" });
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      current: { version: "1.0.0" },
+      checking: false,
+    }),
+  );
+  expect(await readFile(path, "utf8")).toBe("tampered");
+  expect(fetch).not.toHaveBeenCalled();
+  retained = [];
+  restarted.retentionChanged();
+  await vi.waitFor(() =>
+    expect(restarted.status().claude).toMatchObject({
+      current: { version: latest },
+      checking: false,
+    }),
+  );
+  expect(await readFile(path)).toEqual(Buffer.from(fixtureBinary));
+  expect(restarted.status().claude.update).toBeUndefined();
+  await restarted.stop();
 });

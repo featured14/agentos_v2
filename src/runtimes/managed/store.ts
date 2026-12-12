@@ -16,6 +16,7 @@ const stateSchema = z.strictObject({
   channel: z.literal("stable"),
   current: stableVersion.optional(),
   previous: stableVersion.optional(),
+  repairVersion: stableVersion.optional(),
   availableVersion: stableVersion.optional(),
   lastCheckedAt: z.iso.datetime().optional(),
   blocked: z.boolean().optional(),

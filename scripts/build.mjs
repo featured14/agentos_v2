@@ -16,6 +16,7 @@ await build({
     "src/preload/index.ts",
     "src/agent/host.ts",
     "src/scheduler/host.ts",
+    "src/runtimes/managed/host.ts",
     "src/agent/workload.ts",
     "src/agent/burn.ts",
   ],
@@ -50,6 +51,14 @@ if (process.argv.includes("--e2e")) {
   await build({
     entryPoints: ["tests/fixtures/agent-host.ts"],
     outfile: ".test-build/agent/host.js",
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    target: "node22",
+  });
+  await build({
+    entryPoints: ["tests/fixtures/managed-runtime/e2e-host.ts"],
+    outfile: ".test-build/runtimes/managed/host.js",
     bundle: true,
     platform: "node",
     format: "cjs",
