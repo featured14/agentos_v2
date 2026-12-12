@@ -139,8 +139,9 @@ describe("process-backed modules", () => {
         await expect(module.stop()).rejects.toThrow(
           "Process group could not be stopped",
         );
-        // The retry no longer has a child handle; the retained PID guards it.
-        expect(reaper).toHaveBeenCalledTimes(1);
+        // The retry has no child handle; the retained PID makes it try the
+        // group again, and it stays failed while the reap keeps failing.
+        expect(reaper).toHaveBeenCalledTimes(2);
         expect(module.health()).toBe("degraded");
         expect(module.restart()).toBe(false);
         module.start();

@@ -10,7 +10,7 @@ import {
 import { Bot, TriangleAlert } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
-import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
+import { connectedAccounts } from "../shared/runtimes";
 import type { InboxItem } from "../shared/notifications";
 import { useChatAttention } from "./chat-attention";
 import {

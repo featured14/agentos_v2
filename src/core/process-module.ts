@@ -200,8 +200,6 @@ export class ProcessModule<
     this.status.restarting = false;
     if ((this.child || this.status.pid !== null) && !(await this.end()))
       throw new Error("Process group could not be stopped");
-    if (this.status.pid !== null)
-      throw new Error("Process group could not be stopped");
     this.changed();
   }
 
