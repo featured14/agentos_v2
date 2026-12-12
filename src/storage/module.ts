@@ -3,6 +3,7 @@ import {
   inboxReplies,
   type InboxRequest,
   type NoticeInput,
+  type SoundSettings,
 } from "../shared/notifications";
 import { quota, usageHistory } from "../shared/usage";
 import { usageObservation } from "../usage/storage";
@@ -75,7 +76,19 @@ export function loadStorage(workerPath: string, databasePath: string) {
 
   return {
     notifications: {
-      muted: () => call({ type: "notifications.muted" }, z.boolean()),
+      sounds: () =>
+        call(
+          { type: "notifications.inbox", request: { kind: "sounds" } },
+          inboxReplies.sounds,
+        ),
+      setSounds: (settings: Partial<SoundSettings>) =>
+        call(
+          {
+            type: "notifications.inbox",
+            request: { kind: "setSounds", settings },
+          },
+          inboxReplies.setSounds,
+        ),
       list: () =>
         call(
           { type: "notifications.inbox", request: { kind: "list" } },
@@ -86,8 +99,12 @@ export function loadStorage(workerPath: string, databasePath: string) {
           { type: "notifications.inbox", request: { kind: "open", id } },
           inboxReplies.open,
         ),
-      write: (request: Exclude<InboxRequest, { kind: "list" | "open" }>) =>
-        call({ type: "notifications.inbox", request }, z.null()),
+      write: (
+        request: Exclude<
+          InboxRequest,
+          { kind: "list" | "open" | "sounds" | "setSounds" }
+        >,
+      ) => call({ type: "notifications.inbox", request }, z.null()),
       notice: (notice: NoticeInput, at: number) =>
         call(
           { type: "notifications.notice", notice, at },

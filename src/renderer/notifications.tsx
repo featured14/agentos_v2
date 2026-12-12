@@ -1,17 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, ChevronRight, Monitor, TriangleAlert } from "lucide-react";
 import type { InboxItem } from "../shared/notifications";
-import { playNotificationSound } from "./notification-sound";
+import { playSound } from "./sound-catalogue";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
-import { Switch } from "./components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { EmptyState, Notice } from "./ui/feedback";
 import { Modal } from "./ui/modal";
 import { dateTimeText } from "./work/api";
 
 export function useInbox(active: boolean) {
-  const [data, setData] = useState<{ items: InboxItem[]; muted: boolean }>();
+  const [data, setData] = useState<{ items: InboxItem[] }>();
   const [failed, setFailed] = useState(false);
   const request = useRef(0);
   const reload = useCallback(async () => {
@@ -28,7 +27,7 @@ export function useInbox(active: boolean) {
   useEffect(() => {
     if (!active) return;
     const unsubscribe = window.shell.onInboxEvent((event) => {
-      if (event.sound) void playNotificationSound();
+      if (event.sound) void playSound(event.sound);
       void reload();
     });
     void reload();
@@ -261,48 +260,6 @@ export function NotificationsPage({
           </div>
         </Modal>
       )}
-    </section>
-  );
-}
-
-export function NotificationSettings({
-  inbox,
-}: {
-  inbox: ReturnType<typeof useInbox>;
-}) {
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState(false);
-  async function mute(muted: boolean) {
-    setSaving(true);
-    setError(false);
-    try {
-      await window.shell.inbox({ kind: "mute", muted });
-      await inbox.reload();
-    } catch {
-      setError(true);
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <section className="flex flex-col items-start gap-4 rounded-lg border bg-card p-5">
-      <h2 className="text-lg font-semibold">Notification sounds</h2>
-      <label className="flex items-center gap-3 text-sm">
-        <Switch
-          checked={inbox.data?.muted ?? false}
-          disabled={!inbox.data || inbox.failed || saving}
-          onCheckedChange={(checked) => void mute(checked)}
-        />
-        Mute notification sounds
-      </label>
-      {(error || inbox.failed) && (
-        <p role="alert" className="text-sm text-destructive">
-          Sound settings are unavailable.
-        </p>
-      )}
-      <Button variant="outline" onClick={() => void playNotificationSound()}>
-        Preview Wood tap
-      </Button>
     </section>
   );
 }

@@ -17,6 +17,7 @@ it("rings only for an unread reply outside the focused chat", async () => {
   const chime = createMessageChime({
     focusedChat: () => focused,
     isUnread,
+    getSound: async () => "message-chime",
     play,
   });
 
@@ -49,6 +50,7 @@ it("rings once across chats, including later replies to an already unread chat",
     focusedChat: () => undefined,
     isUnread: async () => true,
     now: () => now,
+    getSound: async () => "message-chime",
     play,
   });
 
@@ -62,4 +64,24 @@ it("rings once across chats, including later replies to an already unread chat",
   now += 10_000;
   await chime({ ...reply, turnId: "later-turn" });
   expect(play).toHaveBeenCalledTimes(2);
+});
+
+it("uses the current choice and skips muted replies without consuming the next burst", async () => {
+  const play = vi.fn(async () => {});
+  const getSound = vi
+    .fn<() => Promise<"wood-tap" | undefined>>()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValue("wood-tap");
+  const chime = createMessageChime({
+    focusedChat: () => undefined,
+    isUnread: async () => true,
+    now: () => 0,
+    getSound,
+    play,
+  });
+
+  await chime(reply);
+  expect(play).not.toHaveBeenCalled();
+  await chime(reply);
+  expect(play).toHaveBeenCalledExactlyOnceWith("wood-tap");
 });

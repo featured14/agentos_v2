@@ -72,7 +72,6 @@ function start(port: MessagePort) {
     bus.onRequest = (request) => {
       switch (request.type) {
         case "notifications.inbox":
-        case "notifications.muted":
         case "notifications.notice":
         case "notifications.delivered":
           return notifications(request);

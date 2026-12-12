@@ -32,10 +32,12 @@ export function installNotificationIpc(
   async function arrival(live: boolean) {
     // Future OS delivery can attach here for newly persisted, live arrivals.
     const now = performance.now();
+    const settings = live && (await store.sounds().catch(() => undefined));
     const sound =
-      live &&
-      !(await store.muted().catch(() => true)) &&
-      now - soundAt >= burstMs;
+      !!settings &&
+      settings.notificationEnabled &&
+      now - soundAt >= burstMs &&
+      settings.notificationSound;
     if (sound) soundAt = now;
     send({ kind: "changed", sound });
   }
@@ -53,6 +55,8 @@ export function installNotificationIpc(
   ipcMain.handle(channels.inbox, async (event, ...args: unknown[]) => {
     authorize(event, args, 1);
     const request = inboxRequest.parse(args[0]);
+    if (request.kind === "sounds") return store.sounds();
+    if (request.kind === "setSounds") return store.setSounds(request.settings);
     if (request.kind === "list") return store.list();
     if (request.kind === "open") {
       const source = await store.open(request.id);

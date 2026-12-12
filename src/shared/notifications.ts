@@ -29,21 +29,52 @@ export const inboxItem = z.strictObject({
 });
 export type InboxItem = z.infer<typeof inboxItem>;
 
+export const soundId = z.enum([
+  "message-chime",
+  "wood-tap",
+  "dawn-bell",
+  "sea-glass",
+  "felt-marimba",
+  "soft-cascade",
+  "warm-bubble",
+  "thumb-piano",
+]);
+export type SoundId = z.infer<typeof soundId>;
+
+export const soundSettings = z.strictObject({
+  notificationSound: soundId,
+  notificationEnabled: z.boolean(),
+  messageSound: soundId,
+  messageEnabled: z.boolean(),
+});
+export type SoundSettings = z.infer<typeof soundSettings>;
+export const defaultSounds = {
+  notificationSound: "wood-tap",
+  notificationEnabled: true,
+  messageSound: "message-chime",
+  messageEnabled: true,
+} satisfies SoundSettings;
+
 export const inboxRequest = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("list") }),
   z.strictObject({ kind: z.literal("open"), id: notificationId }),
   z.strictObject({ kind: z.literal("read"), id: notificationId }),
   z.strictObject({ kind: z.literal("readThrough"), through: notificationId }),
-  z.strictObject({ kind: z.literal("mute"), muted: z.boolean() }),
+  z.strictObject({ kind: z.literal("sounds") }),
+  z.strictObject({
+    kind: z.literal("setSounds"),
+    settings: soundSettings.partial(),
+  }),
 ]);
 export type InboxRequest = z.infer<typeof inboxRequest>;
 
 export const inboxReplies = {
-  list: z.strictObject({ items: z.array(inboxItem), muted: z.boolean() }),
+  list: z.strictObject({ items: z.array(inboxItem) }),
   open: notificationSource.nullable(),
   read: z.null(),
   readThrough: z.null(),
-  mute: z.null(),
+  sounds: soundSettings,
+  setSounds: soundSettings,
 };
 
 export const noticeInput = z.discriminatedUnion("kind", [

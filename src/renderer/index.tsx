@@ -4,11 +4,7 @@ import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
 import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
 import { useChatAttention } from "./chat-attention";
-import {
-  NotificationSettings,
-  NotificationsPage,
-  useInbox,
-} from "./notifications";
+import { NotificationsPage, useInbox } from "./notifications";
 import { useUsage, usageAccounts } from "./usage/data";
 import { UsagePage } from "./usage/usage-page";
 import { SettingsPage } from "./settings-page";
@@ -40,7 +36,7 @@ import {
   useWindowActive,
   windowActive as isWindowActive,
 } from "./lib/window-active";
-import { playMessageChime } from "./message-chime";
+import { playSound } from "./sound-catalogue";
 import { createMessageChime } from "./message-chime-trigger";
 import {
   fade,
@@ -229,7 +225,13 @@ function App() {
   openChatId.current = chatId;
   useEffect(() => {
     const chime = createMessageChime({
-      play: playMessageChime,
+      getSound: async () => {
+        const { messageEnabled, messageSound } = await window.shell.inbox({
+          kind: "sounds",
+        });
+        return messageEnabled ? messageSound : undefined;
+      },
+      play: playSound,
       focusedChat: () => (isWindowActive() ? openChatId.current : undefined),
       isUnread: async (agentId, id) => {
         const [chats, projects] = await Promise.all([
@@ -934,11 +936,7 @@ function App() {
                   </div>
                 </header>
                 {settings ? (
-                  <SettingsPage
-                    state={runtimeState}
-                    load={loadRuntimes}
-                    notifications={<NotificationSettings inbox={inbox} />}
-                  />
+                  <SettingsPage state={runtimeState} load={loadRuntimes} />
                 ) : (
                   <div className="work-body">
                     <Reveal show={limited || listStatus === "error"}>

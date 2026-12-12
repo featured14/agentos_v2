@@ -1,39 +1,43 @@
 let audio: AudioContext | undefined;
 
-export async function playNotificationSound() {
+// Times are in seconds. Attack, decay and stop are relative to the partial start.
+export type PartialTone = readonly [
+  wave: OscillatorType,
+  hz: number,
+  offset: number,
+  peak: number,
+  attack: number,
+  decay: number,
+  stop: number,
+  endHz?: number,
+];
+
+const woodTap = [
+  ["triangle", 290, 0, 0.075, 0.008, 0.14, 0.15],
+  ["sine", 515, 0, 0.019, 0.005, 0.055, 0.06],
+] satisfies PartialTone[];
+
+export async function playNotificationSound(
+  tones: readonly PartialTone[] = woodTap,
+) {
   try {
     audio ??= new AudioContext();
     await audio.resume();
-    const at = audio.currentTime;
-    const notes = [
-      {
-        hz: 290,
-        peak: 0.075,
-        attack: 0.008,
-        decay: 0.14,
-        end: 0.15,
-        wave: "triangle",
-      },
-      {
-        hz: 515,
-        peak: 0.019,
-        attack: 0.005,
-        decay: 0.055,
-        end: 0.06,
-        wave: "sine",
-      },
-    ] as const;
-    for (const note of notes) {
+    const start = audio.currentTime;
+    for (const [wave, hz, offset, peak, attack, decay, stop, endHz] of tones) {
       const oscillator = audio.createOscillator();
       const gain = audio.createGain();
-      oscillator.type = note.wave;
-      oscillator.frequency.setValueAtTime(note.hz, at);
+      const at = start + offset;
+      oscillator.type = wave;
+      oscillator.frequency.setValueAtTime(hz, at);
+      if (endHz !== undefined)
+        oscillator.frequency.exponentialRampToValueAtTime(endHz, at + decay);
       gain.gain.setValueAtTime(0.001, at);
-      gain.gain.linearRampToValueAtTime(note.peak, at + note.attack);
-      gain.gain.exponentialRampToValueAtTime(0.001, at + note.decay);
+      gain.gain.linearRampToValueAtTime(peak, at + attack);
+      gain.gain.exponentialRampToValueAtTime(0.001, at + decay);
       oscillator.connect(gain).connect(audio.destination);
       oscillator.start(at);
-      oscillator.stop(at + note.end);
+      oscillator.stop(at + stop);
       oscillator.onended = () => {
         oscillator.disconnect();
         gain.disconnect();
