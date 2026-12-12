@@ -100,3 +100,18 @@ the space. Cmd/Ctrl+Z restores the literal text immediately after conversion.
 Code and URL text stay literal. Emoji render as native Unicode using a locally
 bundled [iamcal emoji-datasource 16.0.0](https://github.com/iamcal/emoji-data)
 shortcode table. Workspace custom emoji aren't included.
+
+### Notifications
+
+The sidebar bell opens a chronological inbox for reminders and system notices.
+Opening an item marks it read once its source is located. Bulk marking covers
+the items present when confirmation opened. Chat replies and pending shared
+memory approvals use a separate sidebar marker, and viewing a chat only clears
+its unread replies. Opening a reminder preserves existing unread replies in
+that chat. Replies that arrive while the chat is visible and focused are marked
+read. Deleting an agent also removes its reminders and delivery notices.
+
+Settings → Notifications controls the Wood tap sound and offers a preview.
+Notification delivery stays inside AgentOS.
+The update notice hook accepts a version from a future updater. The Electron
+fixture can publish version notices through the same hook.

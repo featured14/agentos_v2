@@ -16,12 +16,13 @@ const day = new Intl.DateTimeFormat(undefined, {
  * in its chat (no model call); a wake-up becomes a system turn in its chat.
  * A schedule set to "a new chat each run", or whose chat is gone, gets a new
  * chat in its project. Each delivery publishes a content-free notification
- * event for the coming Notifications feature.
+ * event for the desktop inbox.
  */
 export function scheduleDelivery(deps: {
   storage: Pick<ReturnType<typeof loadStorage>, "chats" | "schedule">;
   chat: Pick<ReturnType<typeof installChatIpc>, "startWake" | "turnInfo">;
   notifications: NotificationEvents;
+  reminderUnavailable?(run: DueRun): Promise<void>;
   /** The agent's schedule or chats changed (Schedule tab, chat, unread). */
   changed(agentId: string, chatIds: string[]): void;
 }) {
@@ -77,7 +78,11 @@ export function scheduleDelivery(deps: {
       if (run.action === "wake" && deps.chat.turnInfo(run.agentId))
         return "busy";
       const target = await chatFor(run).catch(() => undefined);
-      if (!target) return "unavailable";
+      if (!target) {
+        if (run.action === "notify")
+          await deps.reminderUnavailable?.(run).catch(() => undefined);
+        return "unavailable";
+      }
       const { chatId, newChat, fallback } = target;
       const record = async (turnId: string | null) => {
         const { ok, events } = await storage.schedule({

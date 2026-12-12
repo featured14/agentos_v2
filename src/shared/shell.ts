@@ -1,3 +1,5 @@
+import type { z } from "zod";
+import type { InboxRequest, inboxReplies } from "./notifications";
 import type {
   MemoryActivity,
   MemoryRequest,
@@ -41,6 +43,8 @@ export const channels = {
   agentProcessEvent: "shell:agent-process-event",
   work: "shell:work",
   tasksChanged: "shell:tasks-changed",
+  inbox: "shell:inbox",
+  inboxEvent: "shell:inbox-event",
   schedule: "shell:schedule",
   scheduleChanged: "shell:schedule-changed",
 } as const;
@@ -92,7 +96,13 @@ export type Activation = { agent: ChatAgent } | { error: string };
 /** A deleted agent, with a warning when its home folder stayed in place. */
 export type Deletion = { deleted: true; warning?: string } | { error: string };
 
+export type InboxEvent = { kind: "changed"; sound: boolean };
+
 export interface Shell {
+  inbox<R extends InboxRequest>(
+    request: R,
+  ): Promise<z.infer<(typeof inboxReplies)[R["kind"]]>>;
+  onInboxEvent(listener: (event: InboxEvent) => void): () => void;
   runtimes(): Promise<RuntimeState>;
   runtimeAction(action: RuntimeAction): Promise<{ error?: string }>;
   checks(): Promise<StartupStatus>;

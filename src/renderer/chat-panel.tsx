@@ -247,7 +247,12 @@ const ChatTurn = memo(function ChatTurn({
             <SetChip key={chip.id} mark={chip} openSchedule={openSchedule} />
           ))}
           {reviews?.map((review) => (
-            <div key={review.id} className="mt-2 w-full">
+            <div
+              key={review.id}
+              data-review-id={review.id}
+              tabIndex={-1}
+              className="mt-2 w-full"
+            >
               <ShareReviewCard review={review} />
             </div>
           ))}
@@ -313,6 +318,9 @@ export function ChatPanel({
   header,
   locked,
   openSchedule,
+  notification,
+  notificationLocated,
+  notificationUnavailable,
 }: {
   agent: ChatAgent;
   chat: ReturnType<typeof useChat>;
@@ -326,7 +334,10 @@ export function ChatPanel({
   /** Opens the agent's recall log at this turn. */
   openRecall?: (turnId: string) => void;
   /** A reply to scroll to with its trace open, e.g. from the recall log. */
-  reveal?: { turnId: string; nonce: number };
+  reveal?: { turnId: string; nonce: number; reviewId?: string };
+  notification?: { id: number; runId: string };
+  notificationLocated?(id: number): void;
+  notificationUnavailable?(id: number): void;
   /** Called once the reply is on screen, so it isn't revealed again. */
   revealed?: () => void;
 }) {
@@ -444,9 +455,15 @@ export function ChatPanel({
   }, [chat.loadOlder]);
   useEffect(() => {
     if (!reveal || history !== "ready") return;
-    const target = document.querySelector<HTMLElement>(
-      `[data-turn-id="${reveal.turnId}"]`,
+    const turn = viewport.current?.querySelector<HTMLElement>(
+      `[data-turn-id="${CSS.escape(reveal.turnId)}"]`,
     );
+    const target = reveal.reviewId
+      ? turn?.querySelector<HTMLElement>(
+          `[data-review-id="${CSS.escape(reveal.reviewId)}"]`,
+        )
+      : turn;
+    if (turn && reveal.reviewId && !target) return;
     // An older reply: load earlier pages until it is there. After a failed
     // page the reveal waits for "Try again".
     if (!target && before !== null) {
@@ -454,11 +471,48 @@ export function ChatPanel({
       return;
     }
     stick.current = false;
-    toggleTrace(reveal.turnId, true);
+    if (!reveal.reviewId) toggleTrace(reveal.turnId, true);
     target?.scrollIntoView({ block: "center" });
     target?.focus({ preventScroll: true });
     revealed?.();
-  }, [reveal, toggleTrace, history, revealed, turns, before, older]);
+  }, [
+    reveal,
+    toggleTrace,
+    history,
+    revealed,
+    turns,
+    before,
+    older,
+    reviewsByTurn,
+  ]);
+
+  useEffect(() => {
+    if (!notification || history === "loading") return;
+    if (history === "error") {
+      notificationUnavailable?.(notification.id);
+      return;
+    }
+    const target = viewport.current?.querySelector<HTMLElement>(
+      `[data-reminder-id="${CSS.escape(notification.runId)}"]`,
+    );
+    if (!target) {
+      if (before === null) notificationUnavailable?.(notification.id);
+      else if (older === "idle") void loadOlder.current();
+      return;
+    }
+    stick.current = false;
+    target.scrollIntoView({ block: "center" });
+    target.focus({ preventScroll: true });
+    notificationLocated?.(notification.id);
+  }, [
+    notification,
+    history,
+    before,
+    older,
+    schedule,
+    notificationLocated,
+    notificationUnavailable,
+  ]);
   const active = turns.find((turn) => turn.state === "streaming");
   const viewport = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);

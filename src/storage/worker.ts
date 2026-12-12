@@ -1,3 +1,7 @@
+import {
+  notificationRepository,
+  notificationsSchema,
+} from "../notifications/storage";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -53,6 +57,7 @@ function start(port: MessagePort) {
         tasksSchema,
         runtimeSchema,
         scheduleSchema,
+        notificationsSchema,
       ],
       backups,
     );
@@ -60,8 +65,14 @@ function start(port: MessagePort) {
     const runtimes = runtimeRepository(connection);
     const tasks = taskRepository(connection);
     const schedules = scheduleRepository(connection);
+    const notifications = notificationRepository(connection);
     bus.onRequest = (request) => {
       switch (request.type) {
+        case "notifications.inbox":
+        case "notifications.muted":
+        case "notifications.notice":
+        case "notifications.delivered":
+          return notifications(request);
         case "storage.snapshot":
           return { path: snapshot(connection, backups) };
         case "storage.close":

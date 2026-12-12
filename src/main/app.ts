@@ -31,6 +31,7 @@ import { taskRecallSync } from "./task-recall";
 import { chatTitler } from "./chat-titles";
 import { loadTasks, tasksManifest } from "../tasks/module";
 import { loadScheduler, schedulerManifest } from "../scheduler/module";
+import { installNotificationIpc } from "./notification-ipc";
 import { NotificationEvents } from "./notification-events";
 import { scheduleDelivery } from "./schedule-delivery";
 import { installScheduleIpc } from "./schedule-ipc";
@@ -55,6 +56,8 @@ export function startApp(
   sandbox = sandboxCheck,
   // Lets the e2e fixture run turns with a host that has no Seatbelt.
   hostScript = join(output, "agent/host.js"),
+  // An updater can register its version-available callback here.
+  connectNotices?: (post: ReturnType<typeof installNotificationIpc>) => void,
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -81,8 +84,6 @@ export function startApp(
   // Set once chat IPC exists; until then no turn runs, so no chat is valid.
   let turnChat: (agentId: string) => string | undefined = () => undefined;
   let turnInfo: ReturnType<typeof installChatIpc>["turnInfo"] = () => undefined;
-  // Internal notification events (no consumer yet: the coming
-  // Notifications feature subscribes here).
   const notifications = new NotificationEvents();
   // Set once the window and chat IPC exist (see below).
   let delivery: ReturnType<typeof scheduleDelivery> | undefined;
@@ -314,6 +315,7 @@ export function startApp(
           sandbox: true,
           contextIsolation: true,
           nodeIntegration: false,
+          autoplayPolicy: "no-user-gesture-required",
         },
       });
       if (state?.maximized) window.maximize();
@@ -321,6 +323,12 @@ export function startApp(
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
       const authorize = shellAuthorization(window, url);
+      const postNotice = installNotificationIpc(
+        authorize,
+        storage,
+        notifications,
+        window,
+      );
       ipcMain.handle(
         channels.checks,
         (event, ...args: unknown[]): StartupStatus => {
@@ -397,6 +405,8 @@ export function startApp(
         storage,
         chat,
         notifications,
+        reminderUnavailable: ({ agentId, scheduleId, runId }) =>
+          postNotice({ kind: "delivery", agentId, scheduleId, runId }),
         changed: (agentId, chatIds) => {
           scheduleChanged(agentId, chatIds);
           tasksChanged(agentId);
@@ -458,6 +468,7 @@ export function startApp(
         },
       );
       await window.loadFile(page);
+      connectNotices?.(postNotice);
     })
     .catch((error: unknown) => {
       console.error(error instanceof Error ? error.message : "Startup failed");

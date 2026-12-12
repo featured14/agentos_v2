@@ -1,5 +1,11 @@
+import {
+  inboxItem,
+  inboxReplies,
+  type InboxRequest,
+  type NoticeInput,
+} from "../shared/notifications";
 import { Worker } from "node:worker_threads";
-import type { z } from "zod";
+import { z } from "zod";
 import {
   registryReplies,
   type RegistryRequest,
@@ -66,6 +72,31 @@ export function loadStorage(workerPath: string, databasePath: string) {
   }
 
   return {
+    notifications: {
+      muted: () => call({ type: "notifications.muted" }, z.boolean()),
+      list: () =>
+        call(
+          { type: "notifications.inbox", request: { kind: "list" } },
+          inboxReplies.list,
+        ),
+      open: (id: number) =>
+        call(
+          { type: "notifications.inbox", request: { kind: "open", id } },
+          inboxReplies.open,
+        ),
+      write: (request: Exclude<InboxRequest, { kind: "list" | "open" }>) =>
+        call({ type: "notifications.inbox", request }, z.null()),
+      notice: (notice: NoticeInput, at: number) =>
+        call(
+          { type: "notifications.notice", notice, at },
+          inboxItem.nullable(),
+        ),
+      delivered: (agentId: string, scheduleId: string, runId: string) =>
+        call(
+          { type: "notifications.delivered", agentId, scheduleId, runId },
+          inboxItem.nullable(),
+        ),
+    },
     runtimes: {
       list: () => call({ type: "runtime.list" }, runtimeList),
       write: (
@@ -193,9 +224,15 @@ export function loadStorage(workerPath: string, databasePath: string) {
           chatChanged,
           null,
         ),
-      read: (agentId: string, chatId: string) =>
+      read: (agentId: string, chatId: string, after?: number) =>
         call(
-          { type: "runtime.chat.read", agentId, chatId, now: Date.now() },
+          {
+            type: "runtime.chat.read",
+            agentId,
+            chatId,
+            now: Date.now(),
+            after,
+          },
           chatChanged,
           null,
         ),

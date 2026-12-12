@@ -10,9 +10,7 @@ const base = {
 };
 
 /**
- * Internal, content-free notification events. Today the scheduler publishes
- * them and nothing consumes them: the coming Notifications feature
- * subscribes here (macOS notifications, a bell). They carry IDs only;
+ * Internal, content-free notification events carry IDs only;
  * a consumer reads text through the owner-scoped stores.
  */
 export const notificationEvent = z.discriminatedUnion("type", [

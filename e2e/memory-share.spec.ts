@@ -172,10 +172,32 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
     expect(
       (await library()).memories.find((m) => m.title === "Board numbering"),
     ).toMatchObject({ status: "pending", scope: "everyone" });
+    const mira = sidebar().getByRole("button", {
+      name: /Open Mira.*Needs your attention/,
+    });
+    await expect(mira.locator("[data-attention-dot]")).toBeVisible();
+    const currentChat = sidebar()
+      .getByRole("button", { name: /Needs your attention/ })
+      .and(sidebar().locator("[aria-current=page]"));
+    await expect(currentChat.locator("[data-attention]")).toBeVisible();
+    await expect(currentChat.locator("[data-unread]")).toHaveCount(0);
+    await currentChat.click();
+    await expect(pending.locator("..")).toBeFocused();
+    await sidebar().getByRole("button", { name: "Collapse sidebar" }).click();
+    await expect(mira.locator("[data-attention-dot]")).toBeVisible();
+    await capture(app, "notifications-attention-in-rail");
+    await mira.click();
+    // Opening the agent from the rail leaves the rail as it is.
+    await expect(
+      sidebar().getByRole("button", { name: "Expand sidebar" }),
+    ).toBeVisible();
+    await sidebar().getByRole("button", { name: "Expand sidebar" }).click();
+    await expect(currentChat).toBeVisible();
     await pending.scrollIntoViewIfNeeded();
     await capture(app, "01-pending");
     await pending.getByRole("button", { name: "Approve" }).click();
     await expect(pending).toHaveAttribute("data-review-state", "approved");
+    await expect(sidebar().locator("[data-attention-dot]")).toHaveCount(0);
     await expect(pending.getByRole("button")).toHaveCount(0);
     await expect(pending).toContainText("every agent can now recall it");
     expect(
@@ -312,6 +334,66 @@ test.describe("sharing a memory needs the user's approval", coverage, () => {
       .toBe("active");
     await expect(
       page.getByRole("tab", { name: "Inbox", exact: true }),
+    ).toBeVisible();
+  });
+  test("a background approval shares one amber count with its unread reply", async () => {
+    await page.evaluate(async (agentId) => {
+      const { shell } = window as unknown as { shell: Shell };
+      const project = await shell.work({
+        kind: "projectCreate",
+        agentId,
+        name: "Team calendar",
+      });
+      if (!project.ok) throw new Error(project.error);
+      const chat = await shell.work({
+        kind: "chatCreate",
+        agentId,
+        projectId: project.value.id,
+        title: "Calendar discussion",
+      });
+      if (!chat.ok) throw new Error(chat.error);
+      await shell.chatSend({
+        agentId,
+        chatId: chat.value.id,
+        turnId: crypto.randomUUID(),
+        prompt: `task-tool memory_save ${JSON.stringify({
+          title: "Planning day",
+          content: "Planning takes place on Thursdays.",
+          kind: "fact",
+          scope: "everyone",
+          global: true,
+        })}`,
+      });
+    }, agentId);
+    await openChat();
+    const folder = sidebar().locator('[data-project="Team calendar"]');
+    const folderButton = folder.getByRole("button", {
+      name: /Team calendar project, 1 unread reply, Needs your attention/,
+    });
+    await expect(
+      folder.locator('[data-unread="1"][data-attention="true"]'),
+    ).toBeVisible();
+    await expect(folderButton).toHaveAttribute("aria-expanded", "false");
+    await folderButton.click();
+    const row = folder.getByRole("button", {
+      name: /1 unread reply, Needs your attention/,
+    });
+    await expect(
+      row.locator('[data-unread="1"][data-attention="true"]'),
+    ).toBeVisible();
+    await capture(app, "notifications-unread-and-attention");
+    await row.click();
+    const pending = card("Planning day");
+    await expect(pending.locator("..")).toBeFocused();
+    const currentChat = folder.getByRole("button", {
+      name: /Needs your attention/,
+    });
+    await expect(currentChat.locator("[data-unread]")).toHaveCount(0);
+    await expect(currentChat.locator("[data-attention]")).toBeVisible();
+    await pending.getByRole("button", { name: "Reject" }).click();
+    await expect(folder.locator("[data-attention]")).toHaveCount(0);
+    await expect(
+      sidebar().getByRole("button", { name: "Notifications", exact: true }),
     ).toBeVisible();
   });
 });

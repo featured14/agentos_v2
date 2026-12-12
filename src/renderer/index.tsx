@@ -3,6 +3,12 @@ import { Bot, TriangleAlert } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
 import { connectedAccounts, type RuntimeState } from "../shared/runtimes";
+import { useChatAttention } from "./chat-attention";
+import {
+  NotificationSettings,
+  NotificationsPage,
+  useInbox,
+} from "./notifications";
 import { SettingsPage } from "./settings-page";
 import type {
   AgentEdit,
@@ -76,7 +82,7 @@ function App() {
     "loading",
   );
   const [screen, setScreen] = useState<
-    "agents" | "settings" | "memory" | ChatAgent
+    "agents" | "settings" | "memory" | "notifications" | "system" | ChatAgent
   >("agents");
   // Where the Memory views are: the global page's tab and turn, and the
   // agent page's tab, its Memory tab and turn, and a reply to reveal.
@@ -86,7 +92,24 @@ function App() {
   const [agentMemoryTab, setAgentMemoryTab] =
     useState<AgentMemoryTab>("memories");
   const [agentMemoryTurn, setAgentMemoryTurn] = useState<string>();
-  const [reveal, setReveal] = useState<{ turnId: string; nonce: number }>();
+  const [reveal, setReveal] = useState<{
+    turnId: string;
+    nonce: number;
+    reviewId?: string;
+  }>();
+  const inbox = useInbox(!boot);
+  const attention = useChatAttention(!boot);
+  const [inboxFilter, setInboxFilter] = useState("all");
+  const [inboxSelection, setInboxSelection] = useState<number>();
+  const [inboxError, setInboxError] = useState<string>();
+  const [sourceVisit, setSourceVisit] = useState<{
+    id: number;
+    runId?: string;
+    chatId?: string;
+    located?: boolean;
+    openedAt?: number;
+  }>();
+  const inboxOpen = useRef(0);
   const [working, setWorking] = useState(false);
   const agent = typeof screen === "object" ? screen : undefined;
   // The add or edit wizard opens as a dialog over the Agents view.
@@ -116,6 +139,7 @@ function App() {
   }, [editId]);
   // The agent's projects and chats, and the chat shown for each agent.
   const workspace = useWorkspace(agent?.id);
+  const [focusChatTitle, setFocusChatTitle] = useState<string>();
   const [chatByAgent, setChatByAgent] = useState<Record<string, string>>({});
   const chatId = agent ? chatByAgent[agent.id] : undefined;
   const currentChat = workspace.chats?.find((entry) => entry.id === chatId);
@@ -168,12 +192,16 @@ function App() {
   const windowActive = useWindowActive();
   useEffect(() => {
     if (!agent || !currentChat || !unseen || !windowActive) return;
+    if (sourceVisit && !sourceVisit.chatId) return;
+    const after =
+      sourceVisit?.chatId === currentChat.id ? sourceVisit.openedAt : undefined;
     void work({
       kind: "chatRead",
       agentId: agent.id,
       chatId: currentChat.id,
+      ...(after !== undefined && { after }),
     }).catch(() => undefined);
-  }, [agent?.id, currentChat?.id, unseen, windowActive]);
+  }, [agent?.id, currentChat, unseen, windowActive, sourceVisit]);
   // A chat left without a message is removed (the kernel keeps any chat
   // with a message, a running turn, or the agent's only chat).
   const shownChat = useRef<{ agentId: string; chatId: string }>(undefined);
@@ -254,10 +282,23 @@ function App() {
     });
     setAgentTab("tasks");
   }
-  function openChat(id: string) {
+  function openChat(id: string, fromSidebar = false) {
     if (!agent) return;
+    setSourceVisit(undefined);
     selectChat(agent.id, id);
+    const pending = attention?.chats.get(id);
+    setReveal(pending && { ...pending, nonce: Date.now() });
+    setFocusChatTitle(fromSidebar && !pending ? id : undefined);
   }
+  useEffect(() => {
+    if (!focusChatTitle || focusChatTitle !== currentChat?.id) return;
+    document
+      .querySelector<HTMLElement>(
+        `[data-chat-title="${CSS.escape(focusChatTitle)}"]`,
+      )
+      ?.focus({ preventScroll: true });
+    setFocusChatTitle(undefined);
+  }, [focusChatTitle, currentChat?.id]);
   /** Opens the project's newest chat, or starts its first one. */
   function openProject(project: Project) {
     const newest = workspace.chats?.find(
@@ -343,6 +384,7 @@ function App() {
     const index = list.findIndex((entry) => entry.id === id);
     const next = list[index + 1] ?? list[index - 1];
     setAgents(list.filter((entry) => entry.id !== id));
+    void inbox.reload();
     // Freed once the card has animated out: until then it shows the image.
     setTimeout(() => agentAvatars.forget(id), 1000);
     // Focus moves to the neighbouring card, or to Add agent.
@@ -357,6 +399,8 @@ function App() {
     );
   }
   const openSettings = () => {
+    inboxOpen.current++;
+    setSourceVisit(undefined);
     chat.clearUnavailable();
     setScreen("settings");
   };
@@ -377,6 +421,93 @@ function App() {
     setScreen(target);
     void revealTurn(agentId, turnId);
   }
+
+  function openInbox() {
+    inboxOpen.current++;
+    setSourceVisit(undefined);
+    setInboxError(undefined);
+    setScreen("notifications");
+  }
+
+  function leaveNotification(
+    target: "agents" | "memory" | "system" | ChatAgent,
+  ) {
+    inboxOpen.current++;
+    setSourceVisit(undefined);
+    setReveal(undefined);
+    setScreen(target);
+  }
+
+  const sourceUnavailable = useCallback((id: number) => {
+    setInboxSelection(id);
+    setSourceVisit(undefined);
+    setInboxError("This notification’s source is unavailable.");
+    setScreen("notifications");
+  }, []);
+
+  const sourceLocated = useCallback((id: number) => {
+    setSourceVisit((visit) =>
+      visit?.id === id ? { ...visit, located: true } : visit,
+    );
+    void window.shell.inbox({ kind: "read", id }).catch(() => undefined);
+  }, []);
+
+  async function openNotification(id: number) {
+    const current = ++inboxOpen.current;
+    setInboxSelection(id);
+    setInboxError(undefined);
+    try {
+      const source = await window.shell.inbox({ kind: "open", id });
+      if (current !== inboxOpen.current) return;
+      if (!source) return sourceUnavailable(id);
+      if (source.kind === "update") {
+        setSourceVisit({ id });
+        setScreen("system");
+        return;
+      }
+      const target = agents.find((entry) => entry.id === source.agentId);
+      if (!target) return sourceUnavailable(id);
+      if (source.kind === "delivery") {
+        const result = await window.shell.schedule({
+          kind: "get",
+          agentId: source.agentId,
+          scheduleId: source.scheduleId,
+        });
+        if (current !== inboxOpen.current) return;
+        if (!result.ok || !result.value) return sourceUnavailable(id);
+        setScheduleRoutes((routes) => ({
+          ...routes,
+          [source.agentId]: {
+            view: "detail",
+            scheduleId: source.scheduleId,
+            from: "upcoming",
+          },
+        }));
+        setAgentTab("schedule");
+        setSourceVisit({ id });
+        setScreen(target);
+        return;
+      }
+      await chat.refreshCachedHistory(target.id, source.chatId);
+      if (current !== inboxOpen.current) return;
+      setReveal(undefined);
+      setSourceVisit({
+        id,
+        chatId: source.chatId,
+        runId: source.runId,
+        openedAt: Date.now(),
+      });
+      selectChat(target.id, source.chatId);
+      setScreen(target);
+    } catch {
+      if (current === inboxOpen.current) sourceUnavailable(id);
+    }
+  }
+
+  useEffect(() => {
+    if (sourceVisit && !sourceVisit.chatId && !sourceVisit.located)
+      sourceLocated(sourceVisit.id);
+  }, [sourceVisit, sourceLocated]);
 
   useEffect(() => {
     if (!boot) return;
@@ -489,6 +620,17 @@ function App() {
 
   const readyAccount = connectedAccounts(runtimeState).length > 0;
   const settings = screen === "settings";
+  const systemNotices = inbox.data?.items.filter(
+    (item) => item.source.kind === "update",
+  );
+  const systemUpdate =
+    systemNotices?.find(({ id }) => id === sourceVisit?.id) ??
+    systemNotices?.[0];
+  const backToInbox = sourceVisit && (
+    <Button variant="outline" size="sm" onClick={openInbox}>
+      Back to Notifications
+    </Button>
+  );
   const form = editResult?.id === editId ? editResult?.form : undefined;
   const blocked =
     limited || listStatus !== "ready"
@@ -507,15 +649,20 @@ function App() {
         limited={limited}
         working={working}
         unread={unreadAgents}
+        attention={attention?.agents}
+        notificationsOpen={screen === "notifications"}
+        notificationCount={
+          inbox.data?.items.filter((item) => !item.read).length ?? 0
+        }
+        showNotifications={openInbox}
+        systemOpen={screen === "system"}
+        showSystem={() => leaveNotification("system")}
         settingsOpen={settings}
         showSettings={openSettings}
         memoryOpen={screen === "memory"}
-        showMemory={() => setScreen("memory")}
-        showAgents={() => setScreen("agents")}
-        openAgent={(entry) => {
-          setReveal(undefined);
-          setScreen(entry);
-        }}
+        showMemory={() => leaveNotification("memory")}
+        showAgents={() => leaveNotification("agents")}
+        openAgent={leaveNotification}
         projects={
           agent &&
           workspace.projects &&
@@ -527,8 +674,9 @@ function App() {
               chats={workspace.chats}
               chatId={chatId}
               archivedOpen={agentTab === "archived"}
+              attention={attention?.chats}
               disabled={working}
-              openChat={(entry) => openChat(entry.id)}
+              openChat={(entry) => openChat(entry.id, true)}
               newChat={(projectId) => void newChat(projectId)}
               newProject={() => setProjectDialog({ kind: "new" })}
               viewTasks={viewTasks}
@@ -644,36 +792,52 @@ function App() {
                   agent={agent}
                   chat={chat}
                   openSchedule={openSchedule}
+                  notification={
+                    sourceVisit?.runId &&
+                    sourceVisit.chatId === chatId &&
+                    !sourceVisit.located
+                      ? { id: sourceVisit.id, runId: sourceVisit.runId }
+                      : undefined
+                  }
+                  notificationLocated={sourceLocated}
+                  notificationUnavailable={sourceUnavailable}
                   header={
-                    currentChat &&
-                    currentProject &&
-                    workspace.projects &&
-                    workspace.chats && (
-                      <ChatSwitcher
-                        project={currentProject}
-                        chat={currentChat}
-                        projects={workspace.projects}
-                        chats={workspace.chats}
-                        disabled={working}
-                        openChat={(entry) => openChat(entry.id)}
-                        openProject={openProject}
-                        newChat={() => void newChat(currentProject.id)}
-                        rename={() => setRenaming(currentChat)}
-                        compact={
-                          chat.turns.length &&
-                          !chat.compacting &&
-                          !chat.turns.some(
-                            (turn) => turn.state === "streaming",
-                          ) &&
-                          !currentProject.archivedAt
-                            ? () => void chat.compact()
-                            : undefined
-                        }
-                        status={
-                          chat.context && <ContextMeter usage={chat.context} />
-                        }
-                      />
-                    )
+                    <>
+                      {backToInbox && (
+                        <div className="px-3 py-2">{backToInbox}</div>
+                      )}
+                      {currentChat &&
+                        currentProject &&
+                        workspace.projects &&
+                        workspace.chats && (
+                          <ChatSwitcher
+                            project={currentProject}
+                            chat={currentChat}
+                            projects={workspace.projects}
+                            chats={workspace.chats}
+                            disabled={working}
+                            openChat={(entry) => openChat(entry.id)}
+                            openProject={openProject}
+                            newChat={() => void newChat(currentProject.id)}
+                            rename={() => setRenaming(currentChat)}
+                            compact={
+                              chat.turns.length &&
+                              !chat.compacting &&
+                              !chat.turns.some(
+                                (turn) => turn.state === "streaming",
+                              ) &&
+                              !currentProject.archivedAt
+                                ? () => void chat.compact()
+                                : undefined
+                            }
+                            status={
+                              chat.context && (
+                                <ContextMeter usage={chat.context} />
+                              )
+                            }
+                          />
+                        )}
+                    </>
                   }
                   locked={
                     currentProject?.archivedAt ? (
@@ -704,6 +868,33 @@ function App() {
                   }}
                 />
               </ChatLayout>
+            ) : screen === "notifications" ? (
+              <SidebarInset className="min-w-0 overflow-hidden">
+                <NotificationsPage
+                  inbox={inbox}
+                  filter={inboxFilter}
+                  setFilter={setInboxFilter}
+                  selected={inboxSelection}
+                  error={inboxError}
+                  open={(id) => void openNotification(id)}
+                />
+              </SidebarInset>
+            ) : screen === "system" ? (
+              <SidebarInset className="min-w-0 overflow-hidden">
+                <header className="flex items-center justify-between gap-3 border-b px-6 py-4">
+                  <h1 className="text-xl font-semibold">System</h1>
+                  {backToInbox}
+                </header>
+                <section
+                  aria-label="Updates"
+                  className="m-6 flex flex-col gap-2 rounded-lg border bg-card p-5"
+                >
+                  <h2 className="text-lg font-semibold">Updates</h2>
+                  <p className="text-sm text-muted-foreground">
+                    {systemUpdate?.preview ?? "No update notices."}
+                  </p>
+                </section>
+              </SidebarInset>
             ) : screen === "memory" ? (
               <SidebarInset className="min-w-0 overflow-hidden">
                 <MemoryPage
@@ -727,7 +918,11 @@ function App() {
                   </div>
                 </header>
                 {settings ? (
-                  <SettingsPage state={runtimeState} load={loadRuntimes} />
+                  <SettingsPage
+                    state={runtimeState}
+                    load={loadRuntimes}
+                    notifications={<NotificationSettings inbox={inbox} />}
+                  />
                 ) : (
                   <div className="work-body">
                     <Reveal show={limited || listStatus === "error"}>

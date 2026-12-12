@@ -118,8 +118,8 @@ test(
     await expectWideHeader(sidebar, collapse);
     const wideWidth = (await sidebar.boundingBox())!.width;
     const expandedIconPositions = await navIconPositions(sidebar);
-    // Memory, Settings and System (Tasks lives in the agent header).
-    expect(expandedIconPositions).toHaveLength(3);
+    // Notifications, Memory, Settings and System (Tasks lives in the agent header).
+    expect(expandedIconPositions).toHaveLength(4);
     await expect(
       sidebar
         .getByRole("navigation", { name: "Primary navigation" })
@@ -211,10 +211,7 @@ test(
       name: "Memory",
       exact: true,
     });
-    // Tasks moved to the agent page; System is the disabled placeholder.
-    const placeholder = sidebar.getByRole("button", {
-      name: "System · Coming later",
-    });
+    const system = sidebar.getByRole("button", { name: "System", exact: true });
     const background = (target: Locator) =>
       target.evaluate((element) => getComputedStyle(element).backgroundColor);
     // Samples the background for a while with a still pointer: a blink shows up
@@ -267,9 +264,9 @@ test(
         "rgba(0, 0, 0, 0)",
       ]);
       expect(await background(memory)).toBe("rgba(0, 0, 0, 0)");
-      await placeholder.hover();
-      expect(await samples(placeholder), `${mode}: disabled System`).toEqual([
-        "rgba(0, 0, 0, 0)",
+      await system.hover();
+      expect(await samples(system), `${mode}: System`).toEqual([
+        hoverBackground,
       ]);
     }
     await sidebar.getByRole("button", { name: "Expand sidebar" }).click();
@@ -311,18 +308,15 @@ test(
     const nav = sidebar.getByRole("navigation", { name: "Primary navigation" });
     await sidebar.getByRole("button", { name: "Collapse sidebar" }).click();
     await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
-    for (const item of ["Memory", "Settings", "System"]) {
-      const live = item === "Settings" || item === "Memory";
+    for (const item of ["Notifications", "Memory", "Settings", "System"]) {
       await nav
         .getByRole("button", {
-          name: live ? item : `${item} · Coming later`,
+          name: item,
           exact: true,
         })
         .locator("svg")
         .hover();
-      await expect(page.getByRole("tooltip")).toHaveText(
-        live ? item : `${item} · Later`,
-      );
+      await expect(page.getByRole("tooltip")).toHaveText(item);
       await expect(sidebar).toHaveCSS("width", `${railWidth}px`);
       await expect(
         sidebar.getByRole("button", { name: "Expand sidebar" }),

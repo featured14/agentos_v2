@@ -26,6 +26,8 @@ import {
   type TaskStatus,
 } from "../../shared/tasks";
 import { Button, Field, Input, Textarea } from "../ui/controls";
+import { markerLabel } from "../chat-attention";
+import { cn } from "../lib/utils";
 import { Notice } from "../ui/feedback";
 import { Modal } from "../ui/modal";
 import {
@@ -60,31 +62,37 @@ import { Choice } from "./parts";
 
 const hiddenInRail = "group-data-[collapsible=icon]:hidden";
 export const chatName = (chat: ChatSummary) => chat.title || "New chat";
-const unreadText = (count: number) =>
-  `${count} unread ${count === 1 ? "reply" : "replies"}`;
-/** Unread replies of a project's chats. */
 const projectUnread = (chats: ChatSummary[], projectId: string) =>
   chats.reduce(
     (sum, chat) => sum + (chat.projectId === projectId ? chat.unread : 0),
     0,
   );
-
-/** A chat's unread count: shown as a number, read as words. */
+/** The shared message and attention marker for sidebar rows. */
 export function UnreadCount({
   count,
+  attention = false,
   className,
 }: {
   count: number;
+  attention?: boolean;
   className?: string;
 }) {
-  if (!count) return null;
+  if (!count && !attention) return null;
   return (
     <span
-      data-unread={count}
-      className={`ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-success px-1.5 text-[11px] font-semibold text-background tabular-nums ${className ?? ""}`}
+      aria-label={markerLabel(count, attention)}
+      data-unread={count || undefined}
+      data-attention={attention || undefined}
+      className={cn(
+        "ml-auto inline-flex shrink-0 items-center justify-center rounded-full",
+        count
+          ? "h-5 min-w-5 px-1.5 text-[11px] font-semibold text-background tabular-nums"
+          : "size-2",
+        attention ? "bg-warning" : "bg-success",
+        className,
+      )}
     >
-      <span aria-hidden="true">{count}</span>
-      <span className="sr-only">, {unreadText(count)}</span>
+      {count ? (count > 99 ? "99+" : count) : null}
     </span>
   );
 }
@@ -97,6 +105,7 @@ export function SidebarProjects({
   chats,
   chatId,
   archivedOpen,
+  attention,
   disabled,
   openChat,
   newChat,
@@ -110,6 +119,7 @@ export function SidebarProjects({
   chats: ChatSummary[];
   chatId?: string;
   archivedOpen: boolean;
+  attention: ReadonlyMap<string, unknown> | undefined;
   disabled: boolean;
   openChat(chat: ChatSummary): void;
   newChat(projectId: string): void;
@@ -177,7 +187,11 @@ export function SidebarProjects({
         {active.map((project) => {
           const own = chats.filter((chat) => chat.projectId === project.id);
           const expanded = open.has(project.id);
-          const unread = expanded ? 0 : projectUnread(chats, project.id);
+          const unread = expanded
+            ? 0
+            : own.reduce((sum, chat) => sum + chat.unread, 0);
+          const pending = !expanded && own.some(({ id }) => attention?.has(id));
+          const status = markerLabel(unread, pending);
           return (
             <Collapsible
               key={project.id}
@@ -189,8 +203,11 @@ export function SidebarProjects({
                 <CollapsibleTrigger asChild>
                   <SidebarMenuButton
                     type="button"
-                    title={project.name}
-                    aria-label={`${project.name} project`}
+                    className={status ? "pr-15" : undefined}
+                    title={[project.name, status].filter(Boolean).join(" · ")}
+                    aria-label={[`${project.name} project`, status]
+                      .filter(Boolean)
+                      .join(", ")}
                   >
                     <ChevronRight
                       aria-hidden="true"
@@ -202,24 +219,17 @@ export function SidebarProjects({
                     />
                     <Folder aria-hidden="true" />
                     <span className="truncate">{project.name}</span>
-                    {project.general && (
+                    {project.general && !status && (
                       <Pin
                         aria-label="Permanent project"
                         className="ml-auto size-3 opacity-60"
                       />
                     )}
-                    {unread > 0 && (
-                      <span className="sr-only">, {unreadText(unread)}</span>
-                    )}
                   </SidebarMenuButton>
                 </CollapsibleTrigger>
-                {unread > 0 && (
-                  <SidebarMenuBadge
-                    aria-hidden="true"
-                    data-unread={unread}
-                    className="right-8 rounded-full bg-success px-1.5 text-[11px] font-semibold text-background peer-hover/menu-button:text-background peer-data-[active=true]/menu-button:text-background"
-                  >
-                    {unread}
+                {status && (
+                  <SidebarMenuBadge aria-hidden="true" className="right-8">
+                    <UnreadCount count={unread} attention={pending} />
                   </SidebarMenuBadge>
                 )}
                 <DropdownMenu>
@@ -253,29 +263,48 @@ export function SidebarProjects({
                 <CollapsibleContent>
                   <SidebarMenuSub>
                     {own.length ? (
-                      own.map((chat) => (
-                        <SidebarMenuSubItem key={chat.id}>
-                          <SidebarMenuSubButton
-                            asChild
-                            isActive={chat.id === chatId && !archivedOpen}
-                          >
-                            <Button
-                              variant="ghost"
-                              className="h-7 w-full justify-start px-2 font-normal"
-                              title={chatName(chat)}
-                              aria-current={
-                                chat.id === chatId ? "page" : undefined
-                              }
-                              disabled={disabled}
-                              onClick={() => openChat(chat)}
+                      own.map((chat) => {
+                        const pending = attention?.has(chat.id) ?? false;
+                        const status = markerLabel(chat.unread, pending);
+                        return (
+                          <SidebarMenuSubItem key={chat.id}>
+                            <SidebarMenuSubButton
+                              asChild
+                              isActive={chat.id === chatId && !archivedOpen}
                             >
-                              <MessageSquare aria-hidden="true" />
-                              <span className="truncate">{chatName(chat)}</span>
-                              <UnreadCount count={chat.unread} />
-                            </Button>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      ))
+                              <Button
+                                variant="ghost"
+                                className="h-7 w-full justify-start px-2 font-normal"
+                                title={[chatName(chat), status]
+                                  .filter(Boolean)
+                                  .join(" · ")}
+                                aria-label={[chatName(chat), status]
+                                  .filter(Boolean)
+                                  .join(", ")}
+                                aria-current={
+                                  chat.id === chatId ? "page" : undefined
+                                }
+                                disabled={disabled}
+                                onClick={() => openChat(chat)}
+                              >
+                                <MessageSquare aria-hidden="true" />
+                                <span
+                                  className={cn(
+                                    "truncate",
+                                    chat.unread > 0 && "font-semibold",
+                                  )}
+                                >
+                                  {chatName(chat)}
+                                </span>
+                                <UnreadCount
+                                  count={chat.unread}
+                                  attention={pending}
+                                />
+                              </Button>
+                            </SidebarMenuSubButton>
+                          </SidebarMenuSubItem>
+                        );
+                      })
                     ) : (
                       <li className="px-2 py-1 text-xs text-sidebar-foreground/70">
                         No chats yet
@@ -398,6 +427,7 @@ export function ChatSwitcher({
             size="sm"
             className="min-w-0 shrink gap-1.5 px-2 font-normal"
             disabled={disabled}
+            data-chat-title={chat.id}
             aria-label={`Chat: ${chatName(chat)}. Switch chat`}
           >
             <MessageSquare

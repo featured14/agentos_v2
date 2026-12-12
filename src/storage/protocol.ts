@@ -1,3 +1,5 @@
+import { inboxItem, inboxReplies } from "../shared/notifications";
+import { notificationStorageRequest } from "../notifications/storage";
 import { z } from "zod";
 import { chatPage, historyHits } from "../shared/chat";
 import { registryReplies, registryRequest } from "../agent-registry/protocol";
@@ -24,6 +26,7 @@ export const storageRequest = z.union([
   runtimeRequest,
   taskRequest,
   scheduleRequest,
+  notificationStorageRequest,
   z.strictObject({ type: z.literal("storage.snapshot") }),
   z.strictObject({ type: z.literal("storage.close") }),
 ]);
@@ -47,6 +50,9 @@ export const storageReply = z.union([
   unreadCount,
   ...Object.values(taskReplies),
   ...Object.values(scheduleReplies),
+  inboxItem,
+  z.boolean(),
+  ...Object.values(inboxReplies),
   z.null(),
 ]);
 export const storageEvent = z.enum([
