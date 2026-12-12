@@ -819,7 +819,7 @@ describe("history and chat", () => {
     const notifications = notificationRepository(db);
     const list = () =>
       notifications({ type: "notifications.inbox", request: { kind: "list" } });
-    expect(list()).toEqual({ items: [], muted: false });
+    expect(list()).toEqual({ items: [] });
 
     await w.add(a.caller, {
       when: { inMinutes: 1 },
@@ -911,6 +911,68 @@ describe("history and chat", () => {
 
     registryRepository(db)({ type: "registry.delete", agentId });
     expect(list()).toMatchObject({ items: [{ source: { kind: "update" } }] });
+    expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("keeps the saved mute and persists independent sound settings", () => {
+    const schemas = [
+      agentRegistrySchema,
+      projectsSchema,
+      tasksSchema,
+      runtimeSchema,
+      scheduleSchema,
+    ];
+    const backups = join(root, "backups");
+    migrate(
+      db,
+      [
+        ...schemas,
+        {
+          ...notificationsSchema,
+          migrations: notificationsSchema.migrations.slice(0, 2),
+        },
+      ],
+      backups,
+    );
+    db.exec("INSERT INTO notifications_settings VALUES (1, 1)");
+    migrate(db, [...schemas, notificationsSchema], backups);
+
+    const read = () =>
+      notificationRepository(db)({
+        type: "notifications.inbox",
+        request: { kind: "sounds" },
+      });
+    expect(read()).toEqual({
+      notificationSound: "wood-tap",
+      notificationEnabled: false,
+      messageSound: "message-chime",
+      messageEnabled: true,
+    });
+
+    const notifications = notificationRepository(db);
+    notifications({
+      type: "notifications.inbox",
+      request: {
+        kind: "setSounds",
+        settings: { notificationSound: "sea-glass" },
+      },
+    });
+    notifications({
+      type: "notifications.inbox",
+      request: {
+        kind: "setSounds",
+        settings: { messageSound: "warm-bubble", messageEnabled: false },
+      },
+    });
+    expect(read()).toEqual({
+      notificationSound: "sea-glass",
+      notificationEnabled: false,
+      messageSound: "warm-bubble",
+      messageEnabled: false,
+    });
+    expect(db.prepare("PRAGMA integrity_check").get()).toEqual({
+      integrity_check: "ok",
+    });
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
@@ -1049,10 +1111,6 @@ describe("history and chat", () => {
       type: "notifications.inbox",
       request: { kind: "readThrough", through: 1 },
     });
-    notifications({
-      type: "notifications.inbox",
-      request: { kind: "mute", muted: true },
-    });
     expect(
       notificationRepository(db)({
         type: "notifications.inbox",
@@ -1060,7 +1118,6 @@ describe("history and chat", () => {
       }),
     ).toMatchObject({
       items: [{ id: 1, read: true }, { read: false }],
-      muted: true,
     });
   });
 

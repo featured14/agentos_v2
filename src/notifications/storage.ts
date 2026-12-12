@@ -1,6 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import {
+  defaultSounds,
+  soundSettings,
   inboxItem,
   inboxRequest,
   noticeInput,
@@ -62,6 +64,11 @@ export const notificationsSchema: Schema = {
       DELETE FROM notifications_inbox WHERE json_extract(source, '$.agentId') = OLD.id;
     END;
     `,
+    `
+    ALTER TABLE notifications_settings ADD COLUMN notification_sound TEXT NOT NULL DEFAULT 'wood-tap';
+    ALTER TABLE notifications_settings ADD COLUMN message_sound TEXT NOT NULL DEFAULT 'message-chime';
+    ALTER TABLE notifications_settings ADD COLUMN message_enabled INTEGER NOT NULL DEFAULT 1;
+    `,
   ],
 };
 
@@ -70,7 +77,6 @@ export const notificationStorageRequest = z.discriminatedUnion("type", [
     type: z.literal("notifications.inbox"),
     request: inboxRequest,
   }),
-  z.strictObject({ type: z.literal("notifications.muted") }),
   z.strictObject({
     type: z.literal("notifications.notice"),
     notice: noticeInput,
@@ -101,13 +107,20 @@ export function notificationRepository(db: DatabaseSync) {
     });
   }
 
-  const muted = () =>
-    db.prepare("SELECT muted FROM notifications_settings WHERE id = 1").get()
-      ?.muted === 1;
+  function sounds() {
+    const row = db
+      .prepare("SELECT * FROM notifications_settings WHERE id = 1")
+      .get();
+    if (!row) return defaultSounds;
+    return soundSettings.parse({
+      notificationSound: row.notification_sound,
+      notificationEnabled: row.muted !== 1,
+      messageSound: row.message_sound,
+      messageEnabled: row.message_enabled === 1,
+    });
+  }
   return (input: z.infer<typeof notificationStorageRequest>) => {
     switch (input.type) {
-      case "notifications.muted":
-        return muted();
       case "notifications.delivered": {
         const row = db
           .prepare("SELECT * FROM notifications_inbox WHERE event_key = ?")
@@ -174,14 +187,29 @@ export function notificationRepository(db: DatabaseSync) {
                 )
                 .all()
                 .map(item),
-              muted: muted(),
             };
-          case "mute":
-            db.prepare(
-              `INSERT INTO notifications_settings VALUES (1, ?)
-              ON CONFLICT(id) DO UPDATE SET muted = excluded.muted`,
-            ).run(Number(request.muted));
-            return null;
+          case "sounds":
+            return sounds();
+          case "setSounds":
+            return transaction(db, () => {
+              const next = { ...sounds(), ...request.settings };
+              db.prepare(
+                `INSERT INTO notifications_settings
+                  (id, muted, notification_sound, message_sound, message_enabled)
+                VALUES (1, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                  muted = excluded.muted,
+                  notification_sound = excluded.notification_sound,
+                  message_sound = excluded.message_sound,
+                  message_enabled = excluded.message_enabled`,
+              ).run(
+                Number(!next.notificationEnabled),
+                next.notificationSound,
+                next.messageSound,
+                Number(next.messageEnabled),
+              );
+              return next;
+            });
           case "open": {
             const row = db
               .prepare("SELECT source FROM notifications_inbox WHERE id = ?")

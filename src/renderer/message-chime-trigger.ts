@@ -1,11 +1,12 @@
 import type { ChatEvent } from "../shared/chat";
+import type { SoundId } from "../shared/notifications";
 
-const messageChimeEnabled = true;
 const burstMs = 10_000;
 
 /** Rings once until unread replies have been quiet for ten seconds. */
 export function createMessageChime({
   focusedChat,
+  getSound,
   isUnread,
   now = () => performance.now(),
   play,
@@ -13,12 +14,12 @@ export function createMessageChime({
   focusedChat: () => string | undefined;
   isUnread: (agentId: string, chatId: string) => Promise<boolean>;
   now?: () => number;
-  play: () => Promise<void>;
+  getSound: () => Promise<SoundId | undefined>;
+  play: (sound: SoundId) => Promise<void>;
 }) {
   let lastUnreadReply = -Infinity;
   return async (event: ChatEvent) => {
     if (
-      !messageChimeEnabled ||
       event.type !== "final" ||
       event.text.trim() === "NO_REPLY" ||
       event.chatId === focusedChat()
@@ -30,9 +31,12 @@ export function createMessageChime({
     )
       return;
 
+    const sound = await getSound();
+    if (!sound || event.chatId === focusedChat()) return;
+
     const at = now();
     const newBurst = at - lastUnreadReply >= burstMs;
     lastUnreadReply = at;
-    if (newBurst) await play();
+    if (newBurst) await play(sound);
   };
 }

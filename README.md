@@ -116,3 +116,11 @@ Settings → Notifications controls the Wood tap sound and offers a preview.
 Notification delivery stays inside AgentOS.
 The update notice hook accepts a version from a future updater. The Electron
 fixture can publish version notices through the same hook.
+
+### Sounds
+
+Settings → Sounds has independent sound choices and on/off switches for system
+notifications and new chat messages. Both pickers offer the same synthesized
+sounds. Play previews the selected sound even when its switch is off. The
+default choices are Wood Tap and Message Chime. An existing notification mute
+carries over to the notification sound switch.

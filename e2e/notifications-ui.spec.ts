@@ -369,12 +369,15 @@ test.describe("notifications UI", coverage, () => {
       .click();
     await page
       .getByRole("navigation", { name: "Settings sections" })
-      .getByRole("button", { name: "Notifications", exact: true })
+      .getByRole("button", { name: "Sounds", exact: true })
       .click();
-    const mute = page.getByRole("switch", { name: "Mute notification sounds" });
-    await mute.click();
+    const mute = page.getByRole("switch", {
+      name: "Enable notification sound",
+    });
     await expect(mute).toHaveAttribute("aria-checked", "true");
-    await capture(app, "mute-switch-on");
+    await mute.click();
+    await expect(mute).toHaveAttribute("aria-checked", "false");
+    await capture(app, "sounds-notifications-off");
     const before = await sounds();
     await page.evaluate(
       async ({ agentId, projectId, chatId }) => {
@@ -402,6 +405,69 @@ test.describe("notifications UI", coverage, () => {
     expect(await sounds()).toBe(before);
     expect(await nativeCount()).toBe(0);
   });
+  test("both sound pickers preview the saved selection while switched off", async () => {
+    await sidebar()
+      .getByRole("button", { name: "Settings", exact: true })
+      .click();
+    const sections = page.getByRole("navigation", {
+      name: "Settings sections",
+    });
+    await sections.getByRole("button", { name: "Sounds" }).click();
+    const section = page.getByRole("region", { name: "Sounds", exact: true });
+    const notifications = section.getByRole("combobox", {
+      name: "Notification sound",
+      exact: true,
+    });
+    const messages = section.getByRole("combobox", {
+      name: "New message sound",
+      exact: true,
+    });
+    const notificationSwitch = section.getByRole("switch", {
+      name: "Enable notification sound",
+    });
+    const messageSwitch = section.getByRole("switch", {
+      name: "Enable new message sound",
+    });
+
+    await expect(notifications).toHaveText("Wood Tap");
+    await expect(messages).toHaveText("Message Chime");
+    await expect(notificationSwitch).toBeEnabled();
+    if (!(await notificationSwitch.isChecked()))
+      await notificationSwitch.click();
+    await expect(notificationSwitch).toBeChecked();
+    await notifications.click();
+    await expect(page.getByRole("option")).toHaveCount(8);
+    await page.getByRole("option", { name: "Sea Glass" }).click();
+    await expect(notifications).toHaveText("Sea Glass");
+    await notificationSwitch.click();
+    await expect(notificationSwitch).toHaveAttribute("aria-checked", "false");
+    let before = await sounds();
+    await section
+      .getByRole("button", { name: "Play notification sound" })
+      .click();
+    await expect.poll(sounds).toBe(before + 3);
+
+    await messages.click();
+    await expect(page.getByRole("option")).toHaveCount(8);
+    await page.getByRole("option", { name: "Dawn Bell" }).click();
+    await expect(messages).toHaveText("Dawn Bell");
+    await messageSwitch.click();
+    await expect(messageSwitch).toHaveAttribute("aria-checked", "false");
+    before = await sounds();
+    await section
+      .getByRole("button", { name: "Play new message sound" })
+      .click();
+    await expect.poll(sounds).toBe(before + 4);
+
+    await sections.getByRole("button", { name: "Accounts" }).click();
+    await sections.getByRole("button", { name: "Sounds" }).click();
+    await expect(notifications).toHaveText("Sea Glass");
+    await expect(messages).toHaveText("Dawn Bell");
+    await expect(notificationSwitch).toHaveAttribute("aria-checked", "false");
+    await expect(messageSwitch).toHaveAttribute("aria-checked", "false");
+    await capture(app, "sounds-settings");
+  });
+
   test("a reminder visit preserves existing unread replies and clears new replies", async () => {
     await bell().click();
     await inbox().getByRole("tab", { name: "All" }).click();

@@ -3,7 +3,7 @@ import type { BrowserWindow } from "electron";
 import { afterEach, expect, it, vi } from "vitest";
 import { installNotificationIpc } from "../src/main/notification-ipc";
 import { NotificationEvents } from "../src/main/notification-events";
-import type { InboxItem } from "../src/shared/notifications";
+import { defaultSounds, type InboxItem } from "../src/shared/notifications";
 import { channels } from "../src/shared/shell";
 
 vi.mock("electron", () => ({
@@ -29,7 +29,12 @@ it("delivers in-app changes while honoring mute and the sound burst limit", asyn
     vi.fn(),
     {
       notifications: {
-        muted: async () => muted,
+        sounds: async () => ({
+          ...defaultSounds,
+          notificationEnabled: !muted,
+          notificationSound: "sea-glass",
+        }),
+        setSounds: vi.fn(),
         list: vi.fn(),
         open: vi.fn(),
         write: vi.fn(),
@@ -57,7 +62,7 @@ it("delivers in-app changes while honoring mute and the sound burst limit", asyn
   now = 10_000;
   await post({ kind: "update", version: "4" });
   expect(send.mock.calls).toEqual(
-    [false, true, false, true].map((sound) => [
+    [false, "sea-glass", false, "sea-glass"].map((sound) => [
       channels.inboxEvent,
       { kind: "changed", sound },
     ]),
