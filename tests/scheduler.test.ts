@@ -819,7 +819,7 @@ describe("history and chat", () => {
     const notifications = notificationRepository(db);
     const list = () =>
       notifications({ type: "notifications.inbox", request: { kind: "list" } });
-    expect(list()).toEqual({ items: [] });
+    expect(list()).toMatchObject({ items: [] });
 
     await w.add(a.caller, {
       when: { inMinutes: 1 },

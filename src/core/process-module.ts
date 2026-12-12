@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import type { Bus } from "./bus";
 import type { Module } from "./modules";
 import { reapGroup } from "./process-group";
+import { watchLiveness, type LivenessOptions } from "./liveness";
 
 export interface ProcessStatus {
   state: "offline" | "starting" | "running" | "stopping";
@@ -34,6 +35,7 @@ export interface ProcessModuleOptions<Request, Reply, Event, Inbound, Out> {
   stableMs?: number;
   restartDelayMs?: number;
   termGraceMs?: number;
+  liveness?: LivenessOptions;
 }
 
 /**
@@ -62,8 +64,8 @@ export class ProcessModule<
   private cleanup?: Promise<boolean>;
   private failures = 0;
   private disabled = true;
-  private stable?: NodeJS.Timeout;
   private retry?: NodeJS.Timeout;
+  private unwatch?: () => void;
 
   constructor(
     private options: ProcessModuleOptions<Request, Reply, Event, Inbound, Out>,
@@ -74,6 +76,8 @@ export class ProcessModule<
   }
 
   start(): void {
+    if (this.child || this.cleanup || this.retry || this.status.pid !== null)
+      return;
     this.disabled = false;
     this.failures = 0;
     this.spawn();
@@ -130,10 +134,21 @@ export class ProcessModule<
         if (!this.options.ready(reply)) throw new Error("Invalid hello");
         if (this.bus !== bus || this.status.state !== "starting") return;
         this.status.state = "running";
+        let responsiveSince = performance.now();
+        this.unwatch = watchLiveness(
+          (ms) => bus.ping(ms),
+          () => this.fail("Heartbeat missed"),
+          this.options.liveness,
+          (healthy) => {
+            if (!healthy) responsiveSince = performance.now();
+            else if (
+              performance.now() - responsiveSince >=
+              (this.options.stableMs ?? 30_000)
+            )
+              this.failures = 0;
+          },
+        );
         this.changed();
-        this.stable = setTimeout(() => {
-          this.failures = 0;
-        }, this.options.stableMs ?? 30_000);
       })
       .catch(() => {
         if (this.bus === bus) this.fail("Startup failed");
@@ -185,12 +200,15 @@ export class ProcessModule<
     this.status.restarting = false;
     if ((this.child || this.status.pid !== null) && !(await this.end()))
       throw new Error("Process group could not be stopped");
+    if (this.status.pid !== null)
+      throw new Error("Process group could not be stopped");
     this.changed();
   }
 
   private end(): Promise<boolean> {
     if (this.cleanup) return this.cleanup;
-    clearTimeout(this.stable);
+    this.unwatch?.();
+    this.unwatch = undefined;
     this.status.state = "stopping";
     this.changed();
     this.bus?.close();

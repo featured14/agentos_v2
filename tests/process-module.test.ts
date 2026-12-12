@@ -12,7 +12,13 @@ afterEach(async () => {
   await Promise.all(modules.splice(0).map((module) => module.stop()));
 });
 
-function open(options: { maxRestarts?: number } = {}) {
+function open(
+  options: {
+    maxRestarts?: number;
+    stableMs?: number;
+    liveness?: { intervalMs: number; misses: number };
+  } = {},
+) {
   const served: unknown[] = [];
   const module = new ProcessModule<unknown, unknown, unknown, unknown, unknown>(
     {
@@ -119,4 +125,49 @@ describe("the scheduler's state", () => {
       "running",
     );
   });
+});
+
+it("detects a hung event loop, rejects pending RPC and restarts only after group cleanup", async () => {
+  const { module } = open({ liveness: { intervalMs: 30, misses: 3 } });
+  module.start();
+  await until(() => module.status.state === "running");
+  const first = module.status.pid!;
+  const pending = expect(
+    module.request({ type: "hold" }, null),
+  ).rejects.toThrow("Peer disconnected");
+  process.kill(first, "SIGSTOP");
+  const started = performance.now();
+  await pending;
+  await until(
+    () => module.status.state === "running" && module.status.pid !== first,
+  );
+  expect(alive(first)).toBe(false);
+  console.info(
+    `hung process recovery ${Math.round(performance.now() - started)} ms (30 ms heartbeat, 3 misses, 500 ms TERM grace)`,
+  );
+});
+
+it("recovers on disconnect and cancels restarts on stop", async () => {
+  const { module } = open();
+  module.start();
+  await until(() => module.status.state === "running");
+  const first = module.status.pid;
+  const pending = expect(
+    module.request({ type: "hold" }, null),
+  ).rejects.toThrow();
+  const started = performance.now();
+  await module.request({ type: "disconnect" }).catch(() => {});
+  await pending;
+  await until(
+    () => module.status.state === "running" && module.status.pid !== first,
+  );
+  console.info(
+    `disconnected process recovery ${Math.round(performance.now() - started)} ms`,
+  );
+  process.kill(module.status.pid!, "SIGKILL");
+  await until(() => module.status.state !== "running");
+  await module.stop();
+  await delay(100);
+  expect(module.status.state).toBe("offline");
+  expect(module.status.restarting).toBe(false);
 });

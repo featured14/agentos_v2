@@ -70,6 +70,35 @@ export const notificationsSchema: Schema = {
     ALTER TABLE notifications_settings ADD COLUMN message_sound TEXT NOT NULL DEFAULT 'message-chime';
     ALTER TABLE notifications_settings ADD COLUMN message_enabled INTEGER NOT NULL DEFAULT 1;
     `,
+    `
+    CREATE INDEX notifications_order ON notifications_inbox(at DESC, id DESC);
+    CREATE INDEX notifications_unread ON notifications_inbox(read, at DESC, id DESC);
+    DELETE FROM notifications_inbox WHERE read = 1 AND at < (unixepoch() * 1000 - 2592000000);
+    DELETE FROM notifications_inbox WHERE id IN (
+      SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
+    );
+    DELETE FROM notifications_inbox WHERE id IN (
+      SELECT id FROM notifications_inbox ORDER BY at DESC, id DESC LIMIT -1 OFFSET 5000
+    );
+    CREATE TRIGGER notifications_cap AFTER INSERT ON notifications_inbox
+    BEGIN
+      DELETE FROM notifications_inbox WHERE id IN (
+        SELECT id FROM notifications_inbox ORDER BY at DESC, id DESC LIMIT -1 OFFSET 5000
+      );
+    END;
+    CREATE TABLE notifications_changes (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL) STRICT;
+    INSERT INTO notifications_changes VALUES (1, 0);
+    CREATE TRIGGER notifications_inserted AFTER INSERT ON notifications_inbox BEGIN
+      UPDATE notifications_changes SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER notifications_deleted AFTER DELETE ON notifications_inbox BEGIN
+      UPDATE notifications_changes SET revision = revision + 1 WHERE id = 1;
+    END;
+    CREATE TRIGGER notifications_read AFTER UPDATE OF read ON notifications_inbox
+    WHEN NEW.read <> OLD.read BEGIN
+      UPDATE notifications_changes SET revision = revision + 1 WHERE id = 1;
+    END;
+    `,
   ],
 };
 
@@ -124,9 +153,13 @@ export function notificationRepository(db: DatabaseSync) {
     switch (input.type) {
       case "notifications.delivered": {
         const row = db
-          .prepare("SELECT * FROM notifications_inbox WHERE event_key = ?")
+          .prepare(
+            "SELECT id, source, substr(title, 1, 160) AS title, substr(preview, 1, 280) AS preview, at, late, read FROM notifications_inbox WHERE event_key = ?",
+          )
           .get(`reminder:${input.agentId}:${input.scheduleId}:${input.runId}`);
-        return row ? item(row) : null;
+        return row
+          ? item({ ...row, preview: String(row.preview).slice(0, 280) })
+          : null;
       }
       case "notifications.notice":
         return transaction(db, () => {
@@ -188,15 +221,51 @@ export function notificationRepository(db: DatabaseSync) {
       case "notifications.inbox": {
         const { request } = input;
         switch (request.kind) {
-          case "list":
+          case "list": {
+            const { before, unread } = request;
+            const rows = db
+              .prepare(
+                `
+              SELECT id, source, substr(title, 1, 160) AS title, substr(preview, 1, 280) AS preview, at, late, read
+              FROM notifications_inbox
+              WHERE ${unread ? "read = 0" : "1"}
+                ${before ? "AND (at, id) < (?, ?)" : ""}
+              ORDER BY at DESC, id DESC LIMIT 51
+            `,
+              )
+              .all(...(before ? [before.at, before.id] : []));
+            const more = rows.length > 50;
+            const items = rows
+              .slice(0, 50)
+              .map((row) =>
+                item({ ...row, preview: String(row.preview).slice(0, 280) }),
+              );
+            const last = items.at(-1);
             return {
-              items: db
-                .prepare(
-                  "SELECT * FROM notifications_inbox ORDER BY at DESC, id DESC",
-                )
-                .all()
-                .map(item),
+              items,
+              before: more && last ? { at: last.at, id: last.id } : null,
+              unread: Number(
+                db
+                  .prepare(
+                    "SELECT count(*) AS total FROM notifications_inbox WHERE read = 0",
+                  )
+                  .get()!.total,
+              ),
+              through: Number(
+                db
+                  .prepare(
+                    "SELECT coalesce(max(id), 0) AS id FROM notifications_inbox",
+                  )
+                  .get()!.id,
+              ),
             };
+          }
+          case "detail": {
+            const row = db
+              .prepare("SELECT * FROM notifications_inbox WHERE id = ?")
+              .get(request.id);
+            return row ? item(row) : null;
+          }
           case "sounds":
             return sounds();
           case "setSounds":
@@ -228,17 +297,26 @@ export function notificationRepository(db: DatabaseSync) {
               : null;
           }
           case "read":
-            db.prepare(
-              "UPDATE notifications_inbox SET read = 1 WHERE id = ?",
-            ).run(request.id);
-            return null;
           case "readThrough":
-            db.prepare(
-              "UPDATE notifications_inbox SET read = 1 WHERE id <= ? AND read = 0",
-            ).run(request.through);
-            return null;
+            return transaction(db, () => {
+              db.prepare(
+                `UPDATE notifications_inbox SET read = 1 WHERE ${request.kind === "read" ? "id = ?" : "id <= ?"} AND read = 0`,
+              ).run(request.kind === "read" ? request.id : request.through);
+              // Prune once per transaction, including a bulk read of all 5,000 rows.
+              db.exec(`DELETE FROM notifications_inbox WHERE id IN (
+                SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
+              )`);
+              return null;
+            });
         }
       }
     }
   };
+}
+
+/** Runs on the storage worker's timer, never in the kernel or on list reads. */
+export function pruneNotifications(db: DatabaseSync, now = Date.now()) {
+  return db
+    .prepare("DELETE FROM notifications_inbox WHERE read = 1 AND at < ?")
+    .run(now - 30 * 24 * 60 * 60 * 1000).changes;
 }

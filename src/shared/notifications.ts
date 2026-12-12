@@ -29,6 +29,17 @@ export const inboxItem = z.strictObject({
   read: z.boolean(),
 });
 export type InboxItem = z.infer<typeof inboxItem>;
+export const inboxCursor = z.strictObject({
+  at: z.number().int(),
+  id: notificationId,
+});
+export const inboxPage = z.strictObject({
+  items: z.array(inboxItem.extend({ preview: z.string().max(280) })).max(50),
+  before: inboxCursor.nullable(),
+  unread: z.number().int().nonnegative(),
+  through: z.number().int().nonnegative(),
+});
+export type InboxPage = z.infer<typeof inboxPage>;
 
 export const soundId = z.enum([
   "message-chime",
@@ -57,8 +68,13 @@ export const defaultSounds = {
 } satisfies SoundSettings;
 
 export const inboxRequest = z.discriminatedUnion("kind", [
-  z.strictObject({ kind: z.literal("list") }),
+  z.strictObject({
+    kind: z.literal("list"),
+    before: inboxCursor.optional(),
+    unread: z.boolean().optional(),
+  }),
   z.strictObject({ kind: z.literal("open"), id: notificationId }),
+  z.strictObject({ kind: z.literal("detail"), id: notificationId }),
   z.strictObject({ kind: z.literal("read"), id: notificationId }),
   z.strictObject({ kind: z.literal("readThrough"), through: notificationId }),
   z.strictObject({ kind: z.literal("sounds") }),
@@ -70,8 +86,9 @@ export const inboxRequest = z.discriminatedUnion("kind", [
 export type InboxRequest = z.infer<typeof inboxRequest>;
 
 export const inboxReplies = {
-  list: z.strictObject({ items: z.array(inboxItem) }),
+  list: inboxPage,
   open: notificationSource.nullable(),
+  detail: inboxItem.nullable(),
   read: z.null(),
   readThrough: z.null(),
   sounds: soundSettings,

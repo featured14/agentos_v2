@@ -167,3 +167,21 @@ describe("module registry", () => {
     expect(log).toEqual([]);
   });
 });
+
+it("checks peer liveness outside application handlers and closes outstanding probes", async () => {
+  const kernel = agentBus((frame) => {
+    void host.receive(frame);
+  });
+  const host = hostBus((frame) => {
+    void kernel.receive(frame);
+  });
+  await expect(kernel.ping(50)).resolves.toBeUndefined();
+  const disconnected = agentBus(() => {});
+  const pending = expect(disconnected.ping(1000)).rejects.toThrow(
+    "Peer disconnected",
+  );
+  disconnected.close();
+  await pending;
+  const hung = agentBus(() => {});
+  await expect(hung.ping(10)).rejects.toThrow("Heartbeat timed out");
+});

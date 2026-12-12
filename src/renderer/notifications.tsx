@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, ChevronRight, Monitor, TriangleAlert } from "lucide-react";
-import type { InboxItem } from "../shared/notifications";
+import type { InboxPage } from "../shared/notifications";
 import { playSound } from "./sound-catalogue";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -10,34 +10,137 @@ import { Modal } from "./ui/modal";
 import { dateTimeText } from "./work/api";
 
 export function useInbox(active: boolean) {
-  const [data, setData] = useState<{ items: InboxItem[] }>();
+  const [data, setData] = useState<InboxPage>();
   const [failed, setFailed] = useState(false);
+  const [unread, setUnreadCount] = useState(0);
+  const [available, setAvailable] = useState(true);
+  const [recovered, setRecovered] = useState(false);
+  const unavailableSeen = useRef(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const request = useRef(0);
+  const paging = useRef(false);
+  const filter = useRef(false);
   const reload = useCallback(async () => {
     const current = ++request.current;
     try {
-      const next = await window.shell.inbox({ kind: "list" });
+      const next = await window.shell.inbox({
+        kind: "list",
+        unread: filter.current,
+      });
       if (request.current !== current) return;
       setData(next);
+      setUnreadCount(next.unread);
+      setAvailable(true);
+      setRecovered(unavailableSeen.current);
       setFailed(false);
     } catch {
       if (request.current === current) setFailed(true);
     }
   }, []);
+  const setUnread = useCallback(
+    (unread: boolean) => {
+      if (filter.current === unread) return;
+      filter.current = unread;
+      setData(undefined);
+      void reload();
+    },
+    [reload],
+  );
+  const more = useCallback(async () => {
+    if (!data?.before || paging.current) return;
+    paging.current = true;
+    setLoadingMore(true);
+    const current = request.current;
+    try {
+      const next = await window.shell.inbox({
+        kind: "list",
+        before: data.before,
+        unread: filter.current,
+      });
+      if (current !== request.current) return;
+      setData(
+        (old) => old && { ...next, items: [...old.items, ...next.items] },
+      );
+      setUnreadCount(next.unread);
+    } catch {
+      if (current === request.current) setFailed(true);
+    } finally {
+      paging.current = false;
+      setLoadingMore(false);
+    }
+  }, [data]);
   useEffect(() => {
     if (!active) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = window.shell.onInboxEvent((event) => {
       if (event.sound) void playSound(event.sound);
-      void reload();
+      if (event.available !== undefined) {
+        setAvailable(event.available);
+        setRecovered(event.available && unavailableSeen.current);
+        if (!event.available) {
+          unavailableSeen.current = true;
+          clearTimeout(timer);
+          setFailed(true);
+          request.current++;
+          return;
+        }
+      }
+      // A bounded catch-up resets loaded pages, removing deleted/read items too.
+      clearTimeout(timer);
+      timer = setTimeout(() => void reload(), 50);
     });
     void reload();
     return () => {
       request.current++;
+      clearTimeout(timer);
       unsubscribe();
     };
   }, [active, reload]);
+  return {
+    data,
+    unread,
+    failed,
+    reload,
+    more,
+    loadingMore,
+    setUnread,
+    available,
+    recovered,
+  };
+}
 
-  return { data, failed, reload };
+export function StorageHealthNotice({
+  inbox,
+}: {
+  inbox: ReturnType<typeof useInbox>;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (inbox.available && !inbox.recovered) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 border-b px-6 py-2 text-sm"
+    >
+      {inbox.available
+        ? "Storage recovered. Saved data is available again."
+        : "Storage unavailable. Saved data cannot be read or changed."}
+      {!inbox.available && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setFailed(false);
+            void window.shell.retry().catch(() => setFailed(true));
+          }}
+        >
+          Retry storage
+        </Button>
+      )}
+      {failed && !inbox.available && (
+        <span role="alert">Storage retry could not start.</span>
+      )}
+    </div>
+  );
 }
 
 const labels = {
@@ -69,8 +172,10 @@ export function NotificationsPage({
   const list = useRef<HTMLDivElement>(null);
   const { data, failed, reload } = inbox;
   const items = data?.items ?? [];
-  const unread = items.filter((item) => !item.read);
-  const visible = filter === "unread" ? unread : items;
+  const visible = items;
+  useEffect(() => {
+    inbox.setUnread(filter === "unread");
+  }, [filter, inbox.setUnread]);
 
   useEffect(() => {
     if (selected === undefined || !data) return;
@@ -95,6 +200,20 @@ export function NotificationsPage({
     target?.scrollIntoView({ block: "nearest" });
     // Restore only on entry or when a source opens unsuccessfully.
   }, [selected, Boolean(data)]);
+
+  async function confirmAll() {
+    setSaving(true);
+    setSaveError(false);
+    try {
+      const current = await window.shell.inbox({ kind: "list" });
+      if (current.through) setSnapshot(current.through);
+      else await reload();
+    } catch {
+      setSaveError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function markAll() {
     if (snapshot === undefined || saving) return;
@@ -123,13 +242,8 @@ export function NotificationsPage({
         </h1>
         <Button
           variant="outline"
-          disabled={failed || unread.length === 0}
-          onClick={() => {
-            setSaveError(false);
-            setSnapshot(
-              unread.reduce((latest, { id }) => Math.max(latest, id), 0),
-            );
-          }}
+          disabled={failed || saving || !data?.unread}
+          onClick={() => void confirmAll()}
         >
           Mark all as read
         </Button>
@@ -147,6 +261,11 @@ export function NotificationsPage({
           <p role="status" className="sr-only">
             {announcement}
           </p>
+          {saveError && snapshot === undefined && (
+            <Notice icon={<TriangleAlert />} alert tone="warning">
+              Couldn’t load the notification snapshot. Try again.
+            </Notice>
+          )}
           {error && (
             <Notice icon={<TriangleAlert />} alert tone="warning">
               {error}
@@ -229,6 +348,15 @@ export function NotificationsPage({
                 </div>
               ))}
             </div>
+          )}
+          {data?.before && !failed && (
+            <Button
+              variant="outline"
+              disabled={inbox.loadingMore}
+              onClick={() => void inbox.more()}
+            >
+              {inbox.loadingMore ? "Loading…" : "Load older notifications"}
+            </Button>
           )}
         </TabsContent>
       </Tabs>

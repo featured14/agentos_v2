@@ -384,6 +384,10 @@ export function startApp(
   let stopping = false;
   let readyToQuit = false;
   let chatControl: ReturnType<typeof installChatIpc> | undefined;
+  storage.onHealth((available) => {
+    // Initial/manual startup already reconciles; automatic recovery does too.
+    if (available && !stopping && !starting) beginChecks();
+  });
   app.on("before-quit", (event) => {
     if (readyToQuit) return;
     event.preventDefault();

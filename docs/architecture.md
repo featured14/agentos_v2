@@ -36,36 +36,65 @@ The rule: the kernel (Electron main) validates, authorizes and forwards. It
 does not parse CLI output, scan history, run model calls or shape large result
 sets. Every branch that adds a feature says here which process it runs in.
 
-| Component                                                                                     | Runs in                                                                                                                                                                                                                                                                              | Notes                                                                              |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| Window, preload IPC routing, startup checks                                                   | Kernel                                                                                                                                                                                                                                                                               | IPC handlers validate (zod), check the sender and forward                          |
-| Credentials (safeStorage), runtime accounts, CLI `--version` probes, sign-in and model checks | Kernel; the CLIs are async children                                                                                                                                                                                                                                                  | By design: credentials never leave the kernel except as a launch target            |
-| Seatbelt probe                                                                                | Kernel, async `execFile`                                                                                                                                                                                                                                                             | Never blocks the event loop                                                        |
-| Chat turn: CLI spawn, stdout parsing, events, save                                            | Agent host (`agent/serve.ts`, `agent/chat-turn.ts`)                                                                                                                                                                                                                                  | Deltas coalesced to 30 ms or 4 KiB before they reach the kernel                    |
-| `agentos` tool bridge; families `clock`, `memory`, `tasks`                                    | Agent host                                                                                                                                                                                                                                                                           | Data goes through typed host requests; the kernel broker checks scope and forwards |
-| Chat titles                                                                                   | Kernel picks the account and hands over its launch target; the agent host runs the title CLI and parses it (`agent/title.ts`)                                                                                                                                                        | See [Chat titles](#chat-titles)                                                    |
-| Chat compaction                                                                               | Kernel decides when (manual Compact or a reply past 85% of the context window) and sends `compact.start`; the agent host resumes the session for a continuation note (`agent/chat-turn.ts`); the storage worker saves the note and marker in one transaction (`runtimes/storage.ts`) | See [Compacting a chat](#compacting-a-chat)                                        |
-| Tasks, projects, chats storage, unread counts                                                 | Storage worker (`tasks/repository.ts`, `runtimes/storage.ts`)                                                                                                                                                                                                                        | Renderer → `shell:work` IPC → storage worker                                       |
-| Archiving Done and Won't Do tasks after 24 hours                                              | `tasks` module (`tasks/module.ts`): a one-minute timer in the kernel, started and stopped by the module registry; the UPDATE runs in the storage worker                                                                                                                              | When tasks moved, the kernel asks for a recall index sync of every agent's board   |
-| Shared-memory approvals                                                                       | Renderer → memory IPC → memory writer lane                                                                                                                                                                                                                                           |                                                                                    |
-| Memory recall and memory tools                                                                | Memory writer thread, reached from the host through the kernel                                                                                                                                                                                                                       |                                                                                    |
-| Tasks in recall: index sync                                                                   | Kernel relays only (`main/task-recall.ts`): after a board write, and for every agent when the `tasks` module archived tasks or first sees storage healthy after a start, it pages `task.feed` from the storage worker to the memory writer; one sync per agent at a time             | See [Tasks in recall](memory-m1.md#tasks-in-recall)                                |
-| Tasks in recall: indexing, redaction, recall                                                  | Memory writer thread (`memory/task-index.ts`), in the agent's private store; recall embeds missing entries                                                                                                                                                                           | The chat's project and its archived state come from the kernel's own check         |
-| Memory page views                                                                             | Memory reader thread                                                                                                                                                                                                                                                                 | Turn times still pass through the kernel (open: audit slip 3)                      |
-| Embedder                                                                                      | Forked child, nice 10, exits when idle                                                                                                                                                                                                                                               |                                                                                    |
-| Fonts, board drag and layout                                                                  | Renderer                                                                                                                                                                                                                                                                             | Fonts are local assets under CSP `font-src 'self'`                                 |
-| Scheduler: clock, due times, catch-up, limits, chains                                         | Scheduler process (`scheduler/host.ts`, `scheduler/engine.ts`), started by the `scheduler` module as a process-backed module; SQL in the storage worker through the kernel                                                                                                           | See [scheduler.md](scheduler.md). Down: schedules wait, the rest keeps working     |
-| Usage polling                                                                                 | Usage process (`usage/host.ts`), its own supervised process group, nice 10 or lower priority                                                                                                                                                                                         | Down: shows saved usage. Only accounts with unfinished cleanup may wait.           |
-| Scheduler delivery: reminder cards, wake-up turns, notification events                        | Kernel forwards (`main/schedule-delivery.ts`, `main/chat-ipc.ts`); wake-up turns run in the agent host like any turn                                                                                                                                                                 | Events are content-free; no consumer yet                                           |
-| Window state                                                                                  | Kernel, small debounced write                                                                                                                                                                                                                                                        |                                                                                    |
+| Component                                                                                     | Runs in                                                                                                                                                                                                                                                                              | Notes                                                                                         |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Window, preload IPC routing, startup checks                                                   | Kernel                                                                                                                                                                                                                                                                               | IPC handlers validate (zod), check the sender and forward                                     |
+| Credentials (safeStorage), runtime accounts, CLI `--version` probes, sign-in and model checks | Kernel; the CLIs are async children                                                                                                                                                                                                                                                  | By design: credentials never leave the kernel except as a launch target                       |
+| Seatbelt probe                                                                                | Kernel, async `execFile`                                                                                                                                                                                                                                                             | Never blocks the event loop                                                                   |
+| Chat turn: CLI spawn, stdout parsing, events, save                                            | Agent host (`agent/serve.ts`, `agent/chat-turn.ts`)                                                                                                                                                                                                                                  | Deltas coalesced to 30 ms or 4 KiB before they reach the kernel                               |
+| `agentos` tool bridge; families `clock`, `memory`, `tasks`                                    | Agent host                                                                                                                                                                                                                                                                           | Data goes through typed host requests; the kernel broker checks scope and forwards            |
+| Chat titles                                                                                   | Kernel picks the account and hands over its launch target; the agent host runs the title CLI and parses it (`agent/title.ts`)                                                                                                                                                        | See [Chat titles](#chat-titles)                                                               |
+| Chat compaction                                                                               | Kernel decides when (manual Compact or a reply past 85% of the context window) and sends `compact.start`; the agent host resumes the session for a continuation note (`agent/chat-turn.ts`); the storage worker saves the note and marker in one transaction (`runtimes/storage.ts`) | See [Compacting a chat](#compacting-a-chat)                                                   |
+| Tasks, projects, chats storage, unread counts                                                 | Storage worker (`tasks/repository.ts`, `runtimes/storage.ts`)                                                                                                                                                                                                                        | Renderer → `shell:work` IPC → storage worker                                                  |
+| Archiving Done and Won't Do tasks after 24 hours                                              | `tasks` module (`tasks/module.ts`): a one-minute timer in the kernel, started and stopped by the module registry; the UPDATE runs in the storage worker                                                                                                                              | When tasks moved, the kernel asks for a recall index sync of every agent's board              |
+| Shared-memory approvals                                                                       | Renderer → memory IPC → memory writer lane                                                                                                                                                                                                                                           |                                                                                               |
+| Memory recall and memory tools                                                                | Memory writer thread, reached from the host through the kernel                                                                                                                                                                                                                       |                                                                                               |
+| Tasks in recall: index sync                                                                   | Kernel relays only (`main/task-recall.ts`): after a board write, and for every agent when the `tasks` module archived tasks or first sees storage healthy after a start, it pages `task.feed` from the storage worker to the memory writer; one sync per agent at a time             | See [Tasks in recall](memory-m1.md#tasks-in-recall)                                           |
+| Tasks in recall: indexing, redaction, recall                                                  | Memory writer thread (`memory/task-index.ts`), in the agent's private store; recall embeds missing entries                                                                                                                                                                           | The chat's project and its archived state come from the kernel's own check                    |
+| Memory page views                                                                             | Memory reader thread                                                                                                                                                                                                                                                                 | Turn times still pass through the kernel (open: audit slip 3)                                 |
+| Embedder                                                                                      | Forked child, nice 10, exits when idle                                                                                                                                                                                                                                               |                                                                                               |
+| Fonts, board drag and layout                                                                  | Renderer                                                                                                                                                                                                                                                                             | Fonts are local assets under CSP `font-src 'self'`                                            |
+| Scheduler: clock, due times, catch-up, limits, chains                                         | Scheduler process (`scheduler/host.ts`, `scheduler/engine.ts`), started by the `scheduler` module as a process-backed module; SQL in the storage worker through the kernel                                                                                                           | See [scheduler.md](scheduler.md). Down: schedules wait, the rest keeps working                |
+| Usage polling                                                                                 | Usage process (`usage/host.ts`), its own supervised process group, nice 10 or lower priority                                                                                                                                                                                         | Down: shows saved usage. Only accounts with unfinished cleanup may wait.                      |
+| Scheduler delivery: reminder cards, wake-up turns, notification events                        | Kernel forwards (`main/schedule-delivery.ts`, `main/chat-ipc.ts`); wake-up turns run in the agent host like any turn                                                                                                                                                                 | Events are content-free; no consumer yet                                                      |
+| Managed runtimes: download, verify, extract, probe, update checks                             | Managed-runtimes process (`runtimes/managed/`), supervised process group                                                                                                                                                                                                             | See the managed-runtimes section below                                                        |
+| Usage: history SQL and page shaping                                                           | Storage worker (`usage/storage.ts`); renderer charts                                                                                                                                                                                                                                 | Bounded reads and history trim (Usage workstream)                                             |
+| Notifications: inbox, read state, retention, paging                                           | Storage worker (`notifications/storage.ts`); kernel authorizes and relays                                                                                                                                                                                                            | 50 rows, 280-character previews; full item by ID on open; independent unread count            |
+| Notification events and recovery                                                              | Storage triggers plus worker revision checks; kernel coalesces invalidations                                                                                                                                                                                                         | Content-free pushes; bounded catch-up refreshes the first page, including deletions and reads |
+| Sounds                                                                                        | Renderer (`sound-catalogue.ts`), synthesized Web Audio                                                                                                                                                                                                                               | Saved choices in storage; 10-second notification burst window                                 |
+| System page and navigation                                                                    | Renderer; authorized IPC to the owning modules                                                                                                                                                                                                                                       | No heavy processing in the page itself                                                        |
+| Window state                                                                                  | Kernel, small debounced write                                                                                                                                                                                                                                                        |                                                                                               |
 
 Memory is still created by `startApp` rather than registered as a module,
-and there is no bus handshake yet (audit items G and J). The process-backed
-module kind (audit item K) is `core/process-module.ts`: a Node-mode child
-that leads its own POSIX group, a private typed bus with a hello request,
-restart within a budget (two by default, reset after 30 seconds running),
-group reaping on stop, and `degraded` health while it is not running. The
-scheduler is its first user; agent hosts still use `AgentProcess`.
+and there is no bus handshake yet (audit items G and J). Each memory lane
+has a 64-request queue cap, request deadlines (60 seconds writer, 30 seconds
+reader), two replacements on demand, and a budget reset after a successful
+reply following 30 seconds of service. A timeout rejects every queued call
+and terminates the worker before a replacement can open the same store.
+Reads still fall back to the writer for stores it has not created yet; removal
+waits for the reader to release its handles, including after a timeout.
+Recall's separate 400 ms user-facing deadline is unchanged. Shutdown allows
+one second for a queued close before terminating. Writer and reader V8 old
+heaps are capped at 512 MiB and 256 MiB respectively.
+
+The process-backed module kind (audit item K) is `core/process-module.ts`: a
+Node-mode child that leads its own POSIX group, a private typed bus with a
+10-second hello deadline, restart within a budget (two by default, reset after
+30 seconds of responsive running), group reaping before replacement, and
+`degraded` health while it is not running. The bus handles schema-validated
+ping/pong frames separately from application requests. Both `ProcessModule`
+and `AgentProcess` use `core/liveness.ts`: a probe every 10 seconds, with a
+10-second response deadline and failure after three consecutive misses
+(detection within about 40 seconds of an idle hang). Disconnect and exit fail
+immediately; stopping cancels probes and retries and rejects pending RPC.
+
+Agent hosts retain their separate lifecycle wrapper: `AgentProcess` has
+owner-scoped host services, turn/status events, `whenRunning` waiters and
+configurable agent budgets, whereas `ProcessModule` has a generic hello and
+health contract. The bus, liveness monitor and group reaper are shared. A full
+wrapper migration is deferred to avoid changing in-flight turn recovery;
+the remaining gap is duplicated spawn/retry/stop orchestration, not missing
+heartbeat coverage. Scheduler and agent-host recovery contracts are preserved.
 
 ## Chat titles
 
@@ -203,8 +232,10 @@ their exit is confirmed. Whole-agent stop is the backstop for unknown descendant
 An optional wall-time timer starts when a run is launched and uses the same
 subtree stop path.
 
-There is no resource sampling, telemetry, throttling or CPU/memory enforcement.
-If needed, resource limits can be added later as a module. The skeleton targets
+There is no process resource sampling, telemetry or OS-level CPU/memory
+limit. Storage and memory workers have V8 old-heap limits; these do not cap
+native SQLite allocations, ArrayBuffers or total RSS. Native crashes in a
+worker can still take down its containing Electron process. The skeleton targets
 macOS and Linux, not Windows.
 
 ## Storage
@@ -222,9 +253,16 @@ an OS sandbox. Electron takes a single-instance lock before starting modules.
 The worker opens `agentos.db` under Electron’s userData directory and runs
 `PRAGMA quick_check` before enabling writes. It uses WAL, foreign keys, a
 1.5-second busy timeout and `synchronous=FULL` for durability. A failed
-integrity check, migration or worker exit leaves storage degraded and write
-requests unavailable. The startup screen reports the failure. The shell can
-continue in limited mode, but activation remains unavailable.
+integrity check or migration leaves storage degraded until an explicit Retry
+after repair. Worker crashes, IPC failures, a 60-second startup deadline or
+three missed heartbeats trigger up to two automatic restarts, 500 ms apart;
+the budget resets after 30 seconds of responsive service. Every failure closes
+the bus and rejects pending calls. The old worker terminates before another
+writer starts. The worker's V8 old heap is capped at 512 MiB.
+The shell shows storage unavailable/recovered status, and inbox reads fail
+while storage recovers. Recovery reruns readiness checks, synchronizes agent
+hosts and pokes due schedules. The startup screen reports exhausted budgets
+and integrity/migration failures; activation stays unavailable while degraded.
 
 Modules keep numbered, append-only SQL migrations in their own folders. The
 storage worker registers those manifests and runs them in dependency order.
@@ -279,6 +317,49 @@ ID. It rejects extra fields and raw credential parameters. Trusted callers
 must keep secrets out of free-text fields and resolve references through the
 future credential broker. Registry editing, account provisioning, activation
 audit and reconciliation with live agent processes are not wired up yet.
+
+## Inbox bounds and retention
+
+Notification SQL touches only notification-owned data. An append-only migration
+adds order/read indexes, enforces 5,000 newest rows overall (including unread)
+and at most 2,000 read rows, and removes read items whose delivery timestamp
+is more than 30 days old. These limits intentionally discard the oldest unread
+items once the hard cap is reached. The migration applies the caps to existing
+rows after the storage migrator's consistent snapshot. The insert trigger and read transactions
+keep the hard limits enforced even for scheduler deliveries and bulk reads;
+a one-minute storage-worker timer expires old read rows without a list read.
+Unread items do not expire by age. No automatic snapshot restore is offered.
+
+The inbox returns 50 items, with 280 UTF-16 code units of preview, ordered by
+`(at DESC, id DESC)`. The next page uses that pair as a stable, exclusive cursor,
+so equal timestamps and intervening arrivals/deletions cannot shift offsets.
+Unread filtering runs in SQL. Each page carries the independent global unread
+count and maximum insertion ID; bulk-read confirmation captures that ID, so
+subsequent arrivals remain unread even with an older timestamp. Full text is
+fetched by ID on open (`detail`); the existing source-only `open` remains
+compatible. Reminders still reveal the full card in their chat.
+
+Notification-only revision triggers cover insertion, read changes and deletion,
+including agent deletion and retention. The storage worker checks the revision
+after request batches and maintenance. Kernel invalidations coalesce over
+100 ms and carry no content; the renderer catches up with one bounded first
+page, replacing previously loaded pages. More pages load only on request.
+Recovery also invalidates the inbox and reports availability without sound.
+Lost renderer events are caught up on remount or Retry; events are not a durable
+replay log. The bell uses the global unread count, never the loaded page size.
+
+## Architecture review checklist
+
+- Record where each changed feature executes, including timers, SQL shaping,
+  parsing and model calls; keep the placement table accurate at integration.
+- Describe crash, disconnect and hang behavior, restart budgets, cleanup and
+  degraded/recovered UI. Test that pending RPC cannot outlive a failed peer.
+- Bound request queues, worker heaps, returned rows/text and event fan-out;
+  measure synthetic growth and failure recovery without live user data.
+- Keep migrations append-only and module-owned; test old-schema fixtures,
+  restart idempotence, integrity and foreign keys, and disclose retention loss.
+- Run v2 typecheck, lint/format and affected unit tests; Reviewer and Security
+  cover trust boundaries, then QA checks the touched Electron flows.
 
 ## Next modules
 
