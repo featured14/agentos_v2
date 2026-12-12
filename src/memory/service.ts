@@ -19,63 +19,170 @@ const writes: Record<string, MemoryActivity["operation"] | undefined> = {
 const reads = new Set<Operation["kind"]>(["view", "revisions", "list", "logs"]);
 
 /** One memory worker with its own serial queue, started on demand. */
-function lane(output: string, root: string, kind: "write" | "read") {
+export function memoryLane(
+  output: string,
+  root: string,
+  kind: "write" | "read",
+  options: {
+    timeoutMs?: number;
+    stableMs?: number;
+    maxRestarts?: number;
+    entry?: string;
+    onHealthChanged?: () => void;
+  } = {},
+) {
   let worker: Worker | undefined;
+  let terminating: Promise<unknown> | undefined;
+  let stopped = false;
+  let failures = 0;
+  let degraded = false;
+  let retrying: Promise<void> | undefined;
+  const maxRestarts = options.maxRestarts ?? 2;
+  function setDegraded(next: boolean) {
+    if (degraded === next) return;
+    degraded = next;
+    options.onHealthChanged?.();
+  }
+  function recordFailure() {
+    if (++failures > maxRestarts && !stopped) setDegraded(true);
+  }
+  let started = 0;
   let sequence = 0;
   const pending = new Map<
     number,
-    { resolve(value: unknown): void; reject(error: Error): void }
+    {
+      resolve(value: unknown): void;
+      reject(error: Error): void;
+      timer: NodeJS.Timeout;
+    }
   >();
-  function start() {
-    const current = new Worker(join(output, "memory/worker.js"), {
-      workerData: { root, lane: kind },
+  function fail(current: Worker) {
+    if (current !== worker || terminating) return;
+    recordFailure();
+    for (const request of pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(new Error("Memory worker offline or timed out"));
+    }
+    pending.clear();
+    // Never open a replacement writer until termination has completed.
+    terminating = current.terminate().then(() => {
+      if (worker === current) worker = undefined;
+      terminating = undefined;
     });
+  }
+  function start() {
+    if (failures > maxRestarts)
+      throw new Error("Memory restart budget exhausted");
+    let current: Worker;
+    try {
+      current = new Worker(options.entry ?? join(output, "memory/worker.js"), {
+        workerData: { root, lane: kind },
+        resourceLimits: {
+          maxOldGenerationSizeMb: kind === "write" ? 512 : 256,
+        },
+      });
+    } catch {
+      recordFailure();
+      throw new Error("Memory worker could not start");
+    }
+    started = performance.now();
     worker = current;
-    current.on(
-      "message",
-      ({
-        id,
-        value,
-        error,
-      }: {
-        id: number;
-        value: unknown;
-        error?: boolean;
-      }) => {
-        const request = pending.get(id);
-        pending.delete(id);
-        if (error) request?.reject(new Error("Memory operation failed"));
-        else request?.resolve(value);
-      },
-    );
-    const fail = () => {
-      if (current !== worker) return;
-      worker = undefined;
-      for (const request of pending.values())
-        request.reject(new Error("Memory worker offline"));
-      pending.clear();
-    };
-    current.on("error", fail);
-    current.on("exit", fail);
+    current.on("message", (message: unknown) => {
+      if (
+        current !== worker ||
+        terminating ||
+        !message ||
+        typeof message !== "object" ||
+        !("id" in message) ||
+        typeof message.id !== "number"
+      )
+        return;
+      const request = pending.get(message.id);
+      if (!request) return;
+      clearTimeout(request.timer);
+      pending.delete(message.id);
+      if ("error" in message && message.error)
+        request.reject(new Error("Memory operation failed"));
+      else {
+        if (performance.now() - started >= (options.stableMs ?? 30_000))
+          failures = 0;
+        request.resolve("value" in message ? message.value : undefined);
+      }
+    });
+    current.on("error", () => fail(current));
+    current.on("exit", () => fail(current));
     return current;
   }
   return {
-    send<T = unknown>(op: Operation): Promise<T> {
-      const current = worker ?? start();
+    degraded: () => degraded,
+    retry() {
+      if (stopped || !degraded) return Promise.resolve();
+      retrying ??= (async () => {
+        await terminating;
+        if (stopped) return;
+        failures = 0;
+        try {
+          await this.send({ kind: "engine" }, options.timeoutMs ?? 5000);
+          if (!stopped && !terminating) setDegraded(false);
+        } catch (error) {
+          failures = maxRestarts + 1;
+          throw error;
+        }
+      })().finally(() => {
+        retrying = undefined;
+      });
+      return retrying;
+    },
+    send<T = unknown>(
+      op: Operation,
+      timeoutMs = options.timeoutMs ?? (kind === "write" ? 60_000 : 30_000),
+    ): Promise<T> {
+      if (stopped || terminating || pending.size >= 64)
+        return Promise.reject(new Error("Memory worker unavailable"));
+      let current: Worker;
+      try {
+        current = worker ?? start();
+      } catch {
+        return Promise.reject(
+          new Error(
+            failures > maxRestarts
+              ? "Memory restart budget exhausted"
+              : "Memory worker unavailable",
+          ),
+        );
+      }
       return new Promise<T>((resolve, reject) => {
         const id = ++sequence;
+        const timer = setTimeout(() => fail(current), timeoutMs);
         pending.set(id, {
           resolve: resolve as (value: unknown) => void,
           reject,
+          timer,
         });
-        current.postMessage({ id, op });
+        try {
+          current.postMessage({ id, op });
+        } catch {
+          fail(current);
+        }
       });
     },
+    async released() {
+      await terminating;
+    },
     async stop() {
+      if (stopped) {
+        await terminating;
+        return;
+      }
       const current = worker;
-      if (!current) return;
-      await this.send({ kind: "close" }).catch(() => {});
-      await current.terminate();
+      const closing =
+        current && !terminating
+          ? this.send({ kind: "close" }, 1000).catch(() => {})
+          : Promise.resolve();
+      stopped = true;
+      await closing;
+      if (current) fail(current);
+      await terminating;
     },
   };
 }
@@ -87,8 +194,17 @@ function lane(output: string, root: string, kind: "write" | "read") {
  * on its own connections, so a heavy view never delays a turn's recall.
  */
 export function memoryService(output: string, root: string) {
-  const writer = lane(output, root, "write");
-  const reader = lane(output, root, "read");
+  const healthListeners = new Set<(degraded: boolean) => void>();
+  const onHealthChanged = () => {
+    const current = degraded();
+    if (current === previous) return;
+    previous = current;
+    for (const listener of healthListeners) listener(current);
+  };
+  const writer = memoryLane(output, root, "write", { onHealthChanged });
+  const reader = memoryLane(output, root, "read", { onHealthChanged });
+  const degraded = () => writer.degraded() || reader.degraded();
+  let previous = false;
   let stopped = false;
   const listeners = new Set<(activity: MemoryActivity) => void>();
   /** Reports an engine operation while it runs, for the Memory activity strip. */
@@ -154,6 +270,7 @@ export function memoryService(output: string, root: string) {
           if (stopped) throw new Error("Memory is stopped");
           // The reader lets go of the files before the writer deletes them.
           await reader.send(op).catch(() => {});
+          await reader.released();
           return writer.send<T>(op);
         });
       removing = removal;
@@ -195,6 +312,16 @@ export function memoryService(output: string, root: string) {
     );
   }
   return {
+    degraded,
+    async retry() {
+      await Promise.all([writer.retry(), reader.retry()]);
+    },
+    onHealth(listener: (degraded: boolean) => void) {
+      healthListeners.add(listener);
+      return () => {
+        healthListeners.delete(listener);
+      };
+    },
     call<T = unknown>(op: Operation): Promise<T> {
       const operation =
         op.kind === "tool"
@@ -232,6 +359,7 @@ export function memoryService(output: string, root: string) {
     },
     async stop() {
       listeners.clear();
+      healthListeners.clear();
       stopped = true;
       // A removal already past its check finishes before the workers stop.
       await removing.catch(() => {});

@@ -9,6 +9,7 @@ import type {
 import type { AgentStatus } from "../shared/status";
 import { agentBus } from "./agent-bus";
 import { reapGroup } from "./process-group";
+import { watchLiveness } from "./liveness";
 
 /** Kernel callbacks shared by every agent host of a supervisor. */
 export interface AgentHooks {
@@ -29,8 +30,8 @@ export class AgentProcess {
   private cleanup?: Promise<boolean>;
   private failures = 0;
   private disabled = false;
-  private stable?: NodeJS.Timeout;
   private retry?: NodeJS.Timeout;
+  private unwatch?: () => void;
   private waiters = new Set<() => void>();
 
   constructor(
@@ -114,10 +115,18 @@ export class AgentProcess {
         if (reply.type !== "ready") throw new Error("Invalid readiness reply");
         if (this.bus === bus && this.status.state === "starting") {
           this.status.state = "running";
+          let responsiveSince = performance.now();
+          this.unwatch = watchLiveness(
+            (ms) => bus.ping(ms),
+            () => this.fail("Agent heartbeat missed"),
+            {},
+            (healthy) => {
+              if (!healthy) responsiveSince = performance.now();
+              else if (performance.now() - responsiveSince >= 30_000)
+                this.failures = 0;
+            },
+          );
           this.changed();
-          this.stable = setTimeout(() => {
-            this.failures = 0;
-          }, 30_000);
         }
       })
       .catch(() => {
@@ -204,7 +213,8 @@ export class AgentProcess {
 
   private end(): Promise<boolean> {
     if (this.cleanup) return this.cleanup;
-    clearTimeout(this.stable);
+    this.unwatch?.();
+    this.unwatch = undefined;
     this.status.state = "stopping";
     this.changed();
     this.bus?.close();

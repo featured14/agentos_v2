@@ -28,6 +28,26 @@ export function installNotificationIpc(
       window.webContents.send(channels.inboxEvent, event);
   }
 
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  let pendingSound: InboxEvent["sound"] = false;
+  function invalidate(sound: InboxEvent["sound"] = false) {
+    pendingSound ||= sound;
+    pending ??= setTimeout(() => {
+      pending = undefined;
+      send({ kind: "changed", sound: pendingSound });
+      pendingSound = false;
+    }, 100);
+  }
+  const stopChanges = store.onChanged(() => invalidate());
+  const stopHealth = store.onHealth((available) =>
+    send({ kind: "changed", sound: false, available }),
+  );
+  window.once("closed", () => {
+    clearTimeout(pending);
+    stopChanges();
+    stopHealth();
+  });
+
   let soundAt = -Infinity;
   async function arrival(live: boolean) {
     // Future OS delivery can attach here for newly persisted, live arrivals.
@@ -39,7 +59,7 @@ export function installNotificationIpc(
       now - soundAt >= burstMs &&
       settings.notificationSound;
     if (sound) soundAt = now;
-    send({ kind: "changed", sound });
+    invalidate(sound);
   }
 
   const unsubscribe = events.subscribe((event) => {
@@ -47,7 +67,7 @@ export function installNotificationIpc(
     void store
       .delivered(event.agentId, event.scheduleId, event.runId)
       .then((item) => item && arrival(!event.late))
-      .catch(() => send({ kind: "changed", sound: false }));
+      .catch(() => invalidate());
   });
 
   window.once("closed", unsubscribe);
@@ -57,18 +77,30 @@ export function installNotificationIpc(
     const request = inboxRequest.parse(args[0]);
     if (request.kind === "sounds") return store.sounds();
     if (request.kind === "setSounds") return store.setSounds(request.settings);
-    if (request.kind === "list") return store.list();
-    if (request.kind === "open") {
-      const source = await store.open(request.id);
+    if (request.kind === "list") {
+      try {
+        return await store.list(request);
+      } catch (error) {
+        send({ kind: "changed", sound: false, available: store.available() });
+        throw error;
+      }
+    }
+    if (request.kind === "open" || request.kind === "detail") {
+      const detail =
+        request.kind === "detail" ? await store.detail(request.id) : undefined;
+      const source =
+        request.kind === "detail"
+          ? detail?.source
+          : await store.open(request.id);
       if (
         source?.kind === "reminder" &&
         !(await chats.info(source.agentId, source.chatId))
       )
         return null;
-      return source;
+      return request.kind === "detail" ? detail : source;
     }
     await store.write(request);
-    send({ kind: "changed", sound: false });
+    invalidate();
     return null;
   });
 

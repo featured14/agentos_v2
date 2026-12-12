@@ -71,6 +71,8 @@ async function read(op: Operation) {
       return store.list(op.who);
     case "logs":
       return store.logs(op.who, op.limit, op.turns);
+    case "engine":
+      return store.engine();
     case "remove":
       return store.release(op.agentId);
     case "close":

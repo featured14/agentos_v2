@@ -6,9 +6,14 @@ import { spawn } from "node:child_process";
 const reply = (id, data) =>
   process.send({ version: 1, kind: "reply", id, data });
 process.on("message", (frame) => {
+  if (frame?.kind === "ping") {
+    process.send({ version: 1, kind: "pong", id: frame.id });
+    return;
+  }
   if (!frame || frame.kind !== "request") return;
   const { type } = frame.data;
   if (type === "start") reply(frame.id, { type: "ready" });
+  else if (type === "disconnect") process.disconnect();
   else if (type === "pid") reply(frame.id, { pid: process.pid });
   else if (type === "grandchild") {
     const child = spawn(

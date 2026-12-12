@@ -819,7 +819,7 @@ describe("history and chat", () => {
     const notifications = notificationRepository(db);
     const list = () =>
       notifications({ type: "notifications.inbox", request: { kind: "list" } });
-    expect(list()).toEqual({ items: [] });
+    expect(list()).toMatchObject({ items: [] });
 
     await w.add(a.caller, {
       when: { inMinutes: 1 },
@@ -856,7 +856,7 @@ describe("history and chat", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
-  it("removes a deleted agent's inbox items and preserves system notices", async () => {
+  it("cleans up historical orphans and retains unread notices on later agent deletion", async () => {
     const w = world();
     const { agentId, caller } = w.agent();
     const schemas = [
@@ -908,9 +908,9 @@ describe("history and chat", () => {
         { source: { kind: "update" } },
       ],
     });
-
+    const before = list();
     registryRepository(db)({ type: "registry.delete", agentId });
-    expect(list()).toMatchObject({ items: [{ source: { kind: "update" } }] });
+    expect(list()).toEqual(before);
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 

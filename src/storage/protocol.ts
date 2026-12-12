@@ -63,6 +63,7 @@ export const storageReply = z.union([
 ]);
 export const storageEvent = z.enum([
   "ready",
+  "inbox-changed",
   "integrity-failed",
   "startup-failed",
 ]);

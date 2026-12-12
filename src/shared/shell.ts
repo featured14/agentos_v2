@@ -51,6 +51,9 @@ export const channels = {
   memory: "shell:memory",
   memoryView: "shell:memory-view",
   memoryActivity: "shell:memory-activity",
+  memoryHealth: "shell:memory-health",
+  memoryHealthChanged: "shell:memory-health-changed",
+  memoryRetry: "shell:memory-retry",
   chatEvent: "shell:chat-event",
   agentProcess: "shell:agent-process",
   agentRestart: "shell:agent-restart",
@@ -110,7 +113,11 @@ export type Activation = { agent: ChatAgent } | { error: string };
 /** A deleted agent, with a warning when its home folder stayed in place. */
 export type Deletion = { deleted: true; warning?: string } | { error: string };
 
-export type InboxEvent = { kind: "changed"; sound: false | SoundId };
+export type InboxEvent = {
+  kind: "changed";
+  sound: false | SoundId;
+  available?: boolean;
+};
 
 export interface Shell {
   inbox<R extends InboxRequest>(
@@ -144,6 +151,9 @@ export interface Shell {
     bytes: ArrayBuffer;
   }): Promise<string | null>;
   avatarDiscard(id: string): Promise<void>;
+  memoryDegraded(): Promise<boolean>;
+  onMemoryHealth(listener: (degraded: boolean) => void): () => void;
+  retryMemory(): Promise<void>;
   memory(request: MemoryRequest): Promise<unknown>;
   memoryView<R extends MemoryViewRequest>(
     request: R,

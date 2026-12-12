@@ -12,6 +12,8 @@ const envelope = z.discriminatedUnion("kind", [
     message: z.string().max(200),
   }),
   z.strictObject({ ...base, kind: z.literal("event"), data: z.unknown() }),
+  z.strictObject({ ...rpc, kind: z.literal("ping") }),
+  z.strictObject({ ...rpc, kind: z.literal("pong") }),
 ]);
 type Frame = z.infer<typeof envelope>;
 type Pending<T> = {
@@ -33,6 +35,7 @@ export class Bus<
   InboundReply = Reply,
 > {
   private pending = new Map<string, Pending<Reply>>();
+  private probes = new Map<string, Pending<void>>();
   private closed = false;
   onRequest?: (request: Inbound) => InboundReply | Promise<InboundReply>;
   onEvent?: (event: Event) => void;
@@ -85,12 +88,49 @@ export class Bus<
     if (!this.closed) this.send({ version: 1, kind: "event", data });
   }
 
+  /** Liveness of the peer's event loop, independent of application requests. */
+  ping(timeoutMs: number): Promise<void> {
+    if (this.closed || this.probes.size)
+      return Promise.reject(new Error("Bus unavailable"));
+    const id = randomUUID();
+    return new Promise((resolve, reject) => {
+      const finish = () => {
+        clearTimeout(timer);
+        this.probes.delete(id);
+      };
+      const fail = (error: Error) => {
+        finish();
+        reject(error);
+      };
+      const timer = setTimeout(
+        () => fail(new Error("Heartbeat timed out")),
+        timeoutMs,
+      );
+      this.probes.set(id, {
+        resolve: () => {
+          finish();
+          resolve();
+        },
+        reject: fail,
+      });
+      try {
+        this.send({ version: 1, kind: "ping", id });
+      } catch {
+        fail(new Error("Heartbeat could not be sent"));
+      }
+    });
+  }
+
   async receive(raw: unknown): Promise<void> {
     if (this.closed) return;
     const parsed = envelope.safeParse(raw);
     if (!parsed.success) return;
     const frame = parsed.data;
-    if (frame.kind === "event") {
+    if (frame.kind === "ping") {
+      this.send({ version: 1, kind: "pong", id: frame.id });
+    } else if (frame.kind === "pong") {
+      this.probes.get(frame.id)?.resolve();
+    } else if (frame.kind === "event") {
       const event = this.eventSchema.safeParse(frame.data);
       if (event.success) this.onEvent?.(event.data);
     } else if (frame.kind === "request") {
@@ -126,5 +166,7 @@ export class Bus<
     this.closed = true;
     for (const pending of this.pending.values())
       pending.reject(new Error("Peer disconnected"));
+    for (const probe of this.probes.values())
+      probe.reject(new Error("Peer disconnected"));
   }
 }

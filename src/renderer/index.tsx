@@ -11,8 +11,14 @@ import { Bot, TriangleAlert } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { createRoot } from "react-dom/client";
 import { connectedAccounts } from "../shared/runtimes";
+import type { InboxItem } from "../shared/notifications";
 import { useChatAttention } from "./chat-attention";
-import { NotificationsPage, useInbox } from "./notifications";
+import {
+  NotificationsPage,
+  StorageHealthNotice,
+  MemoryHealthNotice,
+  useInbox,
+} from "./notifications";
 import { useUsage } from "./usage/data";
 import { usageAccounts } from "./usage/accounts";
 import { UsageSection } from "./usage/usage-page";
@@ -115,6 +121,7 @@ function App() {
     reviewId?: string;
   }>();
   const inbox = useInbox(!boot);
+  const [notificationDetail, setNotificationDetail] = useState<InboxItem>();
   const attention = useChatAttention(!boot);
   const [inboxFilter, setInboxFilter] = useState("all");
   const [inboxSelection, setInboxSelection] = useState<number>();
@@ -480,8 +487,10 @@ function App() {
     setInboxSelection(id);
     setInboxError(undefined);
     try {
-      const source = await window.shell.inbox({ kind: "open", id });
+      const detail = await window.shell.inbox({ kind: "detail", id });
+      const source = detail?.source;
       if (current !== inboxOpen.current) return;
+      setNotificationDetail(detail ?? undefined);
       if (!source) return sourceUnavailable(id);
       if (source.kind === "update") {
         setSourceVisit({ id });
@@ -711,6 +720,12 @@ function App() {
     (item) => item.source.kind === "update" && !item.source.runtime,
   );
   const systemUpdate =
+    (notificationDetail &&
+    notificationDetail.id === sourceVisit?.id &&
+    notificationDetail.source.kind === "update" &&
+    !notificationDetail.source.runtime
+      ? notificationDetail
+      : undefined) ??
     systemNotices?.find(({ id }) => id === sourceVisit?.id) ??
     systemNotices?.[0];
   const backToInbox = sourceVisit && (
@@ -742,9 +757,7 @@ function App() {
         unread={unreadAgents}
         attention={attention?.agents}
         notificationsOpen={screen === "notifications"}
-        notificationCount={
-          inbox.data?.items.filter((item) => !item.read).length ?? 0
-        }
+        notificationCount={inbox.unread}
         showNotifications={openInbox}
         systemOpen={screen === "system"}
         showSystem={navigation.system}
@@ -760,14 +773,18 @@ function App() {
       <div
         className={cn(
           stack,
-          "min-h-0 min-w-0 flex-1 grid-rows-[minmax(0,1fr)]",
+          "min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)]",
         )}
       >
+        <div>
+          <StorageHealthNotice inbox={inbox} />
+          <MemoryHealthNotice />
+        </div>
         <AnimatePresence initial={false}>
           <Presence
             key={`${view}#${visit.count}`}
             data-view={view}
-            className={cn("flex min-h-0 min-w-0", layer)}
+            className={cn("flex min-h-0 min-w-0", "[grid-area:2/1]")}
             {...rise}
           >
             {agent ? (

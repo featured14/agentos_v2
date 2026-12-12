@@ -7,6 +7,7 @@ import {
 } from "../shared/notifications";
 import { quota, usageHistory } from "../shared/usage";
 import { usageObservation } from "../usage/storage";
+import { watchLiveness, type LivenessOptions } from "../core/liveness";
 import { Worker } from "node:worker_threads";
 import { z } from "zod";
 import {
@@ -51,7 +52,17 @@ export const storageManifest: Manifest = {
   requires: [],
 };
 
-export function loadStorage(workerPath: string, databasePath: string) {
+export function loadStorage(
+  workerPath: string,
+  databasePath: string,
+  options: {
+    maxRestarts?: number;
+    restartDelayMs?: number;
+    stableMs?: number;
+    startupTimeoutMs?: number;
+    liveness?: LivenessOptions;
+  } = {},
+) {
   let worker: Worker | undefined;
   let bus:
     | Bus<
@@ -65,6 +76,122 @@ export function loadStorage(workerPath: string, databasePath: string) {
   let startup: Promise<void> | undefined;
   let shutdown: Promise<void> | undefined;
 
+  let disabled = true;
+  let failures = 0;
+  let retryTimer: NodeJS.Timeout | undefined;
+  let deadline: NodeJS.Timeout | undefined;
+  let unwatch: (() => void) | undefined;
+  let terminating: Promise<unknown> | undefined;
+  const healthListeners = new Set<(available: boolean) => void>();
+  const inboxListeners = new Set<() => void>();
+  function changed() {
+    for (const listener of healthListeners) listener(ready);
+  }
+  function inboxChanged() {
+    for (const listener of inboxListeners) listener();
+  }
+  function failed(reason: string) {
+    if (disabled || terminating) return;
+    ready = false;
+    failure = reason;
+    bus?.close();
+    clearTimeout(deadline);
+    unwatch?.();
+    changed();
+    const peer = worker;
+    terminating = (peer?.terminate() ?? Promise.resolve()).then(() => {
+      if (worker === peer) worker = undefined;
+      terminating = undefined;
+      if (!disabled && failures++ < (options.maxRestarts ?? 2)) {
+        retryTimer = setTimeout(() => {
+          startup = undefined;
+          void launch();
+        }, options.restartDelayMs ?? 500);
+        retryTimer.unref();
+      }
+    });
+  }
+  function launch(): Promise<void> {
+    startup ??= new Promise<void>((resolve) => {
+      let peer: Worker;
+      try {
+        peer = new Worker(workerPath, {
+          workerData: databasePath,
+          resourceLimits: { maxOldGenerationSizeMb: 512 },
+        });
+      } catch {
+        failed("Storage worker could not start. No writes are available.");
+        resolve();
+        return;
+      }
+      worker = peer;
+      const connection = new Bus(
+        (frame) => peer.postMessage(frame),
+        storageRequest,
+        storageReply,
+        storageEvent,
+      );
+      bus = connection;
+      deadline = setTimeout(() => {
+        failed("Storage startup timed out. No writes are available.");
+        resolve();
+      }, options.startupTimeoutMs ?? 60_000);
+      peer.on(
+        "message",
+        (frame: unknown) =>
+          void connection
+            .receive(frame)
+            .catch(() => failed("Storage IPC failed.")),
+      );
+      peer.on("error", () => {});
+      peer.once("exit", () => {
+        connection.close();
+        if (worker === peer && !disabled)
+          failed("Storage worker exited. No writes are available.");
+        resolve();
+      });
+      connection.onEvent = (status) => {
+        if (worker !== peer || disabled) return;
+        if (status === "inbox-changed") {
+          inboxChanged();
+          return;
+        }
+        clearTimeout(deadline);
+        if (status === "ready") {
+          ready = true;
+          failure = null;
+          let responsiveSince = performance.now();
+          unwatch = watchLiveness(
+            (ms) => connection.ping(ms),
+            () => failed("Storage heartbeat missed. No writes are available."),
+            options.liveness,
+            (healthy) => {
+              if (!healthy) responsiveSince = performance.now();
+              else if (
+                performance.now() - responsiveSince >=
+                (options.stableMs ?? 30_000)
+              )
+                failures = 0;
+            },
+          );
+          changed();
+          inboxChanged();
+        } else {
+          // Integrity and migration failures require an explicit retry after repair.
+          failure =
+            status === "integrity-failed"
+              ? "Storage integrity check failed. Writes are disabled."
+              : "Storage startup or migration failed. Writes are disabled.";
+          disabled = true;
+          ready = false;
+          changed();
+        }
+        resolve();
+      };
+    });
+    return startup;
+  }
+
   async function call<T>(
     request: z.infer<typeof storageRequest>,
     schema: z.ZodType<T>,
@@ -75,7 +202,26 @@ export function loadStorage(workerPath: string, databasePath: string) {
   }
 
   return {
+    onHealth(listener: (available: boolean) => void) {
+      healthListeners.add(listener);
+      return () => {
+        healthListeners.delete(listener);
+      };
+    },
     notifications: {
+      available: () => ready,
+      onHealth(listener: (available: boolean) => void) {
+        healthListeners.add(listener);
+        return () => {
+          healthListeners.delete(listener);
+        };
+      },
+      onChanged(listener: () => void) {
+        inboxListeners.add(listener);
+        return () => {
+          inboxListeners.delete(listener);
+        };
+      },
       sounds: () =>
         call(
           { type: "notifications.inbox", request: { kind: "sounds" } },
@@ -89,10 +235,17 @@ export function loadStorage(workerPath: string, databasePath: string) {
           },
           inboxReplies.setSounds,
         ),
-      list: () =>
+      list: (
+        page: { before?: { at: number; id: number }; unread?: boolean } = {},
+      ) =>
         call(
-          { type: "notifications.inbox", request: { kind: "list" } },
+          { type: "notifications.inbox", request: { kind: "list", ...page } },
           inboxReplies.list,
+        ),
+      detail: (id: number) =>
+        call(
+          { type: "notifications.inbox", request: { kind: "detail", id } },
+          inboxReplies.detail,
         ),
       open: (id: number) =>
         call(
@@ -102,7 +255,7 @@ export function loadStorage(workerPath: string, databasePath: string) {
       write: (
         request: Exclude<
           InboxRequest,
-          { kind: "list" | "open" | "sounds" | "setSounds" }
+          { kind: "list" | "open" | "detail" | "sounds" | "setSounds" }
         >,
       ) => call({ type: "notifications.inbox", request }, z.null()),
       notice: (notice: NoticeInput, at: number) =>
@@ -342,63 +495,30 @@ export function loadStorage(workerPath: string, databasePath: string) {
       await this.start();
     },
     start() {
-      startup ??= new Promise<void>((resolve) => {
-        let peer: Worker;
-        try {
-          peer = new Worker(workerPath, { workerData: databasePath });
-        } catch {
-          failure = "Storage worker could not start. No writes are available.";
-          resolve();
-          return;
-        }
-        worker = peer;
-        const connection = new Bus(
-          (frame) => peer.postMessage(frame),
-          storageRequest,
-          storageReply,
-          storageEvent,
-        );
-        bus = connection;
-        peer.on("message", (frame: unknown) => void connection.receive(frame));
-        // Worker errors are followed by exit, which updates health and rejects calls.
-        peer.on("error", () => {});
-        peer.once("exit", () => {
-          ready = false;
-          connection.close();
-          worker = undefined;
-          if (!shutdown)
-            failure ??= "Storage worker exited. No writes are available.";
-          resolve();
-        });
-        connection.onEvent = (status) => {
-          if (status === "ready") ready = true;
-          else
-            failure =
-              status === "integrity-failed"
-                ? "Storage integrity check failed. Writes are disabled."
-                : "Storage startup or migration failed. Writes are disabled.";
-          resolve();
-        };
-      });
-      return startup;
+      if (!disabled) return startup ?? Promise.resolve();
+      disabled = false;
+      failures = 0;
+      return launch();
     },
     stop() {
+      disabled = true;
+      ready = false;
+      clearTimeout(retryTimer);
+      clearTimeout(deadline);
+      unwatch?.();
       shutdown ??= (async () => {
+        await terminating;
         const peer = worker;
         if (!peer) return;
-        if (ready && bus) {
-          const exited = new Promise<void>((resolve) =>
-            peer.once("exit", () => resolve()),
-          );
-          try {
-            await bus.call({ type: "storage.close" });
-            await exited;
-            return;
-          } catch {
-            // If graceful shutdown fails, terminate the worker below.
-          }
+        // Bound graceful shutdown even if the worker has lost its event loop.
+        try {
+          await bus?.call({ type: "storage.close" }, 1000);
+        } catch {
+          /* terminate below */
         }
+        bus?.close();
         await peer.terminate();
+        if (worker === peer) worker = undefined;
       })();
       return shutdown;
     },

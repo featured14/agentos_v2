@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, ChevronRight, Monitor, TriangleAlert } from "lucide-react";
-import type { InboxItem } from "../shared/notifications";
+import type { InboxItem, InboxPage } from "../shared/notifications";
 import { playSound } from "./sound-catalogue";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -10,34 +10,228 @@ import { Modal } from "./ui/modal";
 import { dateTimeText } from "./work/api";
 
 export function useInbox(active: boolean) {
-  const [data, setData] = useState<{ items: InboxItem[] }>();
+  const [data, setData] = useState<InboxPage>();
   const [failed, setFailed] = useState(false);
+  const [unread, setUnreadCount] = useState(0);
+  const [available, setAvailable] = useState(true);
+  const [recovered, setRecovered] = useState(false);
+  const unavailableSeen = useRef(false);
+  const dismissRecovered = useCallback(() => setRecovered(false), []);
+  useEffect(() => {
+    if (!recovered) return;
+    const timer = setTimeout(dismissRecovered, 5000);
+    return () => clearTimeout(timer);
+  }, [recovered, dismissRecovered]);
+  // Keep the boundary of the pages the user requested, even if a row is deleted.
+  const oldest = useRef<Pick<InboxItem, "at" | "id"> | undefined>(undefined);
+  const refreshing = useRef(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const request = useRef(0);
+  const paging = useRef(false);
+  const filter = useRef(false);
   const reload = useCallback(async () => {
     const current = ++request.current;
+    refreshing.current = true;
     try {
-      const next = await window.shell.inbox({ kind: "list" });
+      const oldestLoaded = oldest.current;
+      const unread = filter.current;
+      let next = await window.shell.inbox({ kind: "list", unread });
       if (request.current !== current) return;
-      setData(next);
+      const items = [...next.items];
+      let before = next.before;
+      if (oldestLoaded) {
+        const inRange = ({ at, id }: Pick<InboxItem, "at" | "id">) =>
+          at > oldestLoaded.at ||
+          (at === oldestLoaded.at && id >= oldestLoaded.id);
+        while (
+          before &&
+          inRange(before) &&
+          (before.at !== oldestLoaded.at || before.id !== oldestLoaded.id)
+        ) {
+          next = await window.shell.inbox({ kind: "list", unread, before });
+          if (request.current !== current) return;
+          const loaded = next.items.filter(inRange);
+          items.push(...loaded);
+          const last = items.at(-1)!;
+          before =
+            loaded.length === next.items.length
+              ? next.before
+              : { at: last.at, id: last.id };
+          if (loaded.length !== next.items.length) break;
+        }
+      }
+      setData({ ...next, before, items });
+      setUnreadCount(next.unread);
+      setAvailable(true);
+      if (unavailableSeen.current) {
+        unavailableSeen.current = false;
+        setRecovered(true);
+      }
       setFailed(false);
     } catch {
       if (request.current === current) setFailed(true);
+    } finally {
+      if (request.current === current) refreshing.current = false;
     }
   }, []);
+  const setUnread = useCallback(
+    (unread: boolean) => {
+      if (filter.current === unread) return;
+      filter.current = unread;
+      oldest.current = undefined;
+      setData(undefined);
+      void reload();
+    },
+    [reload],
+  );
+  const more = useCallback(async () => {
+    if (!data?.before || paging.current || refreshing.current) return;
+    paging.current = true;
+    setLoadingMore(true);
+    const current = request.current;
+    try {
+      const next = await window.shell.inbox({
+        kind: "list",
+        before: data.before,
+        unread: filter.current,
+      });
+      if (current !== request.current) return;
+      oldest.current = next.items.at(-1) ?? oldest.current;
+      setData(
+        (old) => old && { ...next, items: [...old.items, ...next.items] },
+      );
+      setUnreadCount(next.unread);
+    } catch {
+      if (current === request.current) setFailed(true);
+    } finally {
+      paging.current = false;
+      setLoadingMore(false);
+    }
+  }, [data]);
   useEffect(() => {
     if (!active) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const unsubscribe = window.shell.onInboxEvent((event) => {
       if (event.sound) void playSound(event.sound);
-      void reload();
+      if (event.available !== undefined) {
+        setAvailable(event.available);
+        if (!event.available) {
+          dismissRecovered();
+          unavailableSeen.current = true;
+          clearTimeout(timer);
+          setFailed(true);
+          request.current++;
+          return;
+        }
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => void reload(), 50);
     });
     void reload();
     return () => {
       request.current++;
+      clearTimeout(timer);
       unsubscribe();
     };
-  }, [active, reload]);
+  }, [active, reload, dismissRecovered]);
+  return {
+    data,
+    unread,
+    failed,
+    reload,
+    more,
+    loadingMore,
+    setUnread,
+    available,
+    recovered,
+    dismissRecovered,
+  };
+}
 
-  return { data, failed, reload };
+export function StorageHealthNotice({
+  inbox,
+}: {
+  inbox: ReturnType<typeof useInbox>;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (inbox.available && !inbox.recovered) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 border-b px-6 py-2 text-sm"
+    >
+      {inbox.available
+        ? "Storage recovered. Saved data is available again."
+        : "Storage unavailable. Saved data cannot be read or changed."}
+      {inbox.available ? (
+        <Button size="sm" variant="outline" onClick={inbox.dismissRecovered}>
+          Dismiss
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            setFailed(false);
+            void window.shell.retry().catch(() => setFailed(true));
+          }}
+        >
+          Retry storage
+        </Button>
+      )}
+      {failed && !inbox.available && (
+        <span role="alert">Storage retry could not start.</span>
+      )}
+    </div>
+  );
+}
+
+export function MemoryHealthNotice() {
+  const [degraded, setDegraded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let useInitial = true;
+    const unsubscribe = window.shell.onMemoryHealth((next) => {
+      useInitial = false;
+      setDegraded(next);
+    });
+    void window.shell
+      .memoryDegraded()
+      .then((next) => {
+        if (useInitial) setDegraded(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      useInitial = false;
+      unsubscribe();
+    };
+  }, []);
+  if (!degraded) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 border-b px-6 py-2 text-sm"
+    >
+      Memory is degraded. Some memory operations may be unavailable.
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={retrying}
+        onClick={() => {
+          setRetrying(true);
+          setFailed(false);
+          void window.shell
+            .retryMemory()
+            .catch(() => setFailed(true))
+            .finally(() => setRetrying(false));
+        }}
+      >
+        Retry memory
+      </Button>
+      {failed && <span role="alert">Memory retry failed.</span>}
+    </div>
+  );
 }
 
 const labels = {
@@ -69,8 +263,10 @@ export function NotificationsPage({
   const list = useRef<HTMLDivElement>(null);
   const { data, failed, reload } = inbox;
   const items = data?.items ?? [];
-  const unread = items.filter((item) => !item.read);
-  const visible = filter === "unread" ? unread : items;
+  const visible = items;
+  useEffect(() => {
+    inbox.setUnread(filter === "unread");
+  }, [filter, inbox.setUnread]);
 
   useEffect(() => {
     if (selected === undefined || !data) return;
@@ -95,6 +291,20 @@ export function NotificationsPage({
     target?.scrollIntoView({ block: "nearest" });
     // Restore only on entry or when a source opens unsuccessfully.
   }, [selected, Boolean(data)]);
+
+  async function confirmAll() {
+    setSaving(true);
+    setSaveError(false);
+    try {
+      const current = await window.shell.inbox({ kind: "list" });
+      if (current.through) setSnapshot(current.through);
+      else await reload();
+    } catch {
+      setSaveError(true);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function markAll() {
     if (snapshot === undefined || saving) return;
@@ -123,13 +333,8 @@ export function NotificationsPage({
         </h1>
         <Button
           variant="outline"
-          disabled={failed || unread.length === 0}
-          onClick={() => {
-            setSaveError(false);
-            setSnapshot(
-              unread.reduce((latest, { id }) => Math.max(latest, id), 0),
-            );
-          }}
+          disabled={failed || saving || !data?.unread}
+          onClick={() => void confirmAll()}
         >
           Mark all as read
         </Button>
@@ -147,6 +352,11 @@ export function NotificationsPage({
           <p role="status" className="sr-only">
             {announcement}
           </p>
+          {saveError && snapshot === undefined && (
+            <Notice icon={<TriangleAlert />} alert tone="warning">
+              Couldn’t load the notification snapshot. Try again.
+            </Notice>
+          )}
           {error && (
             <Notice icon={<TriangleAlert />} alert tone="warning">
               {error}
@@ -229,6 +439,15 @@ export function NotificationsPage({
                 </div>
               ))}
             </div>
+          )}
+          {data?.before && !failed && (
+            <Button
+              variant="outline"
+              disabled={inbox.loadingMore}
+              onClick={() => void inbox.more()}
+            >
+              {inbox.loadingMore ? "Loading…" : "Load older notifications"}
+            </Button>
           )}
         </TabsContent>
       </Tabs>

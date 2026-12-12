@@ -48,6 +48,14 @@ const shell: Shell = {
   avatarRead: (id, state) => ipcRenderer.invoke(channels.avatarRead, id, state),
   avatarStage: (input) => ipcRenderer.invoke(channels.avatarStage, input),
   avatarDiscard: (id) => ipcRenderer.invoke(channels.avatarDiscard, id),
+  memoryDegraded: () => ipcRenderer.invoke(channels.memoryHealth),
+  onMemoryHealth(listener) {
+    const receive = (_event: unknown, degraded: boolean) => listener(degraded);
+    ipcRenderer.on(channels.memoryHealthChanged, receive);
+    return () =>
+      ipcRenderer.removeListener(channels.memoryHealthChanged, receive);
+  },
+  retryMemory: () => ipcRenderer.invoke(channels.memoryRetry),
   memory: (request) => ipcRenderer.invoke(channels.memory, request),
   memoryView: (request) => ipcRenderer.invoke(channels.memoryView, request),
   onMemoryActivity(listener) {

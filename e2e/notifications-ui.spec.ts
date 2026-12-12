@@ -369,6 +369,12 @@ test.describe("notifications UI", coverage, () => {
     await capture(app, "mark-all-confirmation");
     await dialog.getByRole("button", { name: "Mark all as read" }).click();
     await expect(bell()).toHaveAccessibleName("Notifications");
+    await expect(
+      inbox().getByRole("button", { name: /Send the weekly update/ }),
+    ).toBeVisible();
+    await expect(
+      inbox().getByRole("button", { name: /9\.1\.0/ }),
+    ).toBeVisible();
     await expect(inbox().getByText("Unread", { exact: true })).toHaveCount(1); // the tab only
     await inbox().getByRole("tab", { name: "Unread" }).click();
     await expect(inbox().getByText("You’re all caught up")).toBeVisible();
@@ -542,5 +548,40 @@ test.describe("notifications UI", coverage, () => {
     );
     await notesRow.click();
     await expect(notesRow.locator("[data-unread]")).toHaveCount(0);
+  });
+  test("opening an older notification keeps loaded pages and restores focus", async () => {
+    await app.evaluate(async () => {
+      const post = (
+        globalThis as typeof globalThis & {
+          postFixtureNotice?: (notice: NoticeInput) => Promise<void>;
+        }
+      ).postFixtureNotice;
+      if (!post) throw new Error("Notification fixture unavailable");
+      for (let i = 0; i < 120; i++)
+        await post({ kind: "update", version: `70.0.${i}` });
+    });
+    await bell().click();
+    await inbox().getByRole("tab", { name: "All" }).click();
+    await expect(
+      inbox().getByRole("button", { name: /70\.0\.119/ }),
+    ).toBeVisible();
+    const older = inbox().getByRole("button", {
+      name: "Load older notifications",
+    });
+    await older.click();
+    await expect(inbox().getByRole("listitem")).toHaveCount(100);
+    await older.click();
+    const target = inbox().getByRole("button", {
+      name: /70\.0\.0 is available/,
+    });
+    await expect(target).toContainText("Unread");
+    await target.click();
+    await page.getByRole("button", { name: "Back to Notifications" }).click();
+    await expect(target).toBeFocused();
+    await expect(target).toBeVisible();
+    await expect(target.getByText("Unread")).toHaveCount(0);
+    await expect(
+      inbox().getByRole("button", { name: /70\.0\.119/ }),
+    ).toBeVisible();
   });
 });

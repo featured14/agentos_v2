@@ -1,6 +1,7 @@
 import {
   notificationRepository,
   notificationsSchema,
+  pruneNotifications,
 } from "../notifications/storage";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -69,7 +70,42 @@ function start(port: MessagePort) {
     const usage = usageRepository(connection);
     const schedules = scheduleRepository(connection);
     const notifications = notificationRepository(connection);
+    let revision = -1;
+    let warnedAboutUnread = false;
+    const unreadOverLimit = connection.prepare(
+      "SELECT 1 FROM notifications_inbox WHERE read = 0 LIMIT 1 OFFSET 5000",
+    );
+    const publishInbox = () => {
+      const next = Number(
+        connection
+          .prepare("SELECT revision FROM notifications_changes WHERE id = 1")
+          .get()!.revision,
+      );
+      if (next !== revision) {
+        revision = next;
+        const overLimit = Boolean(unreadOverLimit.get());
+        if (overLimit && !warnedAboutUnread)
+          console.warn("Notification inbox has more than 5,000 unread items.");
+        warnedAboutUnread = overLimit;
+        bus.emit("inbox-changed");
+      }
+    };
+    pruneNotifications(connection);
+    const maintenance = setInterval(() => {
+      pruneNotifications(connection);
+      publishInbox();
+    }, 60_000);
+    maintenance.unref();
+    // Coalesce all trigger changes, including cascaded deletions and read retention.
+    let publishPending = false;
     bus.onRequest = (request) => {
+      if (request.type !== "storage.close" && !publishPending) {
+        publishPending = true;
+        setImmediate(() => {
+          publishPending = false;
+          if (db) publishInbox();
+        });
+      }
       switch (request.type) {
         case "notifications.inbox":
         case "notifications.notice":
@@ -78,6 +114,8 @@ function start(port: MessagePort) {
         case "storage.snapshot":
           return { path: snapshot(connection, backups) };
         case "storage.close":
+          clearInterval(maintenance);
+          db = undefined;
           connection.close();
           setImmediate(() => port.close());
           return null;
@@ -156,6 +194,7 @@ function start(port: MessagePort) {
     };
     port.on("message", (frame: unknown) => void bus.receive(frame));
     bus.emit("ready");
+    publishInbox();
   } catch (error) {
     console.error(
       "Storage startup failed",
