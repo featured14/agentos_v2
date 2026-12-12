@@ -251,7 +251,12 @@ it.skipIf(!confined)(
     const account = join(root, "data/runtime-accounts/codex", accountId);
     const app = join(root, "app");
     const home = join(root, "home");
-    const temp = join(root, "temp");
+    // The host temp folder's parent is write-protected, so it must not contain
+    // the data folder (as in production, where the OS temp dir is elsewhere).
+    const tempRoot = await realpath(
+      await mkdtemp(join(tmpdir(), "usage-seatbelt-temp-")),
+    );
+    const temp = join(tempRoot, "temp");
     const cli = join(root, "cli");
     const otherState = join(root, "data/runtime-turns/usage-poller", otherId);
     const pollState = join(root, "data/runtime-turns/usage-poller", accountId);
@@ -353,6 +358,7 @@ done
     } finally {
       await poller.module.stop();
       await rm(root, { recursive: true, force: true });
+      await rm(tempRoot, { recursive: true, force: true });
     }
   },
 );
