@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { agentRegistrySchema } from "../src/agent-registry/migrations";
+import { registryRepository } from "../src/agent-registry/repository";
 import { runtimeSchema } from "../src/runtimes/migrations";
 import { scheduleSchema } from "../src/scheduler/migrations";
 import { projectsSchema, tasksSchema } from "../src/tasks/migrations";
@@ -162,26 +163,29 @@ it("migrates a bloated old inbox, preserves other module data, preserves unread 
   expect(page().items).toHaveLength(0);
 });
 
-it("upgrades the prior retention migration and drops the unread cap", () => {
+it("keeps the published checksum and preserves unread items when their agent is deleted", () => {
   install(4);
   const at = Date.now();
-  // Model the prior ledger and trigger together; the rest of the schema is unchanged.
+  expect(
+    db
+      .prepare(
+        "SELECT checksum FROM schema_migrations_notifications WHERE version = 2",
+      )
+      .get()!.checksum,
+  ).toBe("cbc0e836f332dc81298ac164ad713fdeba9c1c6f5280a7b3163e97846127c055");
+  db.exec("INSERT INTO agents (id) VALUES ('present')");
   db.prepare(
-    "UPDATE schema_migrations_notifications SET checksum = ? WHERE version = ?",
-  ).run(notificationsSchema.priorChecksums![2]!, 2);
-  db.prepare(
-    "UPDATE schema_migrations_notifications SET checksum = ? WHERE version = ?",
-  ).run(notificationsSchema.priorChecksums![4]!, 4);
-  db.exec(`CREATE TRIGGER notifications_cap AFTER INSERT ON notifications_inbox
-    BEGIN
-      DELETE FROM notifications_inbox WHERE id IN (
-        SELECT id FROM notifications_inbox ORDER BY at DESC, id DESC LIMIT -1 OFFSET 5000
-      );
-    END;`);
-  seed(5_000, at);
+    `
+    INSERT INTO notifications_inbox(event_key, source, title, preview, at, read)
+    VALUES ('unread', '{"agentId":"present"}', '', '', ?, 0),
+           ('read', '{"agentId":"present"}', '', '', ?, 1)
+  `,
+  ).run(at, at);
   install();
-  seed(1, at + 1);
-  expect(page().unread).toBe(5_001);
+  registryRepository(db)({ type: "registry.delete", agentId: "present" });
+  expect(db.prepare("SELECT event_key FROM notifications_inbox").all()).toEqual(
+    [{ event_key: "unread" }],
+  );
   expect(db.prepare("PRAGMA integrity_check").get()!.integrity_check).toBe(
     "ok",
   );

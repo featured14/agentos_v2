@@ -856,7 +856,7 @@ describe("history and chat", () => {
     expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
 
-  it("retains unread notices when a source agent is removed", async () => {
+  it("cleans up historical orphans and retains unread notices on later agent deletion", async () => {
     const w = world();
     const { agentId, caller } = w.agent();
     const schemas = [
@@ -906,7 +906,6 @@ describe("history and chat", () => {
       items: [
         { source: { kind: "reminder", agentId } },
         { source: { kind: "update" } },
-        { source: { kind: "delivery", agentId: orphan } },
       ],
     });
     const before = list();

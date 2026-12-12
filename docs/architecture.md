@@ -336,10 +336,12 @@ Notification SQL touches only notification-owned data. Retention keeps the
 newest 2,000 read rows. A one-minute storage-worker timer expires read rows
 whose delivery timestamp is more than 30 days old. Unread rows are preserved,
 including when their source agent is deleted. The worker logs a warning when
-the unread count rises above 5,000. The migration drops the former cap and
-recognizes its exact prior SQL checksum for databases that already applied it.
-Rows that an earlier version discarded are only available from a backup that
-still contains them. No automatic snapshot restore is offered.
+the unread count rises above 5,000. Notification migration 5 applies read
+retention to existing rows and replaces the agent-deletion trigger from
+migration 2. Databases predating migration 2 still run its original orphan
+cleanup before migration 5. Rows that an earlier version discarded are only
+available from a backup that still contains them. No automatic snapshot
+restore is offered.
 
 The inbox returns 50 items, with 280 UTF-16 code units of preview, ordered by
 `(at DESC, id DESC)`. The next page uses that pair as a stable, exclusive cursor,
