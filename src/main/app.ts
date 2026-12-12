@@ -111,6 +111,7 @@ export function startApp(
     storage.runtimes,
     runtimeProvider,
     (accountId) => usage.revokeAccount(accountId),
+    (accountId) => usage.quiesceAccount(accountId),
   );
   let usageChanged = () => {};
   const poller = loadUsage({

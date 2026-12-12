@@ -262,8 +262,17 @@ it.skipIf(!confined)(
     const pollState = join(root, "data/runtime-turns/usage-poller", accountId);
     for (const dir of [account, otherAccount, app, home, temp])
       await mkdir(dir, { recursive: true });
-    await writeFile(join(account, "auth.json"), '{"fake":"fixture"}');
-    await writeFile(join(otherAccount, "auth.json"), '{"fake":"fixture"}');
+    const auth = (day: number) =>
+      JSON.stringify({
+        last_refresh: `2026-01-0${day}T00:00:00Z`,
+        tokens: {
+          access_token: "fixture-access",
+          id_token: "fixture-id",
+          refresh_token: `fixture-refresh-${day}`,
+        },
+      });
+    await writeFile(join(account, "auth.json"), auth(1));
+    await writeFile(join(otherAccount, "auth.json"), auth(1));
     await writeFile(join(root, "host-private"), "fake-private-fixture");
     // A shell fixture needs only system tools, just like the confined CLI's
     // system dependencies. It emits usable quota only if both denials hold.
@@ -272,10 +281,12 @@ it.skipIf(!confined)(
       `#!/bin/sh
 used=25
 /bin/sleep 600 </dev/null >/dev/null 2>&1 &
-echo "$!" > "$CODEX_HOME/helper.pid"
+helper=$!
 /bin/cat '${join(root, "host-private")}' >/dev/null 2>&1 && used=99
 (echo corrupt >'${join(account, "auth.json")}') 2>/dev/null && used=99
 /bin/cat "$CODEX_HOME/auth.json" | /usr/bin/grep -q fixture || used=99
+printf '%s' '${auth(2)}' > "$CODEX_HOME/auth.json"
+echo "$helper" > "$CODEX_HOME/helper.pid"
 while IFS= read -r line; do
   case "$line" in
     *'"id":1'*) echo '{"id":1,"result":{}}' ;;
@@ -335,7 +346,9 @@ done
       const firstState = await vi.waitFor(() => stateFor(pollState));
       const secondState = await vi.waitFor(() => stateFor(otherState));
       firstAbort.abort();
+      // The turn's launch gate waits on this same cancellation acknowledgement.
       await poller.quiesce(accountId);
+      expect(await readFile(join(account, "auth.json"), "utf8")).toBe(auth(2));
       expect(await first).toBeInstanceOf(Error);
       await expect(readdir(pollState)).rejects.toMatchObject({
         code: "ENOENT",
@@ -347,6 +360,9 @@ done
       expect(() => process.kill(secondState.pid, 0)).not.toThrow();
       await writeFile(join(secondState.state, "finish-poll"), "");
       expect(await second).toEqual([expect.objectContaining({ used: 0.25 })]);
+      expect(await readFile(join(otherAccount, "auth.json"), "utf8")).toBe(
+        auth(2),
+      );
       await expect(readdir(otherState)).rejects.toMatchObject({
         code: "ENOENT",
       });
@@ -363,8 +379,8 @@ done
   },
 );
 
-it.each(["sign-out", "remove"] as const)(
-  "clears only that account's copied credentials on %s",
+it.each(["sign-out", "remove", "recheck"] as const)(
+  "drains the poll before Codex account %s",
   async (type) => {
     const root = await mkdtemp(join(tmpdir(), "usage-revoke-"));
     const id = randomUUID();
@@ -386,10 +402,22 @@ it.each(["sign-out", "remove"] as const)(
     ] as Account[];
     const write = vi.fn(async () => true as const);
     const clear = vi.fn(async () => {});
+    const check = vi.fn(async () => ({
+      status: "connected" as const,
+      identity: null,
+      plan: null,
+    }));
+    const quiesce = vi.fn(async () => {});
     const runtimes = loadRuntimes(
       { list: async () => ({ accounts, defaults: {} }), write },
-      { clear, check: vi.fn(), signIn: vi.fn(), detect: vi.fn() },
+      {
+        clear,
+        check,
+        signIn: vi.fn(),
+        detect: async () => ({ path: "/fixture/codex", version: "1.0.0" }),
+      },
       poller.revoke,
+      quiesce,
     );
     try {
       for (const path of [copied, sibling]) {
@@ -397,8 +425,15 @@ it.each(["sign-out", "remove"] as const)(
         await writeFile(join(path, "auth.json"), "{}");
       }
       await runtimes.action({ type, id });
-      expect(clear).toHaveBeenCalledWith(accounts[0]);
-      await expect(readdir(copied)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(quiesce).toHaveBeenCalledWith(id);
+      if (type === "recheck") {
+        expect(quiesce).toHaveBeenCalledBefore(check);
+        expect(await readFile(join(copied, "auth.json"), "utf8")).toBe("{}");
+      } else {
+        expect(quiesce).toHaveBeenCalledBefore(clear);
+        expect(clear).toHaveBeenCalledWith(accounts[0]);
+        await expect(readdir(copied)).rejects.toMatchObject({ code: "ENOENT" });
+      }
       expect(await readFile(join(sibling, "auth.json"), "utf8")).toBe("{}");
     } finally {
       await rm(root, { recursive: true, force: true });

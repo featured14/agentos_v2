@@ -109,6 +109,12 @@ export function usageService(
       interval,
     );
   }
+  async function quiesceAccount(account: string) {
+    const poll = pending.get(account);
+    poll?.abort.abort();
+    await options.quiesce?.(account);
+    if (!options.quiesce) await poll?.work;
+  }
   return {
     recordClaudeAttempt(
       account: string,
@@ -129,11 +135,9 @@ export function usageService(
     ) {
       // Reserve before waiting so another poll cannot start during launch.
       codexTurns.set(agentId, { account, active });
-      const poll = pending.get(account);
-      poll?.abort.abort();
-      await options.quiesce?.(account);
-      if (!options.quiesce) await poll?.work;
+      await quiesceAccount(account);
     },
+    quiesceAccount,
     async revokeAccount(accountId: string) {
       pending.get(accountId)?.abort.abort();
       attempts.delete(accountId);

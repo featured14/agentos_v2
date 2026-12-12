@@ -341,6 +341,14 @@ async function seedCredential(source: string, target: string) {
   });
   if (current?.isFile() && current.nlink === 1 && current.mtimeMs >= sourceTime)
     return;
+  await writeCredentialAtomically(target, contents);
+  return contents;
+}
+
+export async function writeCredentialAtomically(
+  target: string,
+  contents: Buffer,
+) {
   const temp = join(dirname(target), `.auth-${randomUUID()}.tmp`);
   try {
     const output = await open(
@@ -433,6 +441,8 @@ export function seatbeltLauncher(
     )
       throw new Error("Runtime working directory is not granted.");
 
+    let disposableCredential:
+      { source: string; copy: string; seed: Buffer } | undefined;
     if (turn.env.CODEX_HOME) {
       const source = join(
         data,
@@ -443,7 +453,10 @@ export function seatbeltLauncher(
       );
       if ((await realpath(join(turn.env.CODEX_HOME, "auth.json"))) !== source)
         throw new Error("Invalid runtime credential location.");
-      await seedCredential(source, join(state, "auth.json"));
+      const copy = join(state, "auth.json");
+      const seed = await seedCredential(source, copy);
+      if (turn.stateNonce && seed)
+        disposableCredential = { source, copy, seed };
     }
     // /usr/bin/git and other shims run the selected developer tools. An Xcode
     // selection also loads frameworks and Info.plist from the whole bundle.
@@ -551,6 +564,10 @@ export function seatbeltLauncher(
       ...(turn.env.CODEX_HOME ? { CODEX_HOME: state } : {}),
       ...(turn.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: state } : {}),
     };
-    return { launch, env };
+    return {
+      launch,
+      env,
+      ...(disposableCredential && { disposableCredential }),
+    };
   };
 }

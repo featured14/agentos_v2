@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Bus } from "../core/bus";
 import { childBus } from "../core/process-module";
 import { sweepGroup } from "../core/process-group";
-import { clearPollCredentials, pollerId } from "./credentials";
+import { clearPollCredentials, pollerId, savePollRefresh } from "./credentials";
 import { seatbeltLauncher } from "../core/seatbelt";
 import { readCodexUsage } from "./codex";
 import {
@@ -70,6 +70,8 @@ bus.onRequest = async (request) => {
         throw new Error("Poll unavailable");
       const abort = new AbortController();
       const work = (async (): Promise<PollReply> => {
+        let credential: Parameters<typeof savePollRefresh>[0] | undefined;
+        let reply: PollReply = { type: "poll-failed" };
         try {
           const home = join(settings.data, "agent-workspaces", pollerId);
           await mkdir(home, { recursive: true, mode: 0o700 });
@@ -91,6 +93,7 @@ bus.onRequest = async (request) => {
             readOnlyHome: true,
             stateNonce: randomUUID(),
           });
+          credential = prepared.disposableCredential;
           abort.signal.throwIfAborted();
           const result = await readCodexUsage(
             target.bin,
@@ -101,21 +104,27 @@ bus.onRequest = async (request) => {
                 { agentId: pollerId, revisionId: "", cwd },
               ),
           );
-          return { type: "quota", result };
+          reply = { type: "quota", result };
         } catch {
-          return { type: "poll-failed" };
-        } finally {
-          // Wait for this CLI to close before sweeping its orphaned helpers.
-          // Live children (including other accounts' CLIs) keep their trees.
-          try {
-            await (sweeping = sweeping.then(() => sweepGroup(0))).finally(() =>
-              clearPollCredentials(settings.data, target.accountId),
-            );
-          } catch {
-            // The supervisor reaps the group and sweeps credentials on restart.
-            process.exit(1);
-          }
+          // A failed or cancelled quota read can still have refreshed auth.
         }
+        // Wait for the CLI and its orphaned helpers before reading the copy.
+        // The account stays reserved until write-back and cleanup finish.
+        try {
+          await (sweeping = sweeping.then(() => sweepGroup(0))).catch(() =>
+            process.exit(1),
+          );
+          if (credential) await savePollRefresh(credential);
+        } catch {
+          reply = { type: "poll-failed" };
+        } finally {
+          await clearPollCredentials(settings.data, target.accountId).catch(
+            () =>
+              // The supervisor reaps the group and sweeps credentials on restart.
+              process.exit(1),
+          );
+        }
+        return reply;
       })().finally(() => pending.delete(target.accountId));
       pending.set(target.accountId, { abort, work });
       return work;

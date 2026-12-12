@@ -56,19 +56,30 @@ it("runs the Usage poller and the managed-runtimes child side by side", async ()
     await vi.waitFor(() => expect(poller.module.health()).toBe("degraded"));
     expect(managed.pid()).toBe(mp);
     expect(() => process.kill(mp!, 0)).not.toThrow();
-    await vi.waitFor(() => expect(poller.module.health()).toBe("healthy"), {
-      timeout: 15_000,
-    });
-    const restarted = poller.pid();
+    const restarted = await vi.waitFor(
+      () => {
+        expect(poller.module.health()).toBe("healthy");
+        const pid = poller.pid();
+        expect(pid).not.toBeNull();
+        expect(pid).not.toBe(up);
+        return pid;
+      },
+      { timeout: 15_000 },
+    );
     process.kill(mp!, "SIGKILL");
     await vi.waitFor(() =>
       expect(managed.status().claude.checkError).toBeTruthy(),
     );
     expect(poller.pid()).toBe(restarted);
     expect(poller.module.health()).toBe("healthy");
-    await vi.waitFor(() => expect(managed.pid()).not.toBe(mp), {
-      timeout: 15_000,
-    });
+    await vi.waitFor(
+      () => {
+        const pid = managed.pid();
+        expect(pid).not.toBeNull();
+        expect(pid).not.toBe(mp);
+      },
+      { timeout: 15_000 },
+    );
 
     // Removing one account clears only its copies.
     for (const account of [id, other]) {

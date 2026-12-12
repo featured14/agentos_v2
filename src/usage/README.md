@@ -12,20 +12,25 @@ The host receives only the requested account ID, verified executable, five
 allowlisted environment fields and confinement paths. It uses the existing
 Seatbelt launcher with no workspace grants and `fullAccess: false`, a private
 `usage-poller` workspace with read-only access, and a disposable writable
-credential copy for each poll. The host deletes it before replying, sweeps
+credential copy for each poll. After the CLI closes, the host atomically
+persists a valid changed credential for the same account if its
+`last_refresh` is newer than both the seed and the stored credential.
+The host deletes the copy before replying, sweeps
 leftovers at startup, and clears the affected account's poll state on sign-out
 or removal. CLI children inherit the poller's group, so supervision reaps
 them too.
 
 A Codex turn reserves its account before cancelling a poll. The host closes
 that account's CLI, sweeps orphaned group members while preserving other live
-CLI trees, and acknowledges the cancellation. If it misses the 400 ms
+CLI trees, and completes credential write-back and cleanup before acknowledging
+the cancellation. If it misses the 400 ms
 deadline, the kernel reaps and restarts the group. If group cleanup fails,
 only accounts with unconfirmed cleanup wait for recovery. The kernel retries
 cleanup in the background and Usage displays its saved readings and polling
 status. A target whose credential preparation finishes after cancellation
-cannot start a CLI. Saving a completed observation does not hold a turn's
-credential reservation.
+cannot start a CLI. Account verification and sign-out also wait for active
+polls before touching the account file. Saving a completed observation does
+not hold a turn's credential reservation.
 
 The child owns periodic polling, including when no renderer timer is running.
 Window show/hide/minimize/restore events are visibility hints. Per-account
