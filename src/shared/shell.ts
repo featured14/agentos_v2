@@ -16,12 +16,18 @@ import type {
   ScheduleResult,
 } from "./schedule";
 
-import type { RuntimeAction, RuntimeState } from "./runtimes";
+import type {
+  RuntimeAction,
+  RuntimeState,
+  RuntimeAccountsChanged,
+} from "./runtimes";
 
 import type { UsageSnapshot } from "./usage";
 
 export const channels = {
   runtimes: "shell:runtimes",
+  runtimesChanged: "shell:runtimes-changed",
+  chatUnread: "shell:chat-unread",
   runtimeInstalls: "shell:runtime-installs",
   runtimeUpdate: "shell:runtime-update",
   runtimeInstallsChanged: "shell:runtime-installs-changed",
@@ -115,6 +121,11 @@ export interface Shell {
   runtimeUpdate(action: RuntimeUpdateAction): Promise<void>;
   onRuntimeInstallsChanged(listener: () => void): () => void;
   runtimes(): Promise<RuntimeState>;
+  onRuntimesChanged(
+    listener: (event: RuntimeAccountsChanged) => void,
+  ): () => void;
+  /** Unread replies in one chat of an active project. */
+  chatUnread(agentId: string, chatId: string): Promise<boolean>;
   usage(): Promise<UsageSnapshot>;
   onUsageChanged(listener: () => void): () => void;
   runtimeAction(action: RuntimeAction): Promise<{ error?: string }>;

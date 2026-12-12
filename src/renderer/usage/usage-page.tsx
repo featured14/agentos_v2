@@ -1,9 +1,8 @@
 import { ChevronRight, RefreshCw } from "lucide-react";
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import {
   localDay,
   quotaView,
-  usageInterval,
   type Quota,
   type UsageAccount,
   type UsageHistory,
@@ -18,18 +17,11 @@ import {
 import { Button } from "../ui/controls";
 import { MeterValue, Track } from "./meters";
 import { UsageSource } from "./source";
-import {
-  accountReadings,
-  cost,
-  tokens,
-  windows,
-  windowLabel,
-  type UsageState,
-} from "./data";
+import { cost, tokens, windows, windowLabel, type UsageState } from "./data";
 
-const dayMs = 24 * 60 * 60_000;
+import { allowancePaths, emptyReadings } from "./readings";
 
-function AllowanceChart({
+const AllowanceChart = memo(function AllowanceChart({
   readings,
   window,
   now,
@@ -38,20 +30,15 @@ function AllowanceChart({
   window: UsageWindow;
   now: number;
 }) {
-  const range = (window === "fiveHour" ? 1 : 7) * dayMs;
-  const start = now - range;
-  const points = readings
-    .filter((value) => value.window === window && value.at >= start)
-    .map((value) => ({
-      bucket: Math.floor(value.at / usageInterval),
-      x: 25 + ((value.at - start) / range) * 263,
-      y: 12 + (value.rejected ? 1 : value.used) * 70,
-    }));
+  const paths = useMemo(
+    () => allowancePaths(readings, window, now),
+    [readings, window, now],
+  );
   const title = `${windowLabel[window]} · % left over the last ${window === "fiveHour" ? "24 hours" : "7 days"}`;
   return (
     <figure className="space-y-2">
       <figcaption className="text-sm font-medium">{title}</figcaption>
-      {!points.length ? (
+      {!paths.lines && !paths.dots ? (
         <p className="text-xs text-muted-foreground">Awaiting usage history.</p>
       ) : (
         <svg
@@ -78,27 +65,12 @@ function AllowanceChart({
               />
             </g>
           ))}
-          {points.map((point, index) => {
-            const previous = points[index - 1];
-            return previous && point.bucket - previous.bucket <= 1 ? (
-              <line
-                key={point.bucket}
-                x1={previous.x}
-                y1={previous.y}
-                x2={point.x}
-                y2={point.y}
-                className="stroke-success stroke-2"
-              />
-            ) : (
-              <circle
-                key={point.bucket}
-                cx={point.x}
-                cy={point.y}
-                r="2"
-                className="fill-success"
-              />
-            );
-          })}
+          <path
+            d={paths.lines}
+            fill="none"
+            className="stroke-success stroke-2"
+          />
+          <path d={paths.dots} className="fill-success" />
           <text x="25" y="98" className="fill-muted-foreground text-[9px]">
             {window === "fiveHour" ? "24h ago" : "7 days ago"}
           </text>
@@ -114,7 +86,7 @@ function AllowanceChart({
       )}
     </figure>
   );
-}
+});
 
 function TokenHistory({
   history,
@@ -206,7 +178,7 @@ function TokenHistory({
   );
 }
 
-export function UsageSection({
+export const UsageSection = memo(function UsageSection({
   accounts,
   usage,
 }: {
@@ -214,7 +186,7 @@ export function UsageSection({
   usage: UsageState;
 }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const now = Date.now();
+  const now = usage.updated ?? Date.now();
 
   return (
     <section aria-label="Usage" className="@container max-w-6xl space-y-3">
@@ -260,7 +232,8 @@ export function UsageSection({
         </p>
       )}
       {accounts.map((account) => {
-        const { readings, latest } = accountReadings(usage.history, account);
+        const { readings, latest } =
+          usage.readings.get(account.id) ?? emptyReadings;
         const last = readings.at(-1);
         return (
           <Collapsible
@@ -356,4 +329,4 @@ export function UsageSection({
       })}
     </section>
   );
-}
+});

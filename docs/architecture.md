@@ -373,3 +373,30 @@ Remote Lock runner connection to supply that account’s remote readings.
 
 Chat prompts receive the latest quota snapshot for their attached account.
 Native sessions are bound to their account.
+
+### Renderer state and Settings updates
+
+The renderer keeps chat transcripts and drafts in a store keyed by chat ID
+(`renderer/chat-store.ts`). Only the chat panel and its header subscribe to
+that chat; streamed deltas do not update the App root, sidebar, Usage page or
+other agent panels. The shell reads the store imperatively when navigating.
+Usage groups the baseline history reply once per snapshot and shares the latest
+readings between its memoized sidebar pill and page. Allowance charts retain
+all readings, gaps and rejected values in two SVG paths per chart, rather than
+one DOM element per reading. History storage and service APIs are unchanged.
+
+Runtime accounts stay in the kernel. A composition adapter
+(`main/runtime-account-events.ts`) publishes content-free, typed
+`shell:runtimes-changed` invalidations after account writes, account checks,
+CLI detection and sign-in progress. Settings subscribes before reading the
+initial state and coalesces overlapping reads. Idle Settings does not poll;
+only an active sign-in retains a 2.5-second progress fallback, stopped on
+completion, error or unmount. Repeated identical state does not update the
+shell. Managed lease updates with unchanged CLI detection do not invalidate
+account state.
+
+The renderer's message chime shares the existing WebAudio player and its
+AudioContext. Its narrow `shell:chat-unread` request validates the sender and
+both UUIDs in the kernel, then asks the storage worker for the count in that
+owned chat of an active project. It returns only a boolean; the chime no longer
+loads full chat and project lists. The agent-wide unread API remains unchanged.

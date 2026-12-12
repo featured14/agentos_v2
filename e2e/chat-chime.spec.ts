@@ -61,14 +61,20 @@ test.describe("message chime", coverage, () => {
     await page.evaluate(() => {
       const w = window as unknown as {
         __chimes: number;
+        __contexts: number;
         AudioContext: typeof AudioContext;
       };
       w.__chimes = 0;
+      w.__contexts = 0;
       const Real = w.AudioContext;
       w.AudioContext = class extends Real {
         constructor(...args: ConstructorParameters<typeof AudioContext>) {
           super(...args);
+          w.__contexts++;
+        }
+        resume() {
           w.__chimes++;
+          return super.resume();
         }
       };
     });
@@ -206,5 +212,10 @@ test.describe("message chime", coverage, () => {
     await send("burst five");
     await expect.poll(chimes, { timeout: 5_000 }).toBe(before + 2);
     expect(await settled()).toBe(before + 2);
+    expect(
+      await page.evaluate(
+        () => (window as unknown as { __contexts: number }).__contexts,
+      ),
+    ).toBe(1);
   });
 });

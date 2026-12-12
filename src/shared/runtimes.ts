@@ -128,3 +128,7 @@ export function initialSelection(
     effort: model?.defaultEffort ?? model?.efforts[0] ?? null,
   };
 }
+
+/** Content-free renderer invalidation; credentials and provider output stay in main. */
+export type RuntimeChangeReason = "accounts" | "probe" | "detection" | "login";
+export type RuntimeAccountsChanged = { reasons: RuntimeChangeReason[] };

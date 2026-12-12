@@ -83,6 +83,30 @@ const unreadOf = async (storage: Storage, agentId: string, chatId: string) =>
     ?.unread;
 
 describe("unread replies", () => {
+  it("targets one owned chat without counting other chats or NO_REPLY", async () => {
+    await withStorage(async (storage) => {
+      const { agentId, general } = await addAgent(storage);
+      const other = await addAgent(storage);
+      const chatId = randomUUID();
+      const another = randomUUID();
+      ok(await storage.chats.create(agentId, chatId, general));
+      ok(await storage.chats.create(agentId, another, general));
+      const later = Date.now() + 60_000;
+      await record(storage, agentId, chatId, turn(later));
+      await record(storage, agentId, another, turn(later));
+      await record(storage, agentId, chatId, {
+        ...turn(later),
+        text: "NO_REPLY",
+      });
+      expect(await storage.chats.unread(agentId, chatId)).toBe(1);
+      expect(await storage.chats.unread(agentId)).toBe(2);
+      expect(await storage.chats.unread(other.agentId, chatId)).toBe(0);
+      expect(await storage.chats.unread(agentId, randomUUID())).toBe(0);
+      await storage.chats.read(agentId, chatId);
+      expect(await storage.chats.unread(agentId, chatId)).toBe(0);
+    });
+  });
+
   it("counts replies saved after the chat was seen, per chat and per agent, until read", async () => {
     await withStorage(async (storage) => {
       const { agentId, general } = await addAgent(storage);
@@ -133,6 +157,7 @@ describe("unread replies", () => {
         }),
       );
       expect(await storage.chats.unread(agentId)).toBe(0);
+      expect(await storage.chats.unread(agentId, chatId)).toBe(0);
       expect(await unreadOf(storage, agentId, chatId)).toBe(1);
     });
   });

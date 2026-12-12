@@ -21,7 +21,7 @@ import { ModuleRegistry } from "../core/modules";
 import { loadStorage, storageManifest } from "../storage/module";
 import { Supervisor } from "../core/supervisor";
 import { StartupChecks } from "../core/startup";
-import { loadRuntimes, runtimeManifest } from "../runtimes/module";
+import { runtimeManifest } from "../runtimes/module";
 import { provider, type RuntimeProvider } from "../runtimes/provider";
 import { encryptedCredentials } from "../runtimes/credentials";
 import { runtimeId, runtimeAction } from "../shared/runtimes";
@@ -32,6 +32,8 @@ import { memoryService } from "../memory/service";
 import { installMemoryIpc } from "./memory-ipc";
 import { installChatIpc } from "./chat-ipc";
 import { agentServices } from "./agent-services";
+import { loadRuntimeAccounts } from "./runtime-account-events";
+import { installChatUnreadIpc } from "./chat-unread-ipc";
 import { installWorkIpc } from "./work-ipc";
 import { taskRecallSync } from "./task-recall";
 import { chatTitler } from "./chat-titles";
@@ -99,7 +101,7 @@ export function startApp(
     leases.get(agentId)?.release();
     leases.delete(agentId);
   }
-  const runtimes = loadRuntimes(storage.runtimes, runtimeProvider);
+  const runtimes = loadRuntimeAccounts(storage.runtimes, runtimeProvider);
   const usage = usageService(runtimeProvider, storage, runtimes.state);
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
@@ -401,6 +403,12 @@ export function startApp(
         notifications,
         window,
       );
+      installChatUnreadIpc(authorize, storage);
+      const stopAccountEvents = runtimes.onChanged((event) => {
+        if (!window.isDestroyed() && !window.webContents.isLoadingMainFrame())
+          window.webContents.send(channels.runtimesChanged, event);
+      });
+      window.once("closed", stopAccountEvents);
       installRuntimeUpdatesIpc(authorize, window, managed);
       if (managed) {
         const noticed = new Map<string, string>();

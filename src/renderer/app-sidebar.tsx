@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, memo, type ReactNode } from "react";
 import {
   Bell,
   Brain,
@@ -43,7 +43,7 @@ const items = [
 const label =
   "transition-[opacity,visibility] duration-200 ease-linear group-data-[collapsible=icon]:invisible group-data-[collapsible=icon]:opacity-0";
 
-export function AppSidebar({
+export const AppSidebar = memo(function AppSidebar({
   agents,
   selected,
   limited,
@@ -277,4 +277,4 @@ export function AppSidebar({
       <AmbientWave />
     </Sidebar>
   );
-}
+});

@@ -262,8 +262,11 @@ export function loadStorage(workerPath: string, databasePath: string) {
           null,
         ),
       /** Unread replies in the agent's chats of active projects. */
-      unread: (agentId: string) =>
-        call({ type: "runtime.chat.unread", agentId }, unreadCount),
+      unread: (agentId: string, chatId?: string) =>
+        call(
+          { type: "runtime.chat.unread", agentId, ...(chatId && { chatId }) },
+          unreadCount,
+        ),
       /** The chat of one of the agent's turns, or null. */
       ofTurn: (agentId: string, turnId: string) =>
         call({ type: "runtime.chat.ofTurn", agentId, turnId }, chatSession),

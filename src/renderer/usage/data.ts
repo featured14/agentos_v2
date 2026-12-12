@@ -1,13 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  usageInterval,
-  windows,
-  type Quota,
-  type UsageAccount,
-  type UsageHistory,
-  type UsageSnapshot,
-  type UsageWindow,
-} from "../../shared/usage";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usageInterval, windows, type UsageSnapshot } from "../../shared/usage";
+
+import { groupReadings } from "./readings";
 
 export const windowLabel = { fiveHour: "5h", sevenDay: "Week" };
 
@@ -48,21 +42,14 @@ export function useUsage(enabled: boolean) {
       document.removeEventListener("visibilitychange", visible);
     };
   }, [enabled, refresh]);
-  return { history, updated, error, loading, refresh };
+  const readings = useMemo(() => groupReadings(history), [history]);
+  return useMemo(
+    () => ({ history, readings, updated, error, loading, refresh }),
+    [history, readings, updated, error, loading, refresh],
+  );
 }
 
 export type UsageState = ReturnType<typeof useUsage>;
-
-export function accountReadings(
-  history: UsageHistory | undefined,
-  account: UsageAccount,
-) {
-  const readings =
-    history?.readings.filter(({ account: id }) => account.id === id) ?? [];
-  const latest = new Map<UsageWindow, Quota>();
-  for (const reading of readings) latest.set(reading.window, reading);
-  return { readings, latest };
-}
 
 const compact = new Intl.NumberFormat(undefined, {
   notation: "compact",

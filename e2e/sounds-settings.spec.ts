@@ -222,7 +222,7 @@ test.describe("settings sounds", coverage, () => {
       document.hasFocus = () => false;
       window.dispatchEvent(new Event("blur"));
     });
-    const before = (await counters()).ctx;
+    const before = await counters();
     await chat().getByRole("textbox", { name: "Message Mira" }).fill("quiet");
     await chat().getByRole("button", { name: "Send message" }).click();
     await expect(
@@ -231,7 +231,7 @@ test.describe("settings sounds", coverage, () => {
     await expect(sidebar().locator("[data-unread]").first()).toBeVisible();
     // A chime fires after two IPC round trips: settle briefly, then assert once.
     await page.waitForTimeout(1_500);
-    expect((await counters()).ctx).toBe(before);
+    expect(await counters()).toEqual(before);
     // Preview works while off.
     await page.evaluate(() => {
       Object.defineProperty(document, "visibilityState", {
@@ -243,9 +243,8 @@ test.describe("settings sounds", coverage, () => {
     });
     const sec = await openSounds();
     await sec.getByRole("button", { name: "Play new message sound" }).click();
-    await expect
-      .poll(async () => (await counters()).ctx)
-      .toBeGreaterThan(before);
+    await expect.poll(async () => (await counters()).osc).toBe(before.osc + 2);
+    expect((await counters()).ctx).toBe(1);
   });
 
   test("selections and switches survive a relaunch", async () => {

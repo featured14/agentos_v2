@@ -1,27 +1,9 @@
-/** The soft chime from the first notifications design prototype. */
-export async function playMessageChime() {
-  if (!window.AudioContext) return;
-  let audio: AudioContext | undefined;
-  try {
-    const context = new AudioContext();
-    audio = context;
-    await context.resume();
-    const start = context.currentTime;
-    [660, 880].forEach((frequency, index) => {
-      const oscillator = context.createOscillator();
-      const gain = context.createGain();
-      const at = start + index * 0.085;
-      oscillator.frequency.value = frequency;
-      gain.gain.setValueAtTime(0.001, at);
-      gain.gain.linearRampToValueAtTime(0.055, at + 0.025);
-      gain.gain.exponentialRampToValueAtTime(0.001, at + 0.19);
-      oscillator.connect(gain).connect(context.destination);
-      oscillator.start(at);
-      oscillator.stop(at + 0.2);
-      if (index === 1)
-        oscillator.onended = () => void context.close().catch(() => undefined);
-    });
-  } catch {
-    await audio?.close().catch(() => undefined);
-  }
-}
+import { playNotificationSound, type PartialTone } from "./notification-sound";
+
+const tones = [
+  ["sine", 660, 0, 0.055, 0.025, 0.19, 0.2],
+  ["sine", 880, 0.085, 0.055, 0.025, 0.19, 0.2],
+] satisfies PartialTone[];
+
+/** The message chime shares the sound player's reusable AudioContext. */
+export const playMessageChime = () => playNotificationSound(tones);

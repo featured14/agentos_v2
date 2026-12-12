@@ -1,5 +1,5 @@
 import { ChartNoAxesColumnIncreasing } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   quotaView,
   type Quota,
@@ -14,7 +14,6 @@ import {
 import { SidebarMenuButton } from "../components/ui/sidebar";
 import { Button } from "../ui/controls";
 import {
-  accountReadings,
   cost,
   remainingTime,
   tokens,
@@ -25,6 +24,8 @@ import {
 import { tokenTotals } from "./accounts";
 import { MeterValue, Severity, Track } from "./meters";
 import { UsageSource } from "./source";
+
+import { emptyReadings } from "./readings";
 
 type Props = {
   accounts: UsageAccount[];
@@ -127,7 +128,7 @@ function BarDetails({
   );
 }
 
-export function SidebarUsage({
+export const SidebarUsage = memo(function SidebarUsage({
   accounts,
   usage,
   navigate,
@@ -139,7 +140,7 @@ export function SidebarUsage({
   useEffect(() => () => clearTimeout(timeout.current), []);
   const rows = accounts.map((account) => ({
     account,
-    ...accountReadings(usage.history, account),
+    ...(usage.readings.get(account.id) ?? emptyReadings),
   }));
   const meters = rows.flatMap(({ account, latest }) =>
     windows.map((window) => quotaView(latest.get(window), account.unlimited)),
@@ -147,7 +148,10 @@ export function SidebarUsage({
   const severity =
     meters.find((meter) => meter.severity === "danger") ??
     meters.find((meter) => meter.severity === "warning");
-  const totals = tokenTotals(accounts, usage.history);
+  const totals = useMemo(
+    () => tokenTotals(accounts, usage.history),
+    [accounts, usage.history],
+  );
   const stay = () => clearTimeout(timeout.current);
   function leave() {
     stay();
@@ -303,4 +307,4 @@ export function SidebarUsage({
       </PopoverContent>
     </Popover>
   );
-}
+});

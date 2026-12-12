@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ComponentProps,
 } from "react";
 import {
   FoldVertical,
@@ -48,9 +49,11 @@ import {
 } from "./components/ui/tooltip";
 import { AgentAvatar, Notice } from "./ui/feedback";
 import { useAgentAvatar } from "./avatar-asset";
-import { useAgentProcess, type useChat } from "./use-chat";
+import { useAgentProcess, useChat } from "./use-chat";
 import type { ScheduleMark } from "../shared/schedule";
 import { MarksAfter, SetChip, WakeDivider } from "./schedule/chat-marks";
+
+import type { ChatStore } from "./chat-store";
 
 type WakeMark = Extract<ScheduleMark, { kind: "wake" }>;
 type SetMark = Extract<ScheduleMark, { kind: "set" }>;
@@ -307,6 +310,22 @@ const ChatTurn = memo(function ChatTurn({
     </motion.div>
   );
 });
+
+/** Contains the streaming subscription, including the chat header's context
+ * meter and compact action, below the shell and the agent's other panels. */
+export function ChatSession({
+  store,
+  chatId,
+  header,
+  ...props
+}: Omit<ComponentProps<typeof ChatPanel>, "chat" | "header"> & {
+  store: ChatStore;
+  chatId?: string;
+  header(chat: ReturnType<typeof useChat>): ReactNode;
+}) {
+  const chat = useChat(store, props.agent.id, chatId);
+  return <ChatPanel {...props} chat={chat} header={header(chat)} />;
+}
 
 export function ChatPanel({
   agent,
