@@ -1,4 +1,7 @@
-import { fixtureReleases } from "../tests/fixtures/managed-runtime/releases";
+import {
+  fixtureBinary,
+  fixtureReleases,
+} from "../tests/fixtures/managed-runtime/releases";
 import { codexReadings } from "../src/usage/readings";
 import type { NoticeInput } from "../src/shared/notifications";
 import { app, BrowserWindow, dialog, shell } from "electron";
@@ -50,7 +53,14 @@ const managedFixture =
           join(directory, "fixture-claude-release"),
           "utf8",
         ).catch(() => "1.0.0");
-      })
+      }, async () =>
+        new Response(
+          await readFile(join(directory, "fixture-tamper")).then(
+            () => Uint8Array.of(1, 2, 3, 4, 5),
+            () => fixtureBinary,
+          ),
+        ),
+      )
     : undefined;
 startApp(
   join(__dirname, "../out"),
