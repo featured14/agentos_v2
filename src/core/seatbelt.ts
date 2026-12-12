@@ -341,6 +341,14 @@ async function seedCredential(source: string, target: string) {
   });
   if (current?.isFile() && current.nlink === 1 && current.mtimeMs >= sourceTime)
     return;
+  await writeCredentialAtomically(target, contents);
+  return contents;
+}
+
+export async function writeCredentialAtomically(
+  target: string,
+  contents: Buffer,
+) {
   const temp = join(dirname(target), `.auth-${randomUUID()}.tmp`);
   try {
     const output = await open(
@@ -393,6 +401,8 @@ export function seatbeltLauncher(
     /** The agent's home (its default workspace) is read-only for this run;
      *  only its runtime state stays writable. */
     readOnlyHome?: boolean;
+    /** A disposable subdirectory of the account state. */
+    stateNonce?: string;
   }) => {
     const data = await realpath(dataPath);
     const hostTemp = dirname(await realpath(host.tempDir));
@@ -413,11 +423,14 @@ export function seatbeltLauncher(
       data,
       turn.agentId,
     );
-    const state = join(agentState, turn.accountId);
+    const accountState = join(agentState, turn.accountId);
+    const state = turn.stateNonce
+      ? join(accountState, turn.stateNonce)
+      : accountState;
     // A separate temp folder: Codex refuses to place helper links in a
     // CODEX_HOME that is (inside) TMPDIR.
     const temp = join(state, "tmp");
-    for (const root of [agentHome, state, temp]) {
+    for (const root of new Set([agentHome, accountState, state, temp])) {
       await mkdir(root, { recursive: true, mode: 0o700 });
       if ((await realpath(root)) !== root)
         throw new Error("A runtime directory changed.");
@@ -428,6 +441,8 @@ export function seatbeltLauncher(
     )
       throw new Error("Runtime working directory is not granted.");
 
+    let disposableCredential:
+      { source: string; copy: string; seed: Buffer } | undefined;
     if (turn.env.CODEX_HOME) {
       const source = join(
         data,
@@ -438,7 +453,10 @@ export function seatbeltLauncher(
       );
       if ((await realpath(join(turn.env.CODEX_HOME, "auth.json"))) !== source)
         throw new Error("Invalid runtime credential location.");
-      await seedCredential(source, join(state, "auth.json"));
+      const copy = join(state, "auth.json");
+      const seed = await seedCredential(source, copy);
+      if (turn.stateNonce && seed)
+        disposableCredential = { source, copy, seed };
     }
     // /usr/bin/git and other shims run the selected developer tools. An Xcode
     // selection also loads frameworks and Info.plist from the whole bundle.
@@ -546,6 +564,10 @@ export function seatbeltLauncher(
       ...(turn.env.CODEX_HOME ? { CODEX_HOME: state } : {}),
       ...(turn.env.CLAUDE_CONFIG_DIR ? { CLAUDE_CONFIG_DIR: state } : {}),
     };
-    return { launch, env };
+    return {
+      launch,
+      env,
+      ...(disposableCredential && { disposableCredential }),
+    };
   };
 }

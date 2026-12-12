@@ -1,9 +1,7 @@
 import { z } from "zod";
 import { registryReplies } from "../agent-registry/protocol";
 import { hostBus } from "../core/agent-bus";
-import { setTimeout as delay } from "node:timers/promises";
-import { groupMembers } from "../core/group-members";
-import { signalGroup, signalProcess } from "../core/process-group";
+import { signalGroup, sweepGroup } from "../core/process-group";
 import { seatbeltLauncher } from "../core/seatbelt";
 import type { Identity } from "../memory/protocol";
 import type { MemoryService } from "../memory/service";
@@ -40,53 +38,6 @@ export const seatbelt = (chat: ChatSettings): SandboxPrepare =>
  * credentials and the memory engine stay with the kernel and are reached
  * through `HostRequest`s on the private IPC bus.
  */
-/**
- * Stops every other member of this host's process group: what a finished
- * turn's or title's runtime left behind, including helpers it detached from
- * its own process tree. Between turns and titles the host must be alone in
- * its group.
- */
-async function sweepGroup(graceMs: number) {
-  // Live direct children and their process trees are skipped: the listing
-  // helper itself, and a chat-title CLI still running beside a turn (with
-  // the helpers it waits on). A finished turn's or title's runtime has been
-  // reaped by now, so what it detached is no longer in a live child's tree.
-  const others = async () => {
-    const members = await groupMembers(process.pid);
-    const kept = new Set([process.pid]);
-    for (let grown = true; grown;) {
-      grown = false;
-      for (const { pid, parent } of members)
-        if (!kept.has(pid) && kept.has(parent)) {
-          kept.add(pid);
-          grown = true;
-        }
-    }
-    return members.filter(({ pid }) => !kept.has(pid)).map(({ pid }) => pid);
-  };
-  for (const [signal, waitMs] of [
-    ["SIGTERM", graceMs],
-    ["SIGKILL", 1500],
-  ] as const) {
-    let live = await others();
-    if (!live.length) return;
-    for (const pid of live) {
-      try {
-        signalProcess(pid, signal);
-      } catch {
-        // Verified below.
-      }
-    }
-    const deadline = performance.now() + waitMs;
-    while (performance.now() < deadline) {
-      await delay(50);
-      live = await others();
-      if (!live.length) return;
-    }
-  }
-  throw new Error("Runtime processes outlived the turn");
-}
-
 /**
  * Orders a host's group sweeps: one at a time, each with a fresh scan, and a
  * turn or title starts only once the last one is done. A title that ends

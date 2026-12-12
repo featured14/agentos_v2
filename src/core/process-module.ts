@@ -80,7 +80,8 @@ export class ProcessModule<
   }
 
   private spawn(): void {
-    if (this.disabled || this.child || this.cleanup) return;
+    if (this.disabled || this.child || this.cleanup || this.status.pid !== null)
+      return;
     this.retry = undefined;
     this.status.restarting = false;
     this.status.state = "starting";
@@ -182,7 +183,7 @@ export class ProcessModule<
     clearTimeout(this.retry);
     this.retry = undefined;
     this.status.restarting = false;
-    if (this.child && !(await this.end()))
+    if ((this.child || this.status.pid !== null) && !(await this.end()))
       throw new Error("Process group could not be stopped");
     this.changed();
   }

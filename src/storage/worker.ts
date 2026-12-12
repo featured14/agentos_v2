@@ -84,6 +84,7 @@ function start(port: MessagePort) {
         case "usage.history":
         case "usage.latest":
         case "usage.observe":
+        case "usage.prune":
           return usage.request(request);
         case "runtime.chat.page":
         case "runtime.chat.turn":

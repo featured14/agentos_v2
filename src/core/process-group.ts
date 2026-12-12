@@ -59,3 +59,46 @@ export async function reapGroup(
   }
   return false;
 }
+
+/**
+ * Stops orphaned members of this host's process group after a runtime exits,
+ * preserving the process trees of other live children.
+ */
+export async function sweepGroup(graceMs: number) {
+  // Keep the listing helper and any runtime still running beside the one
+  // that exited. Helpers orphaned when their runtime exited are swept.
+  const others = async () => {
+    const members = await groupMembers(process.pid);
+    const kept = new Set([process.pid]);
+    for (let grown = true; grown;) {
+      grown = false;
+      for (const { pid, parent } of members)
+        if (!kept.has(pid) && kept.has(parent)) {
+          kept.add(pid);
+          grown = true;
+        }
+    }
+    return members.filter(({ pid }) => !kept.has(pid)).map(({ pid }) => pid);
+  };
+  for (const [signal, waitMs] of [
+    ["SIGTERM", graceMs],
+    ["SIGKILL", 1500],
+  ] as const) {
+    let live = await others();
+    if (!live.length) return;
+    for (const pid of live) {
+      try {
+        signalProcess(pid, signal);
+      } catch {
+        // Verified below.
+      }
+    }
+    const deadline = performance.now() + waitMs;
+    while (performance.now() < deadline) {
+      await delay(50);
+      live = await others();
+      if (!live.length) return;
+    }
+  }
+  throw new Error("Runtime processes outlived their parent");
+}

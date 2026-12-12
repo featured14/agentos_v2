@@ -12,6 +12,7 @@
     "src/agent-registry",
     "src/scheduler",
     "src/runtimes/managed",
+    "src/usage",
     "src/storage",
     "src/memory",
     "src/tools",

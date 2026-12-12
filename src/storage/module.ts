@@ -118,8 +118,13 @@ export function loadStorage(workerPath: string, databasePath: string) {
     },
     latestUsage: (account: string) =>
       call({ type: "usage.latest", account }, z.array(quota)),
-    usageHistory: (now: number) =>
-      call({ type: "usage.history", now }, usageHistory),
+    usageHistory: (now: number, accounts?: string[]) =>
+      call(
+        { type: "usage.history", now, ...(accounts && { accounts }) },
+        usageHistory,
+      ),
+    pruneUsage: (now: number) =>
+      call({ type: "usage.prune", now }, z.boolean()),
     observeUsage: (request: z.infer<typeof usageObservation>) =>
       call({ type: "usage.observe", ...request }, z.boolean()),
     runtimes: {

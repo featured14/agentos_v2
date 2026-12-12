@@ -46,6 +46,8 @@ import { installNotificationIpc } from "./notification-ipc";
 import { NotificationEvents } from "./notification-events";
 import { scheduleDelivery } from "./schedule-delivery";
 import { usageService } from "../usage/service";
+import { loadUsage, usageManifest } from "../usage/module";
+import { usageReader } from "../usage/target";
 import { installScheduleIpc } from "./schedule-ipc";
 import { channels, type StartupStatus } from "../shared/shell";
 import {
@@ -105,8 +107,45 @@ export function startApp(
     leases.get(agentId)?.release();
     leases.delete(agentId);
   }
-  const runtimes = loadRuntimeAccounts(storage.runtimes, runtimeProvider);
-  const usage = usageService(runtimeProvider, storage, runtimes.state);
+  const runtimes = loadRuntimeAccounts(
+    storage.runtimes,
+    runtimeProvider,
+    (accountId) => usage.revokeAccount(accountId),
+    (accountId) => usage.quiesceAccount(accountId),
+  );
+  let usageChanged = () => {};
+  const poller = loadUsage({
+    entry: join(output, "usage/host.js"),
+    settings: {
+      data,
+      home: homedir(),
+      app: app.getAppPath(),
+      tempDir: tmpdir(),
+      executableDirs: [join(data, "runtimes")],
+    },
+    changed: () => usageChanged(),
+    tick: ({ poll, prune }) => {
+      if (poll) void usage.tick().catch(() => undefined);
+      if (prune) void storage.pruneUsage(Date.now()).catch(() => undefined);
+    },
+  });
+  const usage = usageService(runtimeProvider, storage, runtimes.state, {
+    // Injected fixture providers already return parsed quotas, with no CLI.
+    ...(!createProvider && {
+      read: usageReader({
+        provider: runtimeProvider,
+        poller,
+        allowed: () => sandboxPassed(),
+        ...(managed && { pin: () => managed.resolve("codex") }),
+      }),
+    }),
+    changed: () => usageChanged(),
+    ...(!createProvider && {
+      quiesce: poller.quiesce,
+      revoke: poller.revoke,
+      pollerDegraded: () => poller.module.health() === "degraded",
+    }),
+  });
   const clips = avatars(app.getPath("userData"));
   const memory = memoryService(output, join(app.getPath("userData"), "memory"));
   // Board writes reach the agent's recall index through the memory writer.
@@ -250,7 +289,10 @@ export function startApp(
             // without blocking the app (its schedules wait meanwhile).
             const offline = modules.status.filter(
               ({ id, health }) =>
-                id !== "storage" && id !== "scheduler" && health !== "healthy",
+                id !== "storage" &&
+                id !== "scheduler" &&
+                id !== "usage" &&
+                health !== "healthy",
             );
             return offline.length
               ? {
@@ -299,6 +341,7 @@ export function startApp(
       load: () => runtimes,
     },
     { manifest: schedulerManifest, load: () => scheduler.module },
+    { manifest: usageManifest, load: () => poller.module },
     {
       manifest: tasksManifest,
       load: () =>
@@ -478,6 +521,17 @@ export function startApp(
         authorize(event, args, 0);
         beginChecks();
       });
+      usageChanged = () => {
+        if (!window.isDestroyed())
+          window.webContents.send(channels.usageChanged);
+      };
+      const usageVisibility = () =>
+        poller.visible(window.isVisible() && !window.isMinimized());
+      window.on("show", usageVisibility);
+      window.on("hide", usageVisibility);
+      window.on("minimize", usageVisibility);
+      window.on("restore", usageVisibility);
+      usageVisibility();
       ipcMain.handle(channels.usage, (event, ...args: unknown[]) => {
         authorize(event, args, 0);
         return usage.read();
