@@ -16,7 +16,6 @@ import { transaction, type Schema } from "../storage/migrations";
 const readRetentionMs = 7 * 24 * 60 * 60 * 1000;
 const expiredReadRows =
   "DELETE FROM notifications_inbox WHERE read = 1 AND at <";
-const readCutoff = `CAST(unixepoch('subsec') * 1000 AS INTEGER) - ${readRetentionMs}`;
 const capReadRows = `DELETE FROM notifications_inbox WHERE id IN (
   SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 100
 )`;
@@ -94,9 +93,12 @@ export const notificationsSchema: Schema = {
       UPDATE notifications_changes SET revision = revision + 1 WHERE id = 1;
     END;
     `,
+    // Future retention policy changes belong in a new migration or runtime pruning.
     `
-    ${expiredReadRows} ${readCutoff};
-    ${capReadRows};
+    DELETE FROM notifications_inbox WHERE read = 1 AND at < CAST(unixepoch('subsec') * 1000 AS INTEGER) - 604800000;
+    DELETE FROM notifications_inbox WHERE id IN (
+  SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 100
+);
     DROP TRIGGER notifications_delete_agent;
     CREATE TRIGGER notifications_delete_agent
     AFTER DELETE ON agents
@@ -106,8 +108,10 @@ export const notificationsSchema: Schema = {
     CREATE TRIGGER notifications_cap_read AFTER INSERT ON notifications_inbox
     WHEN NEW.read = 1
     BEGIN
-      ${expiredReadRows} ${readCutoff};
-      ${capReadRows};
+      DELETE FROM notifications_inbox WHERE read = 1 AND at < CAST(unixepoch('subsec') * 1000 AS INTEGER) - 604800000;
+      DELETE FROM notifications_inbox WHERE id IN (
+  SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 100
+);
     END;
     `,
   ],

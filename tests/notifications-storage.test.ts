@@ -69,6 +69,19 @@ function page(unread = false, before?: { at: number; id: number }) {
     }),
   );
 }
+it("preserves the published retention migration checksum", () => {
+  install(5);
+  expect(
+    db
+      .prepare(
+        "SELECT checksum FROM schema_migrations_notifications WHERE version = 5",
+      )
+      .get(),
+  ).toEqual({
+    checksum:
+      "6f515e169ebec96b57dd1d38646b8de0de637856af7762104353261f6b530371",
+  });
+});
 it("pages stable timestamp/id cursors, counts unread independently and loads full text only by ID", () => {
   install();
   const at = Date.now();
