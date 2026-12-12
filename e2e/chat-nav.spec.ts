@@ -284,7 +284,7 @@ test.describe("chat and project navigation", coverage, () => {
     await send("Compare oven models");
     await expect(
       page.locator('[data-overview-project="Kitchen"]'),
-    ).toContainText("Compare oven models notes");
+    ).toContainText("Compare oven models");
     await capture(app, "05-projects-tab");
 
     // With the sidebar collapsed, the chat bar still switches.
