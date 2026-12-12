@@ -187,12 +187,25 @@ it("caps memory backlog and stops a hung lane without waiting for its normal dea
 });
 
 it("charges synchronous memory startup failures against its restart budget", async () => {
-  const options = { entry: "invalid-relative-worker-path", maxRestarts: 0 };
+  const health: boolean[] = [];
+  const options = {
+    entry: "invalid-relative-worker-path",
+    maxRestarts: 0,
+    onHealthChanged: () => health.push(lane.degraded()),
+  };
   const lane = memoryLane("", join(root, "memory"), "write", options);
   try {
     await expect(lane.send({ kind: "engine" })).rejects.toThrow();
+    expect(health).toEqual([true]);
+    await expect(lane.retry()).rejects.toThrow();
+    expect(lane.degraded()).toBe(true);
     options.entry = entry;
     await expect(lane.send({ kind: "engine" })).rejects.toThrow("budget");
+    const retry = lane.retry();
+    expect(lane.retry()).toBe(retry);
+    await retry;
+    expect(health).toEqual([true, false]);
+    expect(await lane.send({ kind: "engine" })).toBe(512);
   } finally {
     await lane.stop();
   }

@@ -71,6 +71,10 @@ function start(port: MessagePort) {
     const schedules = scheduleRepository(connection);
     const notifications = notificationRepository(connection);
     let revision = -1;
+    let warnedAboutUnread = false;
+    const unreadOverLimit = connection.prepare(
+      "SELECT 1 FROM notifications_inbox WHERE read = 0 LIMIT 1 OFFSET 5000",
+    );
     const publishInbox = () => {
       const next = Number(
         connection
@@ -79,6 +83,10 @@ function start(port: MessagePort) {
       );
       if (next !== revision) {
         revision = next;
+        const overLimit = Boolean(unreadOverLimit.get());
+        if (overLimit && !warnedAboutUnread)
+          console.warn("Notification inbox has more than 5,000 unread items.");
+        warnedAboutUnread = overLimit;
         bus.emit("inbox-changed");
       }
     };
@@ -186,6 +194,7 @@ function start(port: MessagePort) {
     };
     port.on("message", (frame: unknown) => void bus.receive(frame));
     bus.emit("ready");
+    publishInbox();
   } catch (error) {
     console.error(
       "Storage startup failed",

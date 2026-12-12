@@ -32,16 +32,14 @@ afterEach(() => {
   db.close();
   rmSync(root, { force: true, recursive: true });
 });
-function install(legacy = false) {
+function install(version = notificationsSchema.migrations.length) {
   migrate(
     db,
     [
       ...schemas,
       {
         ...notificationsSchema,
-        migrations: legacy
-          ? notificationsSchema.migrations.slice(0, 3)
-          : notificationsSchema.migrations,
+        migrations: notificationsSchema.migrations.slice(0, version),
       },
     ],
     join(root, "backups"),
@@ -104,8 +102,8 @@ it("pages stable timestamp/id cursors, counts unread independently and loads ful
   expect(page(true).items).toHaveLength(1);
   expect(page().unread).toBe(1);
 });
-it("migrates a bloated old inbox, preserves other module data, caps unread and prunes old read items", () => {
-  install(true);
+it("migrates a bloated old inbox, preserves other module data, preserves unread and prunes old read items", () => {
+  install(3);
   const at = Date.now();
   seed(6_000, at, false, "x");
   seed(2_500, at + 1, true, "x");
@@ -119,7 +117,7 @@ it("migrates a bloated old inbox, preserves other module data, caps unread and p
   expect(
     db.prepare("SELECT count(*) AS total FROM notifications_inbox").get()!
       .total,
-  ).toBe(5_000);
+  ).toBe(8_000);
   expect(
     db
       .prepare(
@@ -138,7 +136,7 @@ it("migrates a bloated old inbox, preserves other module data, caps unread and p
   expect(
     db.prepare("SELECT count(*) AS total FROM notifications_inbox").get()!
       .total,
-  ).toBe(5_000);
+  ).toBe(8_100);
   notificationRepository(db)({
     type: "notifications.inbox",
     request: { kind: "readThrough", through: page().through },
@@ -162,4 +160,30 @@ it("migrates a bloated old inbox, preserves other module data, caps unread and p
   expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   install();
   expect(page().items).toHaveLength(0);
+});
+
+it("upgrades the prior retention migration and drops the unread cap", () => {
+  install(4);
+  const at = Date.now();
+  // Model the prior ledger and trigger together; the rest of the schema is unchanged.
+  db.prepare(
+    "UPDATE schema_migrations_notifications SET checksum = ? WHERE version = ?",
+  ).run(notificationsSchema.priorChecksums![2]!, 2);
+  db.prepare(
+    "UPDATE schema_migrations_notifications SET checksum = ? WHERE version = ?",
+  ).run(notificationsSchema.priorChecksums![4]!, 4);
+  db.exec(`CREATE TRIGGER notifications_cap AFTER INSERT ON notifications_inbox
+    BEGIN
+      DELETE FROM notifications_inbox WHERE id IN (
+        SELECT id FROM notifications_inbox ORDER BY at DESC, id DESC LIMIT -1 OFFSET 5000
+      );
+    END;`);
+  seed(5_000, at);
+  install();
+  seed(1, at + 1);
+  expect(page().unread).toBe(5_001);
+  expect(db.prepare("PRAGMA integrity_check").get()!.integrity_check).toBe(
+    "ok",
+  );
+  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 });

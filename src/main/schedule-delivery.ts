@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { DeliverStatus } from "../scheduler/protocol";
 import type { DueRun, ScheduleEvent } from "../scheduler/storage";
 import type { loadStorage } from "../storage/module";
@@ -55,20 +55,34 @@ export function scheduleDelivery(deps: {
       if (found && found.project.id === run.projectId)
         return { chatId: run.chatId, newChat: false, fallback: null };
     }
-    const created = await storage.chats.create(
-      run.agentId,
-      randomUUID(),
-      run.projectId,
-      `${run.title} · ${day.format(Date.now())}`.slice(0, 120),
-    );
-    if ("error" in created) return undefined;
+    // A previous create may have committed even if storage lost its reply.
+    // Use a UUIDv8 derived from the run so the next attempt finds that chat.
+    const bytes = createHash("sha256")
+      .update(`agentos:schedule-chat:${run.runId}`)
+      .digest();
+    bytes[6] = (bytes[6]! & 0x0f) | 0x80;
+    bytes[8] = (bytes[8]! & 0x3f) | 0x80;
+    const hex = bytes.toString("hex", 0, 16);
+    const chatId = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+    const existing = await storage.chats.info(run.agentId, chatId);
+    if (existing) {
+      if (existing.project.id !== run.projectId) return undefined;
+    } else {
+      const created = await storage.chats.create(
+        run.agentId,
+        chatId,
+        run.projectId,
+        `${run.title} · ${day.format(Date.now())}`.slice(0, 120),
+      );
+      if ("error" in created) return undefined;
+    }
     return run.chatId
       ? {
-          chatId: created.id,
+          chatId,
           newChat: false,
           fallback: "chat-missing" as const,
         }
-      : { chatId: created.id, newChat: true, fallback: null };
+      : { chatId, newChat: true, fallback: null };
   }
 
   async function deliver(run: DueRun): Promise<DeliverStatus> {

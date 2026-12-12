@@ -16,6 +16,7 @@ import { useChatAttention } from "./chat-attention";
 import {
   NotificationsPage,
   StorageHealthNotice,
+  MemoryHealthNotice,
   useInbox,
 } from "./notifications";
 import { useUsage } from "./usage/data";
@@ -775,7 +776,10 @@ function App() {
           "min-h-0 min-w-0 flex-1 grid-rows-[auto_minmax(0,1fr)]",
         )}
       >
-        <StorageHealthNotice inbox={inbox} />
+        <div>
+          <StorageHealthNotice inbox={inbox} />
+          <MemoryHealthNotice />
+        </div>
         <AnimatePresence initial={false}>
           <Presence
             key={`${view}#${visit.count}`}

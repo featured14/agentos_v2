@@ -17,7 +17,10 @@ export interface Schema {
   tablePrefix?: string;
   // Only for already published migrations that predate prefix checks.
   legacyTables?: readonly string[];
-  // Each entry is one version, starting at 1. Append only.
+  // Exact prior checksums for migrations corrected to avoid destructive SQL.
+  // An appended migration must reconcile databases that ran the prior SQL.
+  priorChecksums?: Readonly<Record<number, string>>;
+  // Each entry is one version, starting at 1. Append only unless corrected above.
   migrations: readonly string[];
 }
 
@@ -107,7 +110,8 @@ export function migrate(
       applied.some(
         (row, i) =>
           row.version !== versions[i]?.version ||
-          row.checksum !== versions[i]?.checksum,
+          (row.checksum !== versions[i]?.checksum &&
+            row.checksum !== schema.priorChecksums?.[i + 1]),
       )
     )
       throw new Error("Applied migration is missing or has changed");

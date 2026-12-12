@@ -28,12 +28,24 @@ export function memoryLane(
     stableMs?: number;
     maxRestarts?: number;
     entry?: string;
+    onHealthChanged?: () => void;
   } = {},
 ) {
   let worker: Worker | undefined;
   let terminating: Promise<unknown> | undefined;
   let stopped = false;
   let failures = 0;
+  let degraded = false;
+  let retrying: Promise<void> | undefined;
+  const maxRestarts = options.maxRestarts ?? 2;
+  function setDegraded(next: boolean) {
+    if (degraded === next) return;
+    degraded = next;
+    options.onHealthChanged?.();
+  }
+  function recordFailure() {
+    if (++failures > maxRestarts && !stopped) setDegraded(true);
+  }
   let started = 0;
   let sequence = 0;
   const pending = new Map<
@@ -46,7 +58,7 @@ export function memoryLane(
   >();
   function fail(current: Worker) {
     if (current !== worker || terminating) return;
-    failures++;
+    recordFailure();
     for (const request of pending.values()) {
       clearTimeout(request.timer);
       request.reject(new Error("Memory worker offline or timed out"));
@@ -59,7 +71,7 @@ export function memoryLane(
     });
   }
   function start() {
-    if (failures > (options.maxRestarts ?? 2))
+    if (failures > maxRestarts)
       throw new Error("Memory restart budget exhausted");
     let current: Worker;
     try {
@@ -70,7 +82,7 @@ export function memoryLane(
         },
       });
     } catch {
-      failures++;
+      recordFailure();
       throw new Error("Memory worker could not start");
     }
     started = performance.now();
@@ -102,6 +114,25 @@ export function memoryLane(
     return current;
   }
   return {
+    degraded: () => degraded,
+    retry() {
+      if (stopped || !degraded) return Promise.resolve();
+      retrying ??= (async () => {
+        await terminating;
+        if (stopped) return;
+        failures = 0;
+        try {
+          await this.send({ kind: "engine" }, options.timeoutMs ?? 5000);
+          if (!stopped && !terminating) setDegraded(false);
+        } catch (error) {
+          failures = maxRestarts + 1;
+          throw error;
+        }
+      })().finally(() => {
+        retrying = undefined;
+      });
+      return retrying;
+    },
     send<T = unknown>(
       op: Operation,
       timeoutMs = options.timeoutMs ?? (kind === "write" ? 60_000 : 30_000),
@@ -114,7 +145,7 @@ export function memoryLane(
       } catch {
         return Promise.reject(
           new Error(
-            failures > (options.maxRestarts ?? 2)
+            failures > maxRestarts
               ? "Memory restart budget exhausted"
               : "Memory worker unavailable",
           ),
@@ -163,8 +194,17 @@ export function memoryLane(
  * on its own connections, so a heavy view never delays a turn's recall.
  */
 export function memoryService(output: string, root: string) {
-  const writer = memoryLane(output, root, "write");
-  const reader = memoryLane(output, root, "read");
+  const healthListeners = new Set<(degraded: boolean) => void>();
+  const onHealthChanged = () => {
+    const current = degraded();
+    if (current === previous) return;
+    previous = current;
+    for (const listener of healthListeners) listener(current);
+  };
+  const writer = memoryLane(output, root, "write", { onHealthChanged });
+  const reader = memoryLane(output, root, "read", { onHealthChanged });
+  const degraded = () => writer.degraded() || reader.degraded();
+  let previous = false;
   let stopped = false;
   const listeners = new Set<(activity: MemoryActivity) => void>();
   /** Reports an engine operation while it runs, for the Memory activity strip. */
@@ -272,6 +312,16 @@ export function memoryService(output: string, root: string) {
     );
   }
   return {
+    degraded,
+    async retry() {
+      await Promise.all([writer.retry(), reader.retry()]);
+    },
+    onHealth(listener: (degraded: boolean) => void) {
+      healthListeners.add(listener);
+      return () => {
+        healthListeners.delete(listener);
+      };
+    },
     call<T = unknown>(op: Operation): Promise<T> {
       const operation =
         op.kind === "tool"
@@ -309,6 +359,7 @@ export function memoryService(output: string, root: string) {
     },
     async stop() {
       listeners.clear();
+      healthListeners.clear();
       stopped = true;
       // A removal already past its check finishes before the workers stop.
       await removing.catch(() => {});

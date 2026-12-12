@@ -16,6 +16,10 @@ import { transaction, type Schema } from "../storage/migrations";
 export const notificationsSchema: Schema = {
   id: "notifications",
   dependencies: ["agent_registry", "schedule"],
+  priorChecksums: {
+    2: "cbc0e836f332dc81298ac164ad713fdeba9c1c6f5280a7b3163e97846127c055",
+    4: "c621d201a40ab94bacb236583e84e8c71372c19487458dcb8c17c015a34a4274",
+  },
   migrations: [
     `
     CREATE TABLE notifications_inbox (
@@ -55,14 +59,14 @@ export const notificationsSchema: Schema = {
     `,
     `
     DELETE FROM notifications_inbox
-      WHERE json_extract(source, '$.agentId') IS NOT NULL
+      WHERE read = 1 AND json_extract(source, '$.agentId') IS NOT NULL
         AND NOT EXISTS (
           SELECT 1 FROM agents WHERE id = json_extract(source, '$.agentId')
         );
     CREATE TRIGGER notifications_delete_agent
     AFTER DELETE ON agents
     BEGIN
-      DELETE FROM notifications_inbox WHERE json_extract(source, '$.agentId') = OLD.id;
+      DELETE FROM notifications_inbox WHERE read = 1 AND json_extract(source, '$.agentId') = OLD.id;
     END;
     `,
     `
@@ -77,15 +81,6 @@ export const notificationsSchema: Schema = {
     DELETE FROM notifications_inbox WHERE id IN (
       SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
     );
-    DELETE FROM notifications_inbox WHERE id IN (
-      SELECT id FROM notifications_inbox ORDER BY at DESC, id DESC LIMIT -1 OFFSET 5000
-    );
-    CREATE TRIGGER notifications_cap AFTER INSERT ON notifications_inbox
-    BEGIN
-      DELETE FROM notifications_inbox WHERE id IN (
-        SELECT id FROM notifications_inbox ORDER BY at DESC, id DESC LIMIT -1 OFFSET 5000
-      );
-    END;
     CREATE TABLE notifications_changes (id INTEGER PRIMARY KEY CHECK(id = 1), revision INTEGER NOT NULL) STRICT;
     INSERT INTO notifications_changes VALUES (1, 0);
     CREATE TRIGGER notifications_inserted AFTER INSERT ON notifications_inbox BEGIN
@@ -97,6 +92,22 @@ export const notificationsSchema: Schema = {
     CREATE TRIGGER notifications_read AFTER UPDATE OF read ON notifications_inbox
     WHEN NEW.read <> OLD.read BEGIN
       UPDATE notifications_changes SET revision = revision + 1 WHERE id = 1;
+    END;
+    `,
+    `
+    DROP TRIGGER IF EXISTS notifications_cap;
+    DROP TRIGGER notifications_delete_agent;
+    CREATE TRIGGER notifications_delete_agent
+    AFTER DELETE ON agents
+    BEGIN
+      DELETE FROM notifications_inbox WHERE read = 1 AND json_extract(source, '$.agentId') = OLD.id;
+    END;
+    CREATE TRIGGER notifications_cap_read AFTER INSERT ON notifications_inbox
+    WHEN NEW.read = 1
+    BEGIN
+      DELETE FROM notifications_inbox WHERE id IN (
+        SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
+      );
     END;
     `,
   ],
@@ -302,7 +313,7 @@ export function notificationRepository(db: DatabaseSync) {
               db.prepare(
                 `UPDATE notifications_inbox SET read = 1 WHERE ${request.kind === "read" ? "id = ?" : "id <= ?"} AND read = 0`,
               ).run(request.kind === "read" ? request.id : request.through);
-              // Prune once per transaction, including a bulk read of all 5,000 rows.
+              // Prune once per transaction, including bulk reads.
               db.exec(`DELETE FROM notifications_inbox WHERE id IN (
                 SELECT id FROM notifications_inbox WHERE read = 1 ORDER BY at DESC, id DESC LIMIT -1 OFFSET 2000
               )`);

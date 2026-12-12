@@ -125,6 +125,22 @@ export function installMemoryIpc(
     },
   );
 
+  ipcMain.handle(channels.memoryHealth, (event, ...args: unknown[]) => {
+    authorize(event, args, 0);
+    return memory.degraded();
+  });
+  ipcMain.handle(channels.memoryRetry, (event, ...args: unknown[]) => {
+    authorize(event, args, 0);
+    return memory.retry();
+  });
+  if (sender) {
+    const unsubscribe = memory.onHealth((degraded) => {
+      if (!sender.isDestroyed())
+        sender.send(channels.memoryHealthChanged, degraded);
+    });
+    sender.once("destroyed", unsubscribe);
+  }
+
   // Live engine activity for the Memory activity strip.
   if (sender)
     memory.onActivity((activity) => {

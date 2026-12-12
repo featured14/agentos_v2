@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bell, ChevronRight, Monitor, TriangleAlert } from "lucide-react";
-import type { InboxPage } from "../shared/notifications";
+import type { InboxItem, InboxPage } from "../shared/notifications";
 import { playSound } from "./sound-catalogue";
 import { Badge } from "./components/ui/badge";
 import { Button } from "./components/ui/button";
@@ -16,38 +16,76 @@ export function useInbox(active: boolean) {
   const [available, setAvailable] = useState(true);
   const [recovered, setRecovered] = useState(false);
   const unavailableSeen = useRef(false);
+  const dismissRecovered = useCallback(() => setRecovered(false), []);
+  useEffect(() => {
+    if (!recovered) return;
+    const timer = setTimeout(dismissRecovered, 5000);
+    return () => clearTimeout(timer);
+  }, [recovered, dismissRecovered]);
+  // Keep the boundary of the pages the user requested, even if a row is deleted.
+  const oldest = useRef<Pick<InboxItem, "at" | "id"> | undefined>(undefined);
+  const refreshing = useRef(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const request = useRef(0);
   const paging = useRef(false);
   const filter = useRef(false);
   const reload = useCallback(async () => {
     const current = ++request.current;
+    refreshing.current = true;
     try {
-      const next = await window.shell.inbox({
-        kind: "list",
-        unread: filter.current,
-      });
+      const oldestLoaded = oldest.current;
+      const unread = filter.current;
+      let next = await window.shell.inbox({ kind: "list", unread });
       if (request.current !== current) return;
-      setData(next);
+      const items = [...next.items];
+      let before = next.before;
+      if (oldestLoaded) {
+        const inRange = ({ at, id }: Pick<InboxItem, "at" | "id">) =>
+          at > oldestLoaded.at ||
+          (at === oldestLoaded.at && id >= oldestLoaded.id);
+        while (
+          before &&
+          inRange(before) &&
+          (before.at !== oldestLoaded.at || before.id !== oldestLoaded.id)
+        ) {
+          next = await window.shell.inbox({ kind: "list", unread, before });
+          if (request.current !== current) return;
+          const loaded = next.items.filter(inRange);
+          items.push(...loaded);
+          const last = items.at(-1)!;
+          before =
+            loaded.length === next.items.length
+              ? next.before
+              : { at: last.at, id: last.id };
+          if (loaded.length !== next.items.length) break;
+        }
+      }
+      setData({ ...next, before, items });
       setUnreadCount(next.unread);
       setAvailable(true);
-      setRecovered(unavailableSeen.current);
+      if (unavailableSeen.current) {
+        unavailableSeen.current = false;
+        setRecovered(true);
+      }
       setFailed(false);
     } catch {
       if (request.current === current) setFailed(true);
+    } finally {
+      if (request.current === current) refreshing.current = false;
     }
   }, []);
   const setUnread = useCallback(
     (unread: boolean) => {
       if (filter.current === unread) return;
       filter.current = unread;
+      oldest.current = undefined;
       setData(undefined);
       void reload();
     },
     [reload],
   );
   const more = useCallback(async () => {
-    if (!data?.before || paging.current) return;
+    if (!data?.before || paging.current || refreshing.current) return;
     paging.current = true;
     setLoadingMore(true);
     const current = request.current;
@@ -58,6 +96,7 @@ export function useInbox(active: boolean) {
         unread: filter.current,
       });
       if (current !== request.current) return;
+      oldest.current = next.items.at(-1) ?? oldest.current;
       setData(
         (old) => old && { ...next, items: [...old.items, ...next.items] },
       );
@@ -76,8 +115,8 @@ export function useInbox(active: boolean) {
       if (event.sound) void playSound(event.sound);
       if (event.available !== undefined) {
         setAvailable(event.available);
-        setRecovered(event.available && unavailableSeen.current);
         if (!event.available) {
+          dismissRecovered();
           unavailableSeen.current = true;
           clearTimeout(timer);
           setFailed(true);
@@ -85,7 +124,6 @@ export function useInbox(active: boolean) {
           return;
         }
       }
-      // A bounded catch-up resets loaded pages, removing deleted/read items too.
       clearTimeout(timer);
       timer = setTimeout(() => void reload(), 50);
     });
@@ -95,7 +133,7 @@ export function useInbox(active: boolean) {
       clearTimeout(timer);
       unsubscribe();
     };
-  }, [active, reload]);
+  }, [active, reload, dismissRecovered]);
   return {
     data,
     unread,
@@ -106,6 +144,7 @@ export function useInbox(active: boolean) {
     setUnread,
     available,
     recovered,
+    dismissRecovered,
   };
 }
 
@@ -124,7 +163,11 @@ export function StorageHealthNotice({
       {inbox.available
         ? "Storage recovered. Saved data is available again."
         : "Storage unavailable. Saved data cannot be read or changed."}
-      {!inbox.available && (
+      {inbox.available ? (
+        <Button size="sm" variant="outline" onClick={inbox.dismissRecovered}>
+          Dismiss
+        </Button>
+      ) : (
         <Button
           size="sm"
           variant="outline"
@@ -139,6 +182,54 @@ export function StorageHealthNotice({
       {failed && !inbox.available && (
         <span role="alert">Storage retry could not start.</span>
       )}
+    </div>
+  );
+}
+
+export function MemoryHealthNotice() {
+  const [degraded, setDegraded] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let useInitial = true;
+    const unsubscribe = window.shell.onMemoryHealth((next) => {
+      useInitial = false;
+      setDegraded(next);
+    });
+    void window.shell
+      .memoryDegraded()
+      .then((next) => {
+        if (useInitial) setDegraded(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      useInitial = false;
+      unsubscribe();
+    };
+  }, []);
+  if (!degraded) return null;
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-3 border-b px-6 py-2 text-sm"
+    >
+      Memory is degraded. Some memory operations may be unavailable.
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={retrying}
+        onClick={() => {
+          setRetrying(true);
+          setFailed(false);
+          void window.shell
+            .retryMemory()
+            .catch(() => setFailed(true))
+            .finally(() => setRetrying(false));
+        }}
+      >
+        Retry memory
+      </Button>
+      {failed && <span role="alert">Memory retry failed.</span>}
     </div>
   );
 }

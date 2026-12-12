@@ -225,6 +225,46 @@ describe("wake-up turns in the kernel", () => {
 });
 
 describe("delivery", () => {
+  it("reuses a scheduled chat when its creation committed but the reply was lost", async () => {
+    const agentId = randomUUID();
+    const projectId = randomUUID();
+    const scheduleId = randomUUID();
+    const chats = new Set<string>();
+    const delivery = scheduleDelivery({
+      storage: {
+        chats: {
+          info: async (_agentId: string, chatId: string) =>
+            chats.has(chatId) ? { project: { id: projectId } } : null,
+          create: async (_agentId: string, chatId: string) => {
+            chats.add(chatId);
+            throw new Error("Storage connection closed");
+          },
+        },
+        schedule: async () => ({ ok: true, events: [] }),
+      } as never,
+      chat: { turnInfo: () => undefined, startWake: async () => "started" },
+      notifications: new NotificationEvents(),
+      changed: () => {},
+    });
+    const run = {
+      runId: `${scheduleId}:1`,
+      agentId,
+      scheduleId,
+      action: "wake",
+      kind: "planned",
+      plannedAt: 1,
+      late: false,
+      payload: "Check",
+      title: "Check",
+      projectId,
+      chatId: null,
+      chain: null,
+    } as const;
+    expect(await delivery.deliver(run)).toBe("unavailable");
+    expect(await delivery.deliver(run)).toBe("started");
+    expect(chats.size).toBe(1);
+  });
+
   it("publishes a chain stop found at the last barrier and refreshes its chat", async () => {
     const events = new NotificationEvents();
     const seen: string[] = [];

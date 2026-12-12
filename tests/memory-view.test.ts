@@ -548,6 +548,7 @@ describe("memory IPC", () => {
     const sent: MemoryActivity[] = [];
     const sender = {
       mainFrame: frame,
+      once: vi.fn(),
       isDestroyed: () => false,
       send: (channel: string, value: MemoryActivity) => {
         if (channel === channels.memoryActivity) sent.push(value);
