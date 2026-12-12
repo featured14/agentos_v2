@@ -40,6 +40,18 @@ export const accountRecord = z.strictObject({
   isDefault: z.boolean(),
 });
 export type Account = z.infer<typeof accountRecord>;
+const personalPlans: Record<RuntimeId, ReadonlySet<string>> = {
+  claude: new Set(["free", "pro", "max"]),
+  codex: new Set(["free", "go", "plus", "pro", "prolite", "promax"]),
+};
+
+export function isPersonalAccount({
+  runtime,
+  plan,
+}: Pick<Account, "runtime" | "plan">) {
+  return personalPlans[runtime].has(plan?.toLowerCase() ?? "");
+}
+
 export type Detection = { path: string; version?: string } | null;
 export type RuntimeState = {
   detection: Record<RuntimeId, Detection>;

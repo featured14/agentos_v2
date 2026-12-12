@@ -1,74 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Account } from "../../shared/runtimes";
 import {
-  localDay,
   usageInterval,
-  usageAccountLabel,
   windows,
   type Quota,
   type UsageAccount,
   type UsageHistory,
+  type UsageSnapshot,
   type UsageWindow,
 } from "../../shared/usage";
-
-const slots = [
-  ["claude", "Claude", "Personal"],
-  ["codex", "Codex", "Personal"],
-  ["gemini", "Gemini", "Personal"],
-  ["claude-su", "Claude-SU", "SponsorUnited"],
-  ["codex-su", "Codex-SU", "SponsorUnited"],
-  ["claude-rl", "Claude-RL", "Remote Lock"],
-] as const;
-
-export function usageAccounts(configured: Account[]) {
-  const accounts = configured.filter(({ status }) => status === "connected");
-  const used = new Set<string>();
-  const assigned = new Map<string, Account>();
-  for (const [id] of slots) {
-    const match = accounts.find(
-      (account) =>
-        id.startsWith(account.runtime) &&
-        usageAccountLabel(account.label) === id,
-    );
-    if (match) {
-      assigned.set(id, match);
-      used.add(match.id);
-    }
-  }
-  return slots
-    .map<UsageAccount & { label: string }>(([key, name, label]) => {
-      const match =
-        assigned.get(key) ??
-        accounts.find(
-          (account) =>
-            key === account.runtime &&
-            account.isDefault &&
-            !used.has(account.id),
-        );
-      if (match) used.add(match.id);
-      return {
-        id: match?.id ?? key,
-        name,
-        label,
-        unlimited: key === "codex-su",
-      };
-    })
-    .concat(
-      accounts
-        .filter(({ id }) => !used.has(id))
-        .map((account) => ({
-          id: account.id,
-          name: account.label,
-          label: "",
-          unlimited: false,
-        })),
-    );
-}
 
 export const windowLabel = { fiveHour: "5h", sevenDay: "Week" };
 
 export function useUsage(enabled: boolean) {
-  const [history, setHistory] = useState<UsageHistory>();
+  const [history, setHistory] = useState<UsageSnapshot>();
   const [updated, setUpdated] = useState<number>();
   const [error, setError] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -133,20 +77,6 @@ export const tokens = (number?: number | null) =>
   number == null ? "—" : compact.format(number);
 export const cost = (number?: number | null) =>
   number == null ? "—" : dollars.format(number);
-
-export function tokenTotals(history?: UsageHistory) {
-  const today = localDay(Date.now());
-  return history?.days.reduce(
-    (totals, value) => {
-      const sum = value.input + value.output;
-      return {
-        today: totals.today + (value.day === today ? sum : 0),
-        week: totals.week + sum,
-      };
-    },
-    { today: 0, week: 0 },
-  );
-}
 
 export function remainingTime(at: number, now = Date.now()) {
   const min = Math.max(1, Math.ceil((at - now) / 60_000));

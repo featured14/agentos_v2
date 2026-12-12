@@ -1,3 +1,4 @@
+import { codexReadings } from "../src/usage/readings";
 import type { NoticeInput } from "../src/shared/notifications";
 import { app, BrowserWindow, dialog, shell } from "electron";
 import { mkdirSync } from "node:fs";
@@ -110,6 +111,13 @@ startApp(
               }
             : {},
         ),
+      ...(process.env.AGENTOS_E2E_USAGE === "1" && {
+        readCodexUsage: async () =>
+          codexReadings(
+            { rateLimits: { primary: null, secondary: null } },
+            Date.now(),
+          ),
+      }),
       clear: () => Promise.resolve(),
     };
   },

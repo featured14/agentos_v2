@@ -1,10 +1,5 @@
 import { z } from "zod";
 
-export const usageAccountLabel = (label: string) =>
-  label.trim().toLowerCase().replace(/\s+/g, "-");
-export const codexSuLabel = (label: string) =>
-  usageAccountLabel(label) === "codex-su";
-
 export const usageInterval = 5 * 60_000;
 export const windows = ["fiveHour", "sevenDay"] as const;
 export type UsageWindow = (typeof windows)[number];
@@ -38,6 +33,11 @@ export const usageHistory = z.strictObject({
   days: z.array(dailyUsage.extend({ account: z.string() })),
 });
 export type UsageHistory = z.infer<typeof usageHistory>;
+export type UsageSnapshot = UsageHistory & {
+  unlimitedAccounts: string[];
+  geminiAvailable: boolean;
+};
+export const geminiUsageId = "gemini";
 export type UsageAccount = {
   id: string;
   name: string;

@@ -1,5 +1,5 @@
 import type { Account, RuntimeState } from "../shared/runtimes";
-import { usageInterval, type Quota } from "../shared/usage";
+import { geminiUsageId, usageInterval, type Quota } from "../shared/usage";
 import type { RuntimeProvider } from "../runtimes/provider";
 import type { loadStorage } from "../storage/module";
 
@@ -11,6 +11,8 @@ export function usageService(
   >,
   state: () => Promise<RuntimeState>,
 ) {
+  const unlimited = new Set<string>();
+  let geminiAvailable = false;
   const started = new Map<string, number>();
   const pending = new Map<string, Promise<void>>();
   const codexTurns = new Map<
@@ -51,7 +53,15 @@ export function usageService(
     }
     return observe(
       account.id,
-      () => provider.readCodexUsage!(account, bin),
+      async () => {
+        const readings = await provider.readCodexUsage!(account, bin);
+        if (readings === "unlimited") {
+          unlimited.add(account.id);
+          return [];
+        }
+        if (readings.length) unlimited.delete(account.id);
+        return readings;
+      },
       interval,
     );
   }
@@ -72,9 +82,28 @@ export function usageService(
           codex(account, current.detection.codex?.path, usageInterval),
         ),
         provider.readGeminiUsage &&
-          observe("gemini", provider.readGeminiUsage, usageInterval),
+          observe(
+            geminiUsageId,
+            async () => {
+              const readings = await provider.readGeminiUsage!().catch(
+                () => undefined,
+              );
+              geminiAvailable = readings !== undefined;
+              return readings ?? [];
+            },
+            usageInterval,
+          ),
       ]);
-      return storage.usageHistory(Date.now());
+      const history = await storage.usageHistory(Date.now());
+      return {
+        ...history,
+        unlimitedAccounts: current.accounts
+          .filter(
+            ({ id, status }) => status === "connected" && unlimited.has(id),
+          )
+          .map(({ id }) => id),
+        geminiAvailable,
+      };
     },
     async settled(accountId: string) {
       const current = await state();

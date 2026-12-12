@@ -112,7 +112,7 @@ export function checkCodex(bin: string, opts: ProcessOptions) {
 }
 
 export function readCodexUsage(bin: string, opts: ProcessOptions) {
-  return session<Quota[]>(
+  return session<Quota[] | "unlimited">(
     bin,
     ["app-server", ...codexConfig],
     { ...opts, timeout: 10_000 },
