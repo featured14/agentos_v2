@@ -700,22 +700,25 @@ test.describe("schedule UI", coverage, () => {
     const soundSettings = () =>
       page
         .getByRole("navigation", { name: "Settings sections" })
-        .getByRole("button", { name: "Notifications", exact: true });
+        .getByRole("button", { name: "Sounds", exact: true });
     await settings().click();
     await soundSettings().click();
-    const mute = page.getByRole("switch", { name: "Mute notification sounds" });
-    await mute.click();
+    const mute = page.getByRole("switch", {
+      name: "Enable notification sound",
+    });
     await expect(mute).toHaveAttribute("aria-checked", "true");
+    await mute.click();
+    await expect(mute).toHaveAttribute("aria-checked", "false");
     await page.reload();
     await settings().click();
     await soundSettings().click();
-    await expect(mute).toHaveAttribute("aria-checked", "true");
+    await expect(mute).toHaveAttribute("aria-checked", "false");
     await expect(
-      page.getByRole("button", { name: "Preview Wood tap" }),
+      page.getByRole("button", { name: "Play notification sound" }),
     ).toBeEnabled();
     await capture(app, "notifications-sound-settings");
     await mute.click();
-    await expect(mute).toHaveAttribute("aria-checked", "false");
+    await expect(mute).toHaveAttribute("aria-checked", "true");
     await reload();
   });
 
