@@ -295,9 +295,28 @@ test(
       await sidebar
         .getByRole("button", { name: "Settings", exact: true })
         .click();
+      const settingsNav = page.getByRole("navigation", {
+        name: "Settings sections",
+      });
+      await expect(settingsNav).toBeVisible();
+      await settingsNav.getByRole("button", { name: "Sounds" }).click();
       await expect(
-        page.getByRole("navigation", { name: "Settings sections" }),
+        page.getByRole("region", { name: "Sounds", exact: true }),
       ).toBeVisible();
+      const artifacts = process.env.AGENTOS_E2E_ARTIFACT_DIR;
+      if (artifacts) {
+        const output = join(artifacts, "screenshots");
+        await mkdir(output, { recursive: true });
+        const png = await app.evaluate(async ({ BrowserWindow }) => [
+          ...(
+            await BrowserWindow.getAllWindows()[0]!.webContents.capturePage()
+          ).toPNG(),
+        ]);
+        await writeFile(
+          join(output, "settings-sounds.png"),
+          Buffer.from(png),
+        );
+      }
     } finally {
       await app.close();
       await rm(directory, { recursive: true, force: true });
