@@ -280,12 +280,21 @@ it("polls only connected Codex accounts and keeps reads and turns on each accoun
     defaults: {},
     login: null,
   };
-  let finishRead!: (readings: Quota[]) => void;
-  const first = new Promise<Quota[]>((resolve) => (finishRead = resolve));
-  const readCodexUsage = vi.fn(async () => [base]).mockReturnValueOnce(first);
+  const readCodexUsage = vi.fn(
+    async (
+      _account: Account,
+      _bin: string,
+      signal: AbortSignal,
+    ): Promise<Quota[]> => {
+      if (_account.id !== account.id || readCodexUsage.mock.calls.length > 1)
+        return [base];
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("cancelled"))),
+      );
+    },
+  );
   const usage = usageService(
     {
-      readCodexUsage,
       detect: vi.fn(),
       signIn: vi.fn(),
       check: vi.fn(),
@@ -296,6 +305,7 @@ it("polls only connected Codex accounts and keeps reads and turns on each accoun
       usageHistory: vi.fn(async () => ({ readings: [], days: [], totals: [] })),
     },
     async () => state,
+    { read: readCodexUsage },
   );
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
@@ -309,13 +319,13 @@ it("polls only connected Codex accounts and keeps reads and turns on each accoun
     state.accounts.push(other);
     clock.mockReturnValue(now + usageInterval);
     await usage.read();
-    expect(ready).not.toHaveBeenCalled();
+    await turn;
+    expect(ready).toHaveBeenCalledOnce();
     expect(readCodexUsage.mock.calls).toEqual([
-      [account, "/fixture/codex"],
-      [other, "/fixture/codex"],
+      [account, "/fixture/codex", expect.any(AbortSignal)],
+      [other, "/fixture/codex", expect.any(AbortSignal)],
     ]);
 
-    finishRead([base]);
     await Promise.all([poll, turn]);
     expect(ready).toHaveBeenCalledOnce();
     await usage.read();
@@ -324,7 +334,11 @@ it("polls only connected Codex accounts and keeps reads and turns on each accoun
     active = false;
     await usage.settled(account.id);
     expect(readCodexUsage).toHaveBeenCalledTimes(3);
-    expect(readCodexUsage).toHaveBeenLastCalledWith(account, "/fixture/codex");
+    expect(readCodexUsage).toHaveBeenLastCalledWith(
+      account,
+      "/fixture/codex",
+      expect.any(AbortSignal),
+    );
   } finally {
     clock.mockRestore();
   }
@@ -367,6 +381,7 @@ it("records sanitized poll failures by account and clears them after a usable re
   );
   const clock = vi.spyOn(Date, "now").mockReturnValue(now);
   try {
+    await usage.tick();
     expect(await usage.read()).toEqual({
       readings: [],
       days: [],
@@ -376,6 +391,7 @@ it("records sanitized poll failures by account and clears them after a usable re
       attempts: { [account.id]: { at: now } },
     });
     clock.mockReturnValue(now + usageInterval);
+    await usage.tick();
     expect(await usage.read()).toEqual(
       expect.objectContaining({
         unlimitedAccounts: [account.id],
@@ -389,6 +405,7 @@ it("records sanitized poll failures by account and clears them after a usable re
       }),
     );
     clock.mockReturnValue(now + 2 * usageInterval);
+    await usage.tick();
     expect(await usage.read()).toMatchObject({
       unlimitedAccounts: [account.id],
       attempts: {
@@ -400,6 +417,7 @@ it("records sanitized poll failures by account and clears them after a usable re
     });
     expect(observeUsage).not.toHaveBeenCalled();
     clock.mockReturnValue(now + 3 * usageInterval);
+    await usage.tick();
     expect(await usage.read()).toEqual(
       expect.objectContaining({
         unlimitedAccounts: [],
@@ -445,7 +463,7 @@ it("keeps the newest Claude event attempt when turns finish out of order", async
   });
 });
 
-it("retains the newest five-minute sample per account/window, aggregates turns once and prunes old readings", () => {
+it("retains the newest five-minute sample per account/window, aggregates turns once and prunes old readings only on maintenance", () => {
   const db = new DatabaseSync(":memory:");
   try {
     for (const migration of usageSchema.migrations) db.exec(migration);
@@ -486,8 +504,243 @@ it("retains the newest five-minute sample per account/window, aggregates turns o
     expect(data).toHaveProperty("readings.length", 3);
     expect(
       db.prepare("SELECT COUNT(*) AS count FROM usage_quota").get()?.count,
+    ).toBe(4);
+    store.request({ type: "usage.prune", now });
+    expect(
+      db.prepare("SELECT COUNT(*) AS count FROM usage_quota").get()?.count,
     ).toBe(3);
   } finally {
     db.close();
+  }
+});
+
+it("returns cached history during a stalled poll and publishes the completed reading", async () => {
+  let finish!: (readings: Quota[]) => void;
+  const read = vi.fn(
+    () =>
+      new Promise<Quota[]>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const changed = vi.fn();
+  const observeUsage = vi.fn();
+  const cached = {
+    readings: [{ ...base, account: configuredAccount.id }],
+    days: [],
+    totals: [],
+  };
+  const usage = usageService(
+    {} as never,
+    { observeUsage, usageHistory: async () => cached },
+    async () => ({
+      accounts: [configuredAccount],
+      checking: [],
+      defaults: {},
+      login: null,
+      detection: { codex: { path: "/fixture/codex" }, claude: null },
+    }),
+    { read, changed },
+  );
+  expect((await usage.read()).readings).toEqual(cached.readings);
+  expect(changed).not.toHaveBeenCalled();
+  finish([base]);
+  await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+  expect(observeUsage).toHaveBeenCalledWith({
+    account: configuredAccount.id,
+    readings: [base],
+  });
+});
+
+it("does not wait for quota storage after the CLI has stopped, and fails closed on cleanup failure", async () => {
+  const save = new Promise<boolean>(() => {});
+  const usage = usageService(
+    {} as never,
+    {
+      observeUsage: () => save,
+      usageHistory: async () => ({ readings: [], days: [], totals: [] }),
+    },
+    async () => ({
+      accounts: [configuredAccount],
+      checking: [],
+      defaults: {},
+      login: null,
+      detection: { codex: { path: "/fixture/codex" }, claude: null },
+    }),
+    { read: async () => [base], quiesce: async () => {} },
+  );
+  await usage.read();
+  await usage.beforeCodexTurn("agent", configuredAccount.id, () => true);
+  const blocked = usageService(
+    {} as never,
+    {} as never,
+    async () => ({}) as never,
+    {
+      quiesce: async () => {
+        throw new Error("Cleanup failed");
+      },
+    },
+  );
+  await expect(
+    blocked.beforeCodexTurn("agent", configuredAccount.id, () => true),
+  ).rejects.toThrow("Cleanup failed");
+});
+
+it("backfills latest readings and hourly aggregates and keeps exact reset boundaries and unknown costs", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(usageSchema.migrations[0]!);
+    const account = randomUUID();
+    const end = now + 17 * 60_000;
+    db.prepare(
+      "INSERT INTO usage_quota VALUES (?, 'fiveHour', ?, ?, 0.5, ?, 0)",
+    ).run(account, Math.floor(now / usageInterval), now, end);
+    const insert = db.prepare(
+      "INSERT INTO usage_turns VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    for (const [at, cost] of [
+      [end - 18000000 - 1, 0.01],
+      [end - 18000000, 0.01],
+      [now - 3600000, null],
+      [end - 1, 0.01],
+      [end, 0.01],
+    ] as const)
+      insert.run(randomUUID(), account, at, 10, 2, cost);
+    db.exec(usageSchema.migrations[1]!);
+    const store = usageRepository(db);
+    expect(store.request({ type: "usage.latest", account })).toHaveLength(1);
+    const history = store.request({
+      type: "usage.history",
+      now: end + 100,
+      accounts: [account],
+    });
+    expect(history).toHaveProperty("totals", [
+      { account, window: "fiveHour", input: 30, output: 6, cost: null },
+    ]);
+    const id = randomUUID();
+    store.saveTurn(account, id, now, { input: 10, output: 2, cost: 0.01 });
+    store.saveTurn(account, id, now, { input: 100, output: 20, cost: 0.1 });
+    expect(
+      store.request({
+        type: "usage.history",
+        now: end + 100,
+        accounts: [account],
+      }),
+    ).toHaveProperty("totals", [
+      { account, window: "fiveHour", input: 40, output: 8, cost: null },
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it("bounds charts by each window's horizon and count while preserving stale latest and account grouping", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    for (const migration of usageSchema.migrations) db.exec(migration);
+    const store = usageRepository(db);
+    const account = randomUUID(),
+      other = randomUUID();
+    const insert = db.prepare(
+      "INSERT INTO usage_quota VALUES (?, ?, ?, ?, ?, ?, ?)",
+    );
+    db.exec("BEGIN");
+    for (let at = now - 14 * 86400000; at <= now; at += usageInterval)
+      for (const window of ["fiveHour", "sevenDay"])
+        insert.run(
+          account,
+          window,
+          Math.floor(at / usageInterval),
+          at,
+          0.5,
+          now + 60000,
+          0,
+        );
+    insert.run(other, "sevenDay", 1, now - 15 * 86400000, 0.2, null, 0);
+    db.exec("COMMIT");
+    const result = store.request({
+      type: "usage.history",
+      now,
+      accounts: [account],
+    });
+    if (typeof result !== "object" || Array.isArray(result))
+      throw new Error("Invalid history");
+    for (const window of ["fiveHour", "sevenDay"]) {
+      const points = result.readings.filter((r) => r.window === window);
+      expect(points.length).toBeLessThanOrEqual(300);
+      expect(
+        points.every(
+          (r) => r.at >= now - (window === "fiveHour" ? 1 : 7) * 86400000,
+        ),
+      ).toBe(true);
+      expect(points.at(-1)?.at).toBe(now);
+    }
+    expect(result.readings.every((r) => r.account === account)).toBe(true);
+    store.request({ type: "usage.prune", now });
+    const stale = store.request({
+      type: "usage.history",
+      now,
+      accounts: [other],
+    });
+    expect(stale).toHaveProperty("readings", [
+      expect.objectContaining({ account: other, used: 0.2 }),
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it("matches local calendar-day SQL across DST and fractional-hour timezones", () => {
+  const previous = process.env.TZ;
+  try {
+    for (const timezone of ["Europe/Bucharest", "Asia/Kathmandu"]) {
+      process.env.TZ = timezone;
+      const at = Date.parse("2026-03-30T12:00:00Z");
+      const db = new DatabaseSync(":memory:");
+      try {
+        for (const migration of usageSchema.migrations) db.exec(migration);
+        const store = usageRepository(db);
+        const account = randomUUID();
+        for (let time = at - 8 * 86400000; time < at; time += 17 * 60000)
+          store.saveTurn(account, randomUUID(), time, {
+            input: 10,
+            output: 2,
+            cost: 0.01,
+          });
+        const start = new Date(at);
+        start.setHours(0, 0, 0, 0);
+        start.setDate(start.getDate() - 6);
+        const reference = db
+          .prepare(
+            `SELECT account, date(at / 1000, 'unixepoch', 'localtime') AS day,
+          SUM(input) AS input, SUM(output) AS output, SUM(cost) AS cost
+          FROM usage_turns WHERE at >= ? GROUP BY account, day ORDER BY day`,
+          )
+          .all(start.getTime());
+        const history = store.request({
+          type: "usage.history",
+          now: at,
+          accounts: [account],
+        });
+        if (typeof history !== "object" || Array.isArray(history))
+          throw new Error("Invalid history");
+        expect(
+          history.days.map((row) => [
+            row.account,
+            row.day,
+            row.input,
+            row.output,
+          ]),
+        ).toEqual(
+          reference.map((row) => [row.account, row.day, row.input, row.output]),
+        );
+        for (const [i, row] of history.days.entries())
+          expect(row.cost).toBeCloseTo(Number(reference[i]?.cost), 8);
+      } finally {
+        db.close();
+      }
+    }
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
   }
 });

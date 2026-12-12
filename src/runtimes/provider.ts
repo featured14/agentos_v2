@@ -10,7 +10,7 @@ import type {
 } from "../shared/runtimes";
 import { checkClaude, loginClaude } from "./claude";
 import type { Quota } from "../shared/usage";
-import { checkCodex, loginCodex, readCodexUsage } from "./codex";
+import { checkCodex, loginCodex } from "./codex";
 import type { Credentials } from "./credentials";
 
 export type Profile = Pick<Account, "id" | "runtime">;
@@ -27,6 +27,7 @@ export interface RuntimeProvider {
   signIn(profile: Profile, bin: string, login: Login): Promise<Checked>;
   check(profile: Profile, bin: string, signal?: AbortSignal): Promise<Checked>;
   chatEnvironment?(profile: Profile): Promise<NodeJS.ProcessEnv | undefined>;
+  /** Injected numeric fixture reader only; production polling runs in usage/host. */
   readCodexUsage?(
     profile: Profile,
     bin: string,
@@ -94,9 +95,6 @@ export function provider(
       return check(profile, bin, login.signal);
     },
     check,
-    async readCodexUsage(profile, bin) {
-      return readCodexUsage(bin, await options(profile));
-    },
     async chatEnvironment(profile) {
       const opts = await options(profile);
       const env = { ...opts.env, PATH: toolPath };

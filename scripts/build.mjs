@@ -83,6 +83,15 @@ await build({
   bundle: true,
   minify: true,
 });
+// Usage polling has its own Node entry, separate from runtime management.
+await build({
+  entryPoints: ["src/usage/host.ts"],
+  outfile: "out/usage/host.js",
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target: "node22",
+});
 // The memory graph (PixiJS) is its own bundle, loaded only when the Graph
 // view opens.
 await build({
