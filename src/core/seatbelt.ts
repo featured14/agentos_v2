@@ -450,8 +450,6 @@ export function seatbeltLauncher(
     const dependencies = [
       "/usr/local/bin",
       "/usr/local/lib/node_modules",
-      join(home, ".nvm/versions/node"),
-      join(home, ".local/share/claude"),
       ...(developer && !toolchains.some((root) => inside(developer, root))
         ? [developer]
         : []),

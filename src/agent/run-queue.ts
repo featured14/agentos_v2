@@ -101,7 +101,7 @@ export class RunQueue {
       const child = spawn(
         process.execPath,
         [join(__dirname, "workload.js"), job.work, String(job.durationMs)],
-        { stdio: "ignore" },
+        { env: {}, stdio: "ignore" },
       );
       const id = randomUUID();
       const run: Run = { child };

@@ -52,7 +52,13 @@ export function isPersonalAccount({
   return personalPlans[runtime].has(plan?.toLowerCase() ?? "");
 }
 
-export type Detection = { path: string; version?: string } | null;
+export type Detection = {
+  path: string;
+  version?: string;
+  source?: "managed";
+  target?: string;
+  verifiedAt?: string;
+} | null;
 export type RuntimeState = {
   detection: Record<RuntimeId, Detection>;
   accounts: Account[];

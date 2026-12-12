@@ -121,7 +121,7 @@ export function RuntimeSettings({
           role="status"
         >
           <Skeleton aria-hidden="true" className="size-4 rounded-full" />
-          Detecting available runtimes…
+          Checking AgentOS runtime installs…
         </div>
       </Reveal>
       <Reveal show={scan !== "loading" && (scan === "error" || !state)}>

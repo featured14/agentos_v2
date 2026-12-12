@@ -18,6 +18,15 @@ const shell: Shell = {
       ipcRenderer.removeListener(channels.usageChanged, receive);
     };
   },
+  runtimeInstalls: () => ipcRenderer.invoke(channels.runtimeInstalls),
+  runtimeUpdate: (action) => ipcRenderer.invoke(channels.runtimeUpdate, action),
+  onRuntimeInstallsChanged(listener) {
+    const receive = () => listener();
+    ipcRenderer.on(channels.runtimeInstallsChanged, receive);
+    return () => {
+      ipcRenderer.removeListener(channels.runtimeInstallsChanged, receive);
+    };
+  },
   runtimes: () => ipcRenderer.invoke(channels.runtimes),
   runtimeAction: (action) => ipcRenderer.invoke(channels.runtimeAction, action),
   checks: () => ipcRenderer.invoke(channels.checks),

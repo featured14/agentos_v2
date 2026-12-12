@@ -1,3 +1,4 @@
+import { RuntimeUpdates, useRuntimeInstalls } from "./runtime-updates";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Bot, TriangleAlert } from "lucide-react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
@@ -589,6 +590,11 @@ function App() {
       return false;
     }
   }, []);
+  const refreshInstalledRuntimes = useCallback(() => {
+    void loadRuntimes();
+  }, [loadRuntimes]);
+  const installs = useRuntimeInstalls(refreshInstalledRuntimes);
+  const [setupContinued, setSetupContinued] = useState(false);
   useEffect(() => {
     if (boot) return;
     void loadRuntimes();
@@ -638,10 +644,27 @@ function App() {
       />
     );
 
+  if (
+    installs?.claude.setupRequired &&
+    installs.codex.setupRequired &&
+    !setupContinued
+  ) {
+    return (
+      <main className="grid min-h-svh place-items-center overflow-auto p-6">
+        <div className="w-full max-w-2xl">
+          <RuntimeUpdates
+            installs={installs}
+            setup
+            continueSetup={() => setSetupContinued(true)}
+          />
+        </div>
+      </main>
+    );
+  }
   const readyAccount = connectedAccounts(runtimeState).length > 0;
   const settings = screen === "settings";
   const systemNotices = inbox.data?.items.filter(
-    (item) => item.source.kind === "update",
+    (item) => item.source.kind === "update" && !item.source.runtime,
   );
   const systemUpdate =
     systemNotices?.find(({ id }) => id === sourceVisit?.id) ??
@@ -921,6 +944,7 @@ function App() {
                   onSelect={setSystemSection}
                   actions={backToInbox}
                   updates={systemUpdate?.preview ?? "No update notices."}
+                  runtimes={installs && <RuntimeUpdates installs={installs} />}
                   usage={<UsageSection accounts={accounts} usage={usage} />}
                 />
               </SidebarInset>

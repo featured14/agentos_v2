@@ -1,3 +1,4 @@
+import type { RuntimeInstalls, RuntimeUpdateAction } from "./runtime-updates";
 import type { z } from "zod";
 import type { InboxRequest, inboxReplies, SoundId } from "./notifications";
 import type {
@@ -21,6 +22,9 @@ import type { UsageSnapshot } from "./usage";
 
 export const channels = {
   runtimes: "shell:runtimes",
+  runtimeInstalls: "shell:runtime-installs",
+  runtimeUpdate: "shell:runtime-update",
+  runtimeInstallsChanged: "shell:runtime-installs-changed",
   usage: "shell:usage",
   usageChanged: "shell:usage-changed",
   runtimeAction: "shell:runtime-action",
@@ -107,6 +111,9 @@ export interface Shell {
     request: R,
   ): Promise<z.infer<(typeof inboxReplies)[R["kind"]]>>;
   onInboxEvent(listener: (event: InboxEvent) => void): () => void;
+  runtimeInstalls(): Promise<RuntimeInstalls | undefined>;
+  runtimeUpdate(action: RuntimeUpdateAction): Promise<void>;
+  onRuntimeInstallsChanged(listener: () => void): () => void;
   runtimes(): Promise<RuntimeState>;
   usage(): Promise<UsageSnapshot>;
   onUsageChanged(listener: () => void): () => void;

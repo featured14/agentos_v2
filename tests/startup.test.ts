@@ -35,7 +35,7 @@ it("reports an optional CLI as missing", async () => {
   ).run();
   expect(result).toMatchObject({
     state: "warning",
-    detail: expect.stringContaining("Install Claude Code"),
+    detail: expect.stringContaining("Claude Code is unavailable"),
   });
 });
 
@@ -51,7 +51,7 @@ it("reports detected CLI path and version and never guesses sign-in status", asy
   expect(await runtimeCheck("codex", "Codex", unavailable).run()).toMatchObject(
     {
       state: "warning",
-      detail: expect.stringContaining("codex --version"),
+      detail: expect.stringContaining("System > Updates"),
     },
   );
 });

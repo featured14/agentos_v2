@@ -83,6 +83,7 @@ export function installChatIpc(
     firstMessage?(agentId: string, chatId: string, prompt: string): void;
     /** A turn ended: its reply, if any, is saved. */
     settled?(agentId: string): void;
+    releaseRuntime?(agentId: string): void;
     /** Whether a turn was a scheduled wake-up (it can't be retried as the
      *  user's own message). */
     isWake?(agentId: string, turnId: string): Promise<boolean>;
@@ -379,6 +380,7 @@ export function installChatIpc(
     };
     const release = () => {
       unreserve();
+      hooks.releaseRuntime?.(agentId);
       hooks.settled?.(agentId);
     };
     const agent = await open(agentId).catch(() => undefined);
@@ -471,6 +473,7 @@ export function installChatIpc(
       await work;
     } finally {
       active.delete(agentId);
+      hooks.releaseRuntime?.(agentId);
       hooks.settled?.(agentId);
     }
     // A reply that filled the context: compact before the next message.
@@ -572,6 +575,7 @@ export function installChatIpc(
       await work;
     } finally {
       active.delete(agentId);
+      hooks.releaseRuntime?.(agentId);
     }
   }
   ipcMain.handle(channels.chatCompact, async (event, ...args: unknown[]) => {

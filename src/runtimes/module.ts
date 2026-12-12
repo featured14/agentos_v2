@@ -1,3 +1,4 @@
+import type { Detection } from "../shared/runtimes";
 import { randomUUID } from "node:crypto";
 import type { Manifest } from "../core/modules";
 import { runtimeCheck } from "../main/runtime-checks";
@@ -205,6 +206,9 @@ export function loadRuntimes(repo: Repository, provider: RuntimeProvider) {
     },
     health: () => "healthy" as const,
     state,
+    updateDetection(id: RuntimeId, value: Detection) {
+      detection[id] = value;
+    },
     async chatLaunch(choice: Binding) {
       const current = await state();
       const account = current.accounts.find(

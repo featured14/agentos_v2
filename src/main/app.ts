@@ -2,6 +2,7 @@ import {
   app,
   BrowserWindow,
   ipcMain,
+  net,
   powerMonitor,
   safeStorage,
   screen,
@@ -10,6 +11,11 @@ import {
 } from "electron";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { mkdir } from "node:fs/promises";
+import { systemPath } from "../core/tool-path";
+import { runtimeRequest } from "./runtime-request";
+import { managedRuntimes } from "../runtimes/managed/updates";
+import { installRuntimeUpdatesIpc } from "./runtime-updates-ipc";
 import { pathToFileURL } from "node:url";
 import { ModuleRegistry } from "../core/modules";
 import { loadStorage, storageManifest } from "../storage/module";
@@ -18,9 +24,9 @@ import { StartupChecks } from "../core/startup";
 import { loadRuntimes, runtimeManifest } from "../runtimes/module";
 import { provider, type RuntimeProvider } from "../runtimes/provider";
 import { encryptedCredentials } from "../runtimes/credentials";
-import { runtimeAction } from "../shared/runtimes";
+import { runtimeId, runtimeAction } from "../shared/runtimes";
 import { avatars } from "./avatars";
-import { sandboxCheck, searchPaths } from "./runtime-checks";
+import { sandboxCheck } from "./runtime-checks";
 import { installAgentIpc, shellAuthorization } from "./agent-ipc";
 import { memoryService } from "../memory/service";
 import { installMemoryIpc } from "./memory-ipc";
@@ -48,10 +54,7 @@ export function startApp(
   output = join(__dirname, ".."),
   createWindow = (options: Electron.BrowserWindowConstructorOptions) =>
     new BrowserWindow(options),
-  createProvider: (data: string, helpers: string) => RuntimeProvider = (
-    data,
-    helpers,
-  ) => provider(data, helpers, encryptedCredentials(safeStorage)),
+  createProvider?: (data: string, helpers: string) => RuntimeProvider,
   // Lets the e2e fixture pin the sandbox state, so tests don't depend on
   // whether Seatbelt is usable on the machine running them.
   sandbox = sandboxCheck,
@@ -59,6 +62,7 @@ export function startApp(
   hostScript = join(output, "agent/host.js"),
   // An updater can register its version-available callback here.
   connectNotices?: (post: ReturnType<typeof installNotificationIpc>) => void,
+  managedFixture?: ReturnType<typeof managedRuntimes>,
 ) {
   const page = join(output, "renderer/index.html");
   const url = pathToFileURL(page).href;
@@ -67,10 +71,34 @@ export function startApp(
     join(app.getPath("userData"), "agentos.db"),
   );
 
-  const runtimeProvider = createProvider(
-    app.getPath("userData"),
-    join(output, "core"),
-  );
+  const data = app.getPath("userData");
+  const hostHome = join(data, "agent-host-home");
+  const helpers = join(output, "core");
+  const managed =
+    managedFixture ??
+    (createProvider
+      ? undefined
+      : managedRuntimes(
+          data,
+          runtimeRequest((options) => net.request(options)),
+        ));
+  const runtimeProvider =
+    createProvider?.(data, helpers) ??
+    provider(
+      data,
+      helpers,
+      encryptedCredentials(safeStorage),
+      undefined,
+      managed?.detect,
+    );
+  const leases = new Map<
+    string,
+    NonNullable<ReturnType<NonNullable<typeof managed>["resolve"]>>
+  >();
+  function releaseRuntime(agentId: string) {
+    leases.get(agentId)?.release();
+    leases.delete(agentId);
+  }
   const runtimes = loadRuntimes(storage.runtimes, runtimeProvider);
   const usage = usageService(runtimeProvider, storage, runtimes.state);
   const clips = avatars(app.getPath("userData"));
@@ -123,11 +151,17 @@ export function startApp(
       if (!host || !(await host.whenRunning(10_000))) return undefined;
       const target = await runtimes.titleTarget();
       if (!target) return undefined;
-      const reply = await host.request(
-        { type: "title", message, ...target },
-        40_000,
-      );
-      return reply.type === "title" ? (reply.title ?? undefined) : undefined;
+      const lease = managed?.resolve("claude");
+      if (managed && !lease) return undefined;
+      try {
+        const reply = await host.request(
+          { type: "title", message, ...target, bin: lease?.path ?? target.bin },
+          40_000,
+        );
+        return reply.type === "title" ? (reply.title ?? undefined) : undefined;
+      } finally {
+        lease?.release();
+      }
     },
     changed: (agentId) => tasksChanged(agentId),
   });
@@ -135,14 +169,14 @@ export function startApp(
   // CLI and the `agentos` tool bridge run there; storage, credentials and the
   // memory engine stay here and are reached through agentServices.
   const supervisor = new Supervisor(process.execPath, hostScript, {
-    env: { PATH: searchPaths().join(":"), HOME: homedir() },
+    env: { PATH: systemPath, HOME: hostHome },
     chat: (agentId) => ({
       agentId,
       data: app.getPath("userData"),
       home: homedir(),
       app: app.getAppPath(),
       tempDir: tmpdir(),
-      executableDirs: searchPaths(),
+      executableDirs: [join(data, "runtimes")],
       workspaceRoot: join(app.getPath("userData"), "agent-workspaces"),
       toolHelper: join(output, "tools/agentos-mcp"),
       memory: true,
@@ -156,6 +190,19 @@ export function startApp(
       schedule: scheduler,
       turnInfo: (agentId) => turnInfo(agentId),
       recordClaudeAttempt: usage.recordClaudeAttempt,
+      pinRuntime:
+        managed &&
+        ((agentId, id, turnId) => {
+          if (chatControl?.activeTurnId(agentId) !== turnId)
+            throw new Error("Runtime turn has ended.");
+          const existing = leases.get(agentId);
+          if (existing) return existing.path;
+          const lease = managed.resolve(id);
+          if (!lease) throw new Error("The managed runtime is unavailable.");
+          leases.set(agentId, lease);
+          return lease.path;
+        }),
+      activeTurnId: (agentId) => chatControl?.activeTurnId(agentId),
       beforeCodexTurn: async (agentId, account) => {
         const turnId = chatControl?.activeTurnId(agentId);
         if (turnId)
@@ -283,6 +330,7 @@ export function startApp(
     event.preventDefault();
     if (stopping) return;
     stopping = true;
+    managed?.stop();
     void (starting ?? Promise.resolve())
       .catch(() => undefined)
       .then(() => chatControl?.stop())
@@ -311,6 +359,7 @@ export function startApp(
         return;
       }
       if (stopping) return;
+      await mkdir(hostHome, { recursive: true, mode: 0o700 });
       clips.cleanAbandonedDrafts();
       beginChecks();
       const statePath = join(app.getPath("userData"), "window-state.json");
@@ -342,6 +391,34 @@ export function startApp(
         notifications,
         window,
       );
+      installRuntimeUpdatesIpc(authorize, window, managed);
+      if (managed) {
+        const noticed = new Map<string, string>();
+        const stopWatching = managed.onChanged(() => {
+          const status = managed.status();
+          for (const id of runtimeId.options) {
+            const row = status[id];
+            const current = row.current;
+            runtimes.updateDetection(
+              id,
+              current ? { ...current, source: "managed" } : null,
+            );
+            if (
+              row.update?.phase === "ready" &&
+              noticed.get(id) !== row.update.version
+            ) {
+              noticed.set(id, row.update.version);
+              void postNotice({
+                kind: "update",
+                runtime: id,
+                version: row.update.version,
+              }).catch(() => noticed.delete(id));
+            }
+          }
+        });
+        window.once("closed", stopWatching);
+        managed.start();
+      }
       ipcMain.handle(
         channels.checks,
         (event, ...args: unknown[]): StartupStatus => {
@@ -396,6 +473,7 @@ export function startApp(
         {
           firstMessage: (agentId, chatId, prompt) =>
             void titleChat.title(agentId, chatId, prompt),
+          releaseRuntime,
           settled: (agentId) => {
             tasksChanged(agentId);
             // A wake-up that waited for this turn may start now.

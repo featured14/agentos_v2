@@ -16,6 +16,7 @@ export type ProcessOptions = {
 };
 
 export class RuntimeProcessLimit extends Error {}
+export class RuntimeCommandTimeout extends Error {}
 
 const outputLimit = 2 * 1024 * 1024;
 /** How long an exited "inherit" child's pipes may stay open (see below). */
@@ -45,7 +46,7 @@ export function session<T>(
     let outcome: { value: T } | null | undefined;
     let ended = false;
     let bytes = 0;
-    let limit: RuntimeProcessLimit | undefined;
+    let limit: Error | undefined;
     let onData: ((chunk: string) => void) | undefined;
     let onClose: ((code: number | null) => void) | undefined;
     const stop = () => {
@@ -69,13 +70,15 @@ export function session<T>(
       limit = new RuntimeProcessLimit(message);
       fail();
     };
-    const timer = setTimeout(
-      () =>
-        options.stream
-          ? failLimit("The runtime reached the overall turn time limit.")
-          : fail(),
-      options.timeout ?? 20000,
-    );
+    const timer = setTimeout(() => {
+      if (ended) return;
+      if (options.stream)
+        failLimit("The runtime reached the overall turn time limit.");
+      else {
+        limit = new RuntimeCommandTimeout("Runtime command timed out.");
+        fail();
+      }
+    }, options.timeout ?? 20000);
     const idle =
       options.stream &&
       setTimeout(

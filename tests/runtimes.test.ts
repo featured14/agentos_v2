@@ -19,7 +19,7 @@ import {
   type RuntimeProvider,
 } from "../src/runtimes/provider";
 import { encryptedCredentials } from "../src/runtimes/credentials";
-import { searchPaths } from "../src/main/runtime-checks";
+import { systemPath } from "../src/core/tool-path";
 import { connectedAccounts, runtimeAction } from "../src/shared/runtimes";
 import {
   avatars,
@@ -403,7 +403,7 @@ const fs = require("node:fs");
 ${fixtureEnvCheck}
 const home = ${JSON.stringify(expectedHome)};
 if (process.cwd() !== fs.realpathSync(home) || process.env.HOME !== home || process.env.CODEX_HOME !== home) process.exit(1);
-if (!envMatches({PATH: ${JSON.stringify(searchPaths().join(":"))}, LANG:"en_US.UTF-8", HOME:home, TMPDIR:home, CODEX_HOME:home}) || !process.argv.includes('cli_auth_credentials_store="file"')) process.exit(2);
+if (!envMatches({PATH: ${JSON.stringify(systemPath)}, LANG:"en_US.UTF-8", HOME:home, TMPDIR:home, CODEX_HOME:home}) || !process.argv.includes('cli_auth_credentials_store="file"')) process.exit(2);
 if (process.argv.includes("login")) {
   fs.writeFileSync("fixture-sign-in", "present");
   process.exit(0);
@@ -558,8 +558,8 @@ ${fixtureEnvCheck}
 const fs = require("node:fs");
 const home = ${JSON.stringify(home)};
 if (process.cwd() !== fs.realpathSync(home)) process.exit(1);
-const base = {PATH:${JSON.stringify(searchPaths().join(":"))}, LANG:"en_US.UTF-8", HOME:home, TMPDIR:home,
-  CLAUDE_CONFIG_DIR:home, DISABLE_AUTOUPDATER:"1", DISABLE_TELEMETRY:"1"};
+const base = {PATH:${JSON.stringify(systemPath)}, LANG:"en_US.UTF-8", HOME:home, TMPDIR:home,
+  CLAUDE_CONFIG_DIR:home, DISABLE_AUTOUPDATER:"1", DISABLE_UPDATES:"1", DISABLE_TELEMETRY:"1"};
 const token = ${JSON.stringify(token)};
 const emit = message => process.stdout.write(JSON.stringify(message) + "\\n");
 `;
