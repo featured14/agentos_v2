@@ -41,6 +41,25 @@ const configuredAccount: Account = {
 
 it("lists connected account labels in personal-first order and filters totals by ID", () => {
   const personal = { ...configuredAccount, plan: "Plus", isDefault: false };
+  const claude: Account = {
+    ...configuredAccount,
+    runtime: "claude",
+    id: randomUUID(),
+    label: "Writing",
+  };
+  const otherClaude = {
+    ...claude,
+    id: randomUUID(),
+    label: "Research",
+    plan: "max",
+    isDefault: false,
+  };
+  const workClaude = {
+    ...otherClaude,
+    id: randomUUID(),
+    label: "Studio",
+    plan: "team",
+  };
   const work = {
     ...personal,
     id: randomUUID(),
@@ -68,15 +87,36 @@ it("lists connected account labels in personal-first order and filters totals by
     geminiAvailable: false,
   };
   expect(usageAccounts([])).toEqual([]);
-  const accounts = usageAccounts([work, signedOut, personal], history);
+  const configured = [
+    work,
+    signedOut,
+    personal,
+    otherClaude,
+    workClaude,
+    claude,
+  ];
+  const accounts = usageAccounts(configured, history);
   expect(accounts).toEqual([
+    { id: claude.id, name: "Writing", unlimited: false },
+    { id: otherClaude.id, name: "Research", unlimited: false },
     { id: personal.id, name: "My Codex", unlimited: false },
     { id: work.id, name: "Team Tools", unlimited: true },
+    { id: workClaude.id, name: "Studio", unlimited: false },
   ]);
   expect(tokenTotals(accounts, history)).toEqual({ today: 30, week: 30 });
   expect(
-    usageAccounts([personal], { ...history, geminiAvailable: true }),
-  ).toEqual([accounts[0], { id: "gemini", name: "Gemini", unlimited: false }]);
+    usageAccounts(configured, { ...history, geminiAvailable: true }),
+  ).toEqual([
+    ...accounts.slice(0, 3),
+    { id: "gemini", name: "Gemini", unlimited: false },
+    ...accounts.slice(3),
+  ]);
+  expect(
+    usageAccounts([personal, { ...workClaude, isDefault: true }], {
+      ...history,
+      geminiAvailable: true,
+    }).map(({ id }) => id),
+  ).toEqual([personal.id, "gemini", workClaude.id]);
 });
 
 describe("usage sources", () => {
@@ -254,7 +294,7 @@ it("keeps Codex quota reads and turns on the same account apart", async () => {
   }
 });
 
-it("updates quota availability independently of historical samples", async () => {
+it("keeps Codex unlimited after failed or unparseable polls until windows return", async () => {
   const account = configuredAccount;
   const state: RuntimeState = {
     accounts: [account],
@@ -269,6 +309,8 @@ it("updates quota availability independently of historical samples", async () =>
       readCodexUsage: vi
         .fn()
         .mockResolvedValueOnce("unlimited")
+        .mockRejectedValueOnce(new Error("quota request failed"))
+        .mockResolvedValueOnce([])
         .mockResolvedValueOnce([base]),
       readGeminiUsage: vi
         .fn()
@@ -300,10 +342,17 @@ it("updates quota availability independently of historical samples", async () =>
     ]);
     clock.mockReturnValue(now + usageInterval);
     expect(await usage.read()).toMatchObject({
-      unlimitedAccounts: [],
+      unlimitedAccounts: [account.id],
       geminiAvailable: false,
       readings: [{ ...base, account: "gemini" }],
     });
+    clock.mockReturnValue(now + 2 * usageInterval);
+    expect(await usage.read()).toMatchObject({
+      unlimitedAccounts: [account.id],
+    });
+    expect(observeUsage).toHaveBeenCalledOnce();
+    clock.mockReturnValue(now + 3 * usageInterval);
+    expect(await usage.read()).toMatchObject({ unlimitedAccounts: [] });
     expect(observeUsage).toHaveBeenLastCalledWith({
       account: account.id,
       readings: [base],

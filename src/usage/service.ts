@@ -54,14 +54,12 @@ export function usageService(
     return observe(
       account.id,
       async () => {
-        const readings = await provider.readCodexUsage!(account, bin).catch(
-          () => [],
-        );
+        const readings = await provider.readCodexUsage!(account, bin);
         if (readings === "unlimited") {
           unlimited.add(account.id);
           return [];
         }
-        unlimited.delete(account.id);
+        if (readings.length) unlimited.delete(account.id);
         return readings;
       },
       interval,
